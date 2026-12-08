@@ -16,16 +16,31 @@
 
   var Ink = global.Ink, SC = global.InkScenes;
   var W = Ink.W, G = Ink.GRAY;
+  var TY = Ink.TYPE, SP = Ink.SPACE
+  var R_LG = Ink.R_LG, R_MD = Ink.R_MD, R_XS = Ink.R_XS;
   var R_MAIN = Ink.R_MAIN, R_SMALL = Ink.R_SMALL, MARGIN = Ink.MARGIN;
 
-  /* ---------- 布局（全部落在 8 px 网格上） ---------- */
+  /* ---------- 布局（全部落在 8 px 网格上，且与其它页面共用同一条竖直节奏） ----------
+   *   48 状态栏 │ 116..168 控制行 │ 184..928 内容 │ 952..1008 底栏
+   * 上一版首页的控制行在 56、高 56，与书架/设置（116、高 52）错开一整格，
+   * 换页时整屏元素会「跳一下」—— 节奏常量必须跨场景共用（ADR-25）。 */
   var STATUS_H = 48;                       // 状态栏
-  var CTRL_Y = 56, CTRL_H = 56;            // 组件控制行（底色 / 单双 / 交换）
-  var TOP = 120, CARD_H = 356, GAP = 16;   // 组件卡片区
-  var CONT_Y = 496, CONT_H = 92;           // 继续阅读
-  var LOG_Y = 604;                         // 阅读记录
-  var BROWSE_Y = 496, BROWSE_H = 388;      // 样式浏览面板（浏览态占用下半屏）
+  var CTRL_Y = 120, CTRL_H = 52;           // 组件控制行（底色 / 单双 / 交换）
+  var ROW_GAP = 16;
+  var TOP = 188, CARD_H = 320, GAP = 16;   // 组件卡片区
+  var CONT_Y = TOP + CARD_H + ROW_GAP;     // 524 继续阅读
+  var CONT_H = 88;
+  var LOG_Y = CONT_Y + CONT_H + ROW_GAP;   // 628 阅读记录
+  var LOG_H = 928 - LOG_Y;                 // 300 收到内容底沿
+  var BROWSE_Y = CONT_Y, BROWSE_H = 928 - CONT_Y;   // 样式浏览面板（浏览态占下半屏）
 
+  /* Hero 数字：组件卡片里唯一允许「超大字号」的地方。
+   * 它不参与六级字号阶，而是按卡宽取 8 px 阶梯（64/72/…/104）——
+   * 单组件卡得 104、双组件卡得 88，同一套公式出两种结果，
+   * 换布局时数字自己跟着缩放，不需要为每种组件各写一个字号。 */
+  function heroSize(w) {
+    return Math.round(Math.min(104, Math.max(64, w * 0.26)) / 8) * 8;
+  }
   /* ---------- 组件类型与族 ---------- */
   var CLOCK_TYPES = ['clock_wide', 'clock_dial', 'clock_dots', 'clock_lace'];
   var WEATHER_TYPES = ['weather_std', 'weather_dots', 'weather_wide'];
@@ -228,12 +243,12 @@
     cardBase(ctx, r, S);
     var t = Ink.th(), p = nowParts();
     var cx = r.x + r.w / 2;
-    var big = Math.min(104, Math.round(r.w * 0.26));
+    var big = heroSize(r.w);
     Ink.text(ctx, '本地时间', cx, r.y + 52, 16, t.ink3, { align: 'center' });
     Ink.text(ctx, pad2(p.h) + ':' + pad2(p.m), cx, r.y + 148 + Math.round(big * 0.34),
       big, t.ink, { align: 'center', weight: 600 });
     Ink.text(ctx, p.mon + ' 月 ' + p.day + ' 日 ' + WD[p.wd],
-      cx, r.y + 238, 20, t.ink2, { align: 'center' });
+      cx, r.y + 238, TY.body, t.ink2, { align: 'center' });
     Ink.hline(ctx, r.x + 56, r.y + 272, r.w - 112, t.ink4, 1);
     Ink.text(ctx, '墨芯 · 无推送打扰', cx, r.y + 306, 16, t.ink4, { align: 'center' });
   }
@@ -287,7 +302,7 @@
     hand(ctx, cx, cy, ah, R * 0.48, 4, t.ink);
     hand(ctx, cx, cy, am, R * 0.72, 2, t.ink);
     Ink.fillCircle(ctx, cx, cy, 4, t.ink);
-    Ink.text(ctx, pad2(p.h) + ':' + pad2(p.m), cx, r.y + r.h - 44, 20, t.ink2,
+    Ink.text(ctx, pad2(p.h) + ':' + pad2(p.m), cx, r.y + r.h - 44, TY.body, t.ink2,
       { align: 'center', weight: 600 });
   }
 
@@ -301,7 +316,7 @@
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(cx - 46, cy - 66); ctx.lineTo(cx + 46, cy + 22); ctx.stroke();
-    Ink.text(ctx, '未连接', cx, cy + 96, 30, t.ink, { align: 'center', weight: 600 });
+    Ink.text(ctx, '未连接', cx, cy + 96, TY.subhead, t.ink, { align: 'center', weight: 600 });
     Ink.text(ctx, '天气需手机 App 蓝牙代理', cx, cy + 134, 16, t.ink3, { align: 'center' });
   }
   function weatherConnected(S) { return !!sv(S, 'bleConnected', false); }
@@ -316,21 +331,21 @@
       Ink.text(ctx, '天气 · 多云', cx, r.y + 48, 16, t.ink3, { align: 'center' });
       sunGlyph(ctx, cx - 18, r.y + 104, 44, t.ink3);
       cloudGlyph(ctx, cx + 12, r.y + 118, 78, t.ink2);
-      Ink.text(ctx, '18°', cx, r.y + 236, 88, t.ink, { align: 'center', weight: 600 });
+      Ink.text(ctx, '18°', cx, r.y + 236, heroSize(r.w), t.ink, { align: 'center', weight: 600 });
       Ink.text(ctx, '多云 · 体感 16°', cx, r.y + 276, 18, t.ink2, { align: 'center' });
-      Ink.text(ctx, '湿度 62% · 东南风 3 级', cx, r.y + 310, 15, t.ink3, { align: 'center' });
+      Ink.text(ctx, '湿度 62% · 东南风 3 级', cx, r.y + 310, TY.micro, t.ink3, { align: 'center' });
     } else {
       sunGlyph(ctx, r.x + 132, r.y + 132, 96, t.ink3);
       cloudGlyph(ctx, r.x + 168, r.y + 168, 150, t.ink2);
-      Ink.text(ctx, '多云', r.x + 300, r.y + 100, 20, t.ink3);
-      Ink.text(ctx, '18°', r.x + 300, r.y + 196, 96, t.ink, { weight: 600 });
+      Ink.text(ctx, '多云', r.x + 300, r.y + 100, TY.body, t.ink3);
+      Ink.text(ctx, '18°', r.x + 300, r.y + 196, heroSize(r.w), t.ink, { weight: 600 });
       Ink.text(ctx, '体感 16°', r.x + 300, r.y + 240, 18, t.ink2);
       var sx = r.x + r.w - 56;
-      Ink.text(ctx, '湿度', sx, r.y + 108, 15, t.ink3, { align: 'right' });
-      Ink.text(ctx, '62%', sx, r.y + 136, 26, t.ink, { align: 'right', weight: 600 });
-      Ink.text(ctx, '风', sx, r.y + 194, 15, t.ink3, { align: 'right' });
+      Ink.text(ctx, '湿度', sx, r.y + 108, TY.micro, t.ink3, { align: 'right' });
+      Ink.text(ctx, '62%', sx, r.y + 136, TY.subhead, t.ink, { align: 'right', weight: 600 });
+      Ink.text(ctx, '风', sx, r.y + 194, TY.micro, t.ink3, { align: 'right' });
       Ink.text(ctx, '东南 3 级', sx, r.y + 222, 22, t.ink, { align: 'right' });
-      Ink.text(ctx, '空气 42', sx, r.y + 280, 15, t.ink3, { align: 'right' });
+      Ink.text(ctx, '空气 42', sx, r.y + 280, TY.micro, t.ink3, { align: 'right' });
       Ink.text(ctx, '优', sx, r.y + 308, 22, t.ink, { align: 'right' });
     }
   }
@@ -353,22 +368,22 @@
     var t = Ink.th();
     var cx = r.x + r.w / 2;
     if (r.w < 560) {
-      Ink.text(ctx, '18°', cx, r.y + 176, 84, t.ink, { align: 'center', weight: 600 });
+      Ink.text(ctx, '18°', cx, r.y + 176, heroSize(r.w), t.ink, { align: 'center', weight: 600 });
       cloudGlyph(ctx, cx, r.y + 84, 96, t.ink2);
       Ink.text(ctx, '多云 · 湿度 62% · 东南风 3 级', cx, r.y + 250, 16, t.ink2, { align: 'center' });
-      Ink.text(ctx, '墨芯天气 · 手机代理同步', cx, r.y + 300, 15, t.ink4, { align: 'center' });
+      Ink.text(ctx, '墨芯天气 · 手机代理同步', cx, r.y + 300, TY.micro, t.ink4, { align: 'center' });
       return;
     }
     cloudGlyph(ctx, r.x + 140, r.y + 150, 170, t.ink2);
-    Ink.text(ctx, '18°', r.x + 268, r.y + 210, 104, t.ink, { weight: 600 });
-    Ink.text(ctx, '多云，午后转晴', r.x + 272, r.y + 258, 20, t.ink2);
+    Ink.text(ctx, '18°', r.x + 268, r.y + 210, heroSize(r.w), t.ink, { weight: 600 });
+    Ink.text(ctx, '多云，午后转晴', r.x + 272, r.y + 258, TY.body, t.ink2);
     var cols = [
       { k: '湿度', v: '62%' }, { k: '风向', v: '东南' }, { k: '风力', v: '3 级' }
     ];
     var bx = r.x + r.w - 300, bw = 84;
     for (var i = 0; i < cols.length; i++) {
       var x = bx + i * bw;
-      Ink.text(ctx, cols[i].k, x, r.y + 140, 15, t.ink3);
+      Ink.text(ctx, cols[i].k, x, r.y + 140, TY.micro, t.ink3);
       Ink.text(ctx, cols[i].v, x, r.y + 176, 24, t.ink, { weight: 600 });
     }
     Ink.hline(ctx, bx, r.y + 208, bw * 3 - 24, t.ink4, 1);
@@ -404,19 +419,19 @@
       var tx = cx0 + cw + 40;
       var tw = r.x + r.w - tx - 40;
       Ink.text(ctx, '最近阅读', tx, r.y + 96, 16, t.ink3);
-      Ink.text(ctx, Ink.fitText(ctx, book.t, tw, 30, 'sans', 600), tx, r.y + 146, 30, t.ink,
+      Ink.text(ctx, Ink.fitText(ctx, book.t, tw, TY.subhead, 'sans', 600), tx, r.y + 146, TY.subhead, t.ink,
         { weight: 600 });
       Ink.text(ctx, book.a, tx, r.y + 184, 18, t.ink2);
       Ink.drawProgress(ctx, tx, r.y + 228, Math.min(280, tw), pct);
       Ink.text(ctx, '已读 ' + pct + '%', tx, r.y + 272, 16, t.ink2);
     } else {
       var cx1 = r.x + r.w / 2;
-      Ink.text(ctx, Ink.fitText(ctx, book.t, r.w - 64, 20, 'sans', 600), cx1, cy0 + ch + 40,
+      Ink.text(ctx, Ink.fitText(ctx, book.t, r.w - 64, TY.body, 'sans', 600), cx1, cy0 + ch + 40,
         20, t.ink, { align: 'center', weight: 600 });
       Ink.text(ctx, book.a, cx1, cy0 + ch + 68, 16, t.ink2, { align: 'center' });
       var bw = r.w - 96;
       Ink.drawProgress(ctx, r.x + 48, cy0 + ch + 92, bw, pct);
-      Ink.text(ctx, pct + '%', cx1, cy0 + ch + 128, 15, t.ink2, { align: 'center' });
+      Ink.text(ctx, pct + '%', cx1, cy0 + ch + 128, TY.micro, t.ink2, { align: 'center' });
     }
   }
 
@@ -435,7 +450,7 @@
   /* ---------- 首页非组件内容 ---------- */
   function drawControlRow(ctx, S, R) {
     var t = Ink.th();
-    Ink.text(ctx, '组件桌面', MARGIN, CTRL_Y + 36, 18, t.ink3);
+    Ink.text(ctx, '组件桌面', MARGIN, CTRL_Y + 32, TY.meta, t.ink3);
     var chips = [
       { k: 'bg', s: '底色 ' + (sv(S, 'homeBg', 'gray') === 'white' ? '白' : '浅灰') },
       { k: 'dual', s: sv(S, 'homeDual', true) ? '双组件' : '单组件' },
@@ -454,16 +469,18 @@
     }
   }
 
-  /* 继续阅读：深色圆形播放钮 + 右侧浅色长条，整块可点（不是只有字可点）。 */
+/* 继续阅读：深色圆形播放钮 + 右侧浅色长条，整块可点（不是只有字可点）。
+   * 长条与行同高（不再上下各缩 6 px）—— 缩进会让这一行的「视觉边界」比卡片窄 6 px，
+   * 于是上下留白看起来比别处大，整页节奏在这里断掉。 */
   function paintContinue(ctx, S) {
     var t = Ink.th();
     var book = S.book || (SC && SC.BOOKS ? SC.BOOKS[0] : { t: '潮汐与账本', prog: 0.62 });
     var r = { x: MARGIN, y: CONT_Y, w: W - 2 * MARGIN, h: CONT_H };
-    var pill = { x: r.x + 96, y: r.y + 6, w: r.w - 96, h: r.h - 12 };
+    var pill = { x: r.x + 44, y: r.y, w: r.w - 44, h: r.h };
     Ink.fillPill(ctx, pill.x, pill.y, pill.w, pill.h, t.paper);
     zone('soft', pill);
-    var cy = r.y + r.h / 2, ccx = r.x + 48;
-    Ink.fillCircle(ctx, ccx, cy, 44, t.ink);
+    var cy = r.y + r.h / 2, ccx = r.x + 44;
+    Ink.fillCircle(ctx, ccx, cy, 40, t.ink);
     ctx.fillStyle = Ink.rgb(t.on);
     ctx.beginPath();
     ctx.moveTo(ccx - 9, cy - 15);
@@ -471,10 +488,11 @@
     ctx.lineTo(ccx - 9, cy + 15);
     ctx.closePath();
     ctx.fill();
-    Ink.text(ctx, '继续阅读', r.x + 124, cy - 6, 17, t.ink3);
-    Ink.text(ctx, Ink.fitText(ctx, book.t, r.w - 96 - 140, 24, 'sans', 600),
-      r.x + 124, cy + 26, 24, t.ink, { weight: 600 });
-    Ink.text(ctx, Math.round(clamp01(book.prog) * 100) + '%', r.x + r.w - 32, cy + 8, 20,
+    var tx = ccx + 44;
+    Ink.text(ctx, '继续阅读', tx, cy - 5, TY.micro, t.ink3);
+    Ink.text(ctx, Ink.fitText(ctx, book.t, r.w - (tx - r.x) - 96, TY.body, 'sans', 600),
+      tx, cy + 24, TY.body, t.ink, { weight: 600 });
+    Ink.text(ctx, Math.round(clamp01(book.prog) * 100) + '%', r.x + r.w - 32, cy + 7, TY.body,
       t.ink2, { align: 'right' });
     return r;
   }
@@ -484,12 +502,12 @@
     var t = Ink.th();
     var log = sv(S, 'readLog', [0.4, 0.7, 0.2, 0.9, 0.5, 0.6, 0.3]);
     if (!log || !log.length) { log = [0.4, 0.7, 0.2, 0.9, 0.5, 0.6, 0.3]; }
-    Ink.text(ctx, '阅读记录', MARGIN, LOG_Y + 34, 22, t.ink, { weight: 600 });
+    Ink.text(ctx, '阅读记录', MARGIN, LOG_Y + 32, TY.body, t.ink, { weight: 600 });
     var total = 0;
     for (var i = 0; i < log.length; i++) { total += clamp01(log[i]); }
-    Ink.text(ctx, '近 7 日 · ' + total.toFixed(1) + ' 小时', W - MARGIN, LOG_Y + 34, 16, t.ink3,
+    Ink.text(ctx, '近 7 日 · ' + total.toFixed(1) + ' 小时', W - MARGIN, LOG_Y + 34, TY.meta, t.ink3,
       { align: 'right' });
-    zone('soft', { x: 0, y: LOG_Y, w: W, h: 300 });
+    zone('soft', { x: 0, y: LOG_Y, w: W, h: LOG_H });
 
     var baseY = LOG_Y + 214, maxH = 150, gap = 16;
     var areaW = 470, bw = Math.floor((areaW - gap * 6) / 7);
@@ -501,7 +519,7 @@
       var col = t.ink;
       if (hgt < 8) { hgt = 8; col = t.ink4; }
       Ink.fillRR(ctx, x0 + d * (bw + gap), baseY - hgt, bw, hgt, 8, col);
-      Ink.text(ctx, '一二三四五六日'.charAt(d), x0 + d * (bw + gap) + bw / 2, baseY + 28, 15,
+      Ink.text(ctx, '一二三四五六日'.charAt(d), x0 + d * (bw + gap) + bw / 2, baseY + 28, TY.micro,
         t.ink3, { align: 'center' });
     }
 
@@ -509,7 +527,7 @@
     var ccx = W - MARGIN - 86, ccy = LOG_Y + 130, RR = 64;
     Ink.arcRing(ctx, ccx, ccy, RR, 0, Math.PI * 2, t.ink4, 8);
     Ink.arcRing(ctx, ccx, ccy, RR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * today, t.ink, 8);
-    Ink.text(ctx, Math.round(today * 100) + '%', ccx, ccy + 8, 26, t.ink,
+    Ink.text(ctx, Math.round(today * 100) + '%', ccx, ccy + 8, TY.subhead, t.ink,
       { align: 'center', weight: 600 });
     Ink.text(ctx, '今日目标', ccx, ccy + 34, 14, t.ink3, { align: 'center' });
     Ink.text(ctx, '60 分钟', ccx, ccy + RR + 30, 14, t.ink4, { align: 'center' });
@@ -544,10 +562,10 @@
     Ink.fillCircle(ctx, next.x + 44, cy, 40, t.card);
     Ink.icon(ctx, 'chevL', prev.x + 44, cy, 36, t.ink, 2);
     Ink.icon(ctx, 'chevR', next.x + 44, cy, 36, t.ink, 2);
-    var confirm = { x: cx - 120, y: r.y + 288, w: 240, h: 64 };
-    Ink.fillRR(ctx, confirm.x, confirm.y, confirm.w, confirm.h, R_SMALL, t.ink);
+    var confirm = { x: cx - 120, y: r.y + r.h - 120, w: 240, h: 64 };
+    Ink.fillRR(ctx, confirm.x, confirm.y, confirm.w, confirm.h, R_MD, t.ink);
     Ink.text(ctx, '确认应用', cx, confirm.y + 42, 24, t.on, { align: 'center', weight: 600 });
-    Ink.text(ctx, '左右浏览同族样式 · 点组件也能换', cx, r.y + 372, 16, t.ink3, { align: 'center' });
+    Ink.text(ctx, '左右浏览同族样式 · 点组件也能换', cx, r.y + r.h - 36, 16, t.ink3, { align: 'center' });
     return { prev: prev, next: next, confirm: confirm, slot: slot };
   }
 

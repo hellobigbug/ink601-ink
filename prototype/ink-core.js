@@ -41,10 +41,34 @@
   /* 把任意灰度吸附回 16 级：面板是 4bpp，提交前必须量化。 */
   function quant(v) { return Math.max(0, Math.min(255, Math.round(v / 17) * 17)); }
 
-  /* ---------- 形状语言（ADR-11） ---------- */
-  var R_MAIN = 64;      // 主卡片 / 面板
-  var R_SMALL = 24;     // 小卡片 / 按钮
+  /* ---------- 字号阶（ADR-25） ----------
+   * 只有 6 档，相邻档约 1.33 倍，任何文字都必须落在其中一档。
+   * 上一版实际用到 14/15/16/17/18/20/22/24/26/30/32/34/44/48 共 14 种字号 ——
+   * 只差 1~2 px 的相邻字号在 212 PPI 的墨水屏上分辨不出来，只会让层级读起来「糊」。 */
+  var TYPE = {
+    display: 48,   // 锁屏时钟（全界面唯一）
+    title: 32,     // 页面标题 / 大数字
+    subhead: 24,   // 卡片标题 / 章节名
+    body: 18,      // 列表主标签 / 设置项名
+    meta: 16,      // 次级说明 / 值 / 状态栏
+    micro: 14      // 极小注记（只用于解释性文字，不承担导航）
+  };
+  /* 间距阶（8 px 网格；4 只用于发丝级内缩）。 */
+  var SPACE = { xs: 4, s: 8, m: 16, l: 24, xl: 32 };
+  /* 字距：只给「标题 / 时钟」这类少量文字用。中文正文加字距会散，禁止。 */
+  var TRACK = { none: 0, title: 2, display: 3 };
+
+  /* ---------- 形状语言（ADR-11 修订 2：四级圆角梯） ----------
+   * 只有四级，且相邻两级约 1.6 倍：任何界面元素的圆角都必须落在这四级上。
+   * 上一版 R_MAIN=64 在 758 px 宽的屏上接近 8.4%，大面板看起来「鼓成气泡」，
+   * 且封面还是直角，同一屏里两种转角语言互相打架 —— 降到 32 并把封面纳入梯子。 */
+  var R_LG = 32;        // 主容器：书架面板 / 设置容器 / 阅读菜单 / 锁屏票根 / 首页卡片
+  var R_MD = 20;        // 内层卡片：目录行 / 说明卡 / 按钮 / 列表行
+  var R_XS = 10;        // 书籍封面 / 缩略图 / 小色块（让「矩形物」也有同一套转角）
   var R_PILL = 9999;    // 胶囊：实际取 min(w,h)/2
+  /* 旧名保留为别名：所有既有调用点自动跟随新尺度，不必逐处改。 */
+  var R_MAIN = R_LG;
+  var R_SMALL = R_MD;
 
   /* ---------- 夜间主题 ----------
    * 夜间不是「最后整屏反相」—— 那样局部反白的按钮会变成纸色块、层级全乱。
@@ -407,9 +431,27 @@
       }
     }
     ctx.font = weight + ' ' + size + 'px ' + FONT_STACK(family);
-    ctx.textAlign = align;
     ctx.textBaseline = opt.baseline || 'alphabetic';
     setGray(ctx, col);
+    /* 字距（tracking）：逐字排版。只在标题 / 时钟上开，
+     * 目的是让 32 px 的中文标题在小屏上「松一口气」，同时保持左基线精确对齐。 */
+    var tk = opt.track || 0;
+    if (tk) {
+      var chars = String(s).split(''), ws = [], total = 0, i;
+      for (i = 0; i < chars.length; i++) {
+        ws.push(ctx.measureText(chars[i]).width);
+        total += ws[i];
+      }
+      total += tk * (chars.length - 1);
+      var sx = align === 'center' ? x - total / 2 : (align === 'right' ? x - total : x);
+      ctx.textAlign = 'left';
+      for (i = 0; i < chars.length; i++) {
+        ctx.fillText(chars[i], sx, y);
+        sx += ws[i] + tk;
+      }
+      return total;
+    }
+    ctx.textAlign = align;
     ctx.fillText(s, x, y);
     return ctx.measureText(s).width;
   }
@@ -660,14 +702,16 @@
   function drawPager(ctx, cx, y, cur, total, opt) {
     opt = opt || {};
     var t = th();
-    var r = opt.r || 22;
+    var r = opt.r || 20;
     var canPrev = cur > 1, canNext = cur < total;
-    icon(ctx, 'chevL', cx - r - 34, y, 24, canPrev ? t.ink : t.ink4, 2);
-    icon(ctx, 'chevR', cx + r + 34, y, 24, canNext ? t.ink : t.ink4, 2);
+    icon(ctx, 'chevL', cx - r - 34, y, 22, canPrev ? t.ink : t.ink4, 2);
+    icon(ctx, 'chevR', cx + r + 34, y, 22, canNext ? t.ink : t.ink4, 2);
     fillCircle(ctx, cx, y, r, t.ink);
-    text(ctx, String(cur), cx, y + Math.round(r * 0.36), opt.size || 22, t.on,
+    /* 页码用 meta 16 而不是 22：圆底是「位置标记」，数字只需要读得清，
+     * 放大到 22 会让分页器抢掉正文的注意力。 */
+    text(ctx, String(cur), cx, y + Math.round(r * 0.34), opt.size || TYPE.meta, t.on,
       { align: 'center', weight: 600 });
-    text(ctx, '/ ' + total, cx + r + 62, y + 7, 18, t.ink3, { align: 'left' });
+    text(ctx, '/ ' + total, cx + r + 58, y + 6, TYPE.meta, t.ink3, { align: 'left' });
     return { prev: { x: cx - r - 34 - 28, y: y - 28, w: 56, h: 56 },
              next: { x: cx + r + 34 - 28, y: y - 28, w: 56, h: 56 } };
   }
@@ -736,12 +780,16 @@
     if (read > 0) { fillRect(ctx, x, y - 4, read, 8, t.ink); }
     if (read < w) { dashH(ctx, x + read + 6, y, w - read - 6, t.ink, 4, 10, 8); }
   }
+  /* 胶囊左右内边距随字号收：条目多时行宽不够，只能让内边距先让一步。
+   * 18 px 正文配 28 px 内边距是「舒展」，14 px 配 12 px 是「紧凑但仍是胶囊」——
+   * 比把字号压到 12 以下、或者把 7 个入口裁掉两个都要好。 */
+  function chipPadX(size) { return size >= 18 ? 28 : (size >= 16 ? 20 : 12); }
   function drawChip(ctx, x, y, label, opt) {
     opt = opt || {};
     var t = th();
-    var size = opt.size || 18;
-    var w = Math.ceil(measure(ctx, label, size, { weight: opt.on ? 600 : 400 })) + 32;
-    var h = opt.h || 44;
+    var size = opt.size || TYPE.body;
+    var w = Math.ceil(measure(ctx, label, size, { weight: opt.on ? 600 : 400 })) + chipPadX(size) * 2;
+    var h = opt.h || 48;
     fillRR(ctx, x, y, w, h, pillR(w, h), opt.on ? t.ink : t.card);
     text(ctx, label, x + w / 2, y + h / 2 + Math.round(size / 3), size, opt.on ? t.on : t.ink,
       { align: 'center', weight: opt.on ? 600 : 400 });
@@ -782,6 +830,8 @@
   global.Ink = {
     W: W, H: H, PHYS_H: PHYS_H, GRID: GRID, MARGIN: MARGIN, TOUCH_MIN: TOUCH_MIN,
     GRAY: GRAY, TOKEN: TOKEN, g: g, rgb: rgb, invert: invert, quant: quant,
+    TYPE: TYPE, SPACE: SPACE, TRACK: TRACK,
+    R_LG: R_LG, R_MD: R_MD, R_XS: R_XS,
     R_MAIN: R_MAIN, R_SMALL: R_SMALL, R_PILL: R_PILL,
     BLOCK: BLOCK, BW: BW, BH: BH, G_FULL: G_FULL, G_MEAN: G_MEAN, N_FULL: N_FULL,
     W_STRONG: W_STRONG, W_SOFT: W_SOFT,
@@ -800,7 +850,7 @@
     drawPager: drawPager,
     drawButton: drawButton, drawRoundButton: drawRoundButton, drawSwitch: drawSwitch,
     drawSlider: drawSlider, drawProgress: drawProgress, drawTicketProgress: drawTicketProgress,
-    drawChip: drawChip, drawStatePage: drawStatePage,
+    drawChip: drawChip, chipPadX: chipPadX, drawStatePage: drawStatePage,
     setNight: setNight, fg: fg, bg: bg, th: th
   };
 })(window);

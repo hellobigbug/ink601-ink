@@ -3,6 +3,7 @@
   'use strict';
   var Ink = global.Ink, S0 = global.InkScenes;
   var W = Ink.W, H = Ink.H, TK = Ink.TOKEN;
+  var TY = Ink.TYPE, R_MD = Ink.R_MD;
 
   /* ---------- 日历 ---------- */
   function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || (y % 400 === 0); }
@@ -36,7 +37,7 @@
         var cx = 32 + col * cw, cy = 176 + row * 88;
         var today = (d === 8 && m === 12);
         if (today) { Ink.fillRect(ctx, cx + 8, cy - 36, cw - 16, 64, S.night ? TK.paper : TK.ink); }
-        Ink.text(ctx, String(d), cx + cw / 2, cy, 26,
+        Ink.text(ctx, String(d), cx + cw / 2, cy, TY.subhead,
           today ? (S.night ? TK.ink : TK.paper) : (S.night ? TK.paper : TK.ink),
           { align: 'center', weight: today ? 600 : 400 });
         Ink.hline(ctx, cx + 8, cy + 20, cw - 16, TK.ink4, 1);
@@ -118,10 +119,12 @@
     title: '计算器', fullOnEnter: false,
     draw: function (ctx, S) {
       S0.statusBar(ctx, S, '计算器', '定点显示');
-      Ink.fillRect(ctx, 32, 72, W - 64, 120, S.night ? TK.ink : TK.paper);
-      Ink.strokeRect(ctx, 32, 72, W - 64, 120, TK.ink, 2);
-      Ink.text(ctx, Ink.fitText(ctx, S.calcExpr || '0', W - 96, 44, 'sans', 600),
-        W - 48, 150, 44, S.night ? TK.paper : TK.ink, { align: 'right', weight: 600 });
+      /* 显示区与按键同一套圆角（R_MD）：上一版显示区是纯直角 + 2 px 描边，
+       * 按键却是圆角，同一屏里两种转角语言。描边也去掉 —— 2 px 是「接管态」语义，
+       * 一个静态显示区不该占用它。 */
+      Ink.fillRR(ctx, 32, 72, W - 64, 120, R_MD, S.night ? TK.ink : TK.paper);
+      Ink.text(ctx, Ink.fitText(ctx, S.calcExpr || '0', W - 96, TY.title, 'sans', 600),
+        W - 48, 150, TY.title, S.night ? TK.paper : TK.ink, { align: 'right', weight: 600 });
       if (S.calcErr) {
         Ink.text(ctx, S.calcErr, 48, 176, 18, TK.ink3);
       }
@@ -132,7 +135,7 @@
         var col = i % cols, row = Math.floor(i / cols);
         var r = { x: 32 + col * (kw + 12), y: 216 + row * (kh + 12), w: kw, h: kh };
         var isAct = (KEYS[i] === '=' || KEYS[i] === 'C');
-        Ink.drawButton(ctx, r, KEYS[i], { size: 32, inverse: isAct, weight: 600 });
+        Ink.drawButton(ctx, r, KEYS[i], { size: TY.subhead, inverse: isAct, weight: 600 });
         S.keyRects.push({ r: r, k: KEYS[i] });
       }
       S0.bottomBar(ctx, S, '点击按键 · 左上角返回');
@@ -241,7 +244,8 @@
       var dx = (W - dw) / 2 + S.imgPanX, dy = 180 + S.imgPanY;
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(src, dx, dy, dw, dh);
-      Ink.strokeRect(ctx, dx, dy, dw, dh, TK.ink, 2);
+      /* 图片本身是内容，不加 2 px 描边（那是「接管态」语义）；只要一条 1 px 边提示边界。 */
+      Ink.strokeRect(ctx, dx, dy, dw, dh, TK.ink4, 1);
       S.viewRect = { x: dx, y: dy, w: dw, h: dh };
       S0.bottomBar(ctx, S, '点击右侧切换图片 · 双击缩放 · 左上角返回');
     },
@@ -267,18 +271,19 @@
       ];
       S.fileRects = [];
       for (var i = 0; i < entries.length; i++) {
-        var y = 96 + i * 132;
-        Ink.strokeRect(ctx, 32, y, W - 64, 112, TK.ink, 2);
-        Ink.text(ctx, entries[i].t, 56, y + 44, 26, S.night ? TK.paper : TK.ink, { weight: 600 });
+        /* 行距 16 与目录 / 设置 / 列表书架同一条节奏；底色分层取代 2 px 描边。 */
+        var y = 96 + i * 128;
+        Ink.fillRR(ctx, 32, y, W - 64, 112, R_MD, TK.card);
+        Ink.text(ctx, entries[i].t, 56, y + 44, TY.subhead, S.night ? TK.paper : TK.ink, { weight: 600 });
         Ink.text(ctx, entries[i].d, 56, y + 80, 18, TK.ink2);
-        Ink.text(ctx, entries[i].st, W - 56, y + 44, 20,
+        Ink.text(ctx, entries[i].st, W - 56, y + 44, TY.body,
           entries[i].st === '已连接' ? TK.ink : TK.ink3, { align: 'right', weight: 600 });
         S.fileRects.push({ x: 32, y: y, w: W - 64, h: 112, i: i });
       }
       if (S.transferPct >= 0) {
-        Ink.text(ctx, '正在接收《潮汐与账本》', 32, 520, 22, S.night ? TK.paper : TK.ink);
-        Ink.drawProgress(ctx, 32, 544, W - 64, S.transferPct);
-        Ink.text(ctx, S.transferPct + '% · 2.1 MB / 3.4 MB · CRC32 校验中', 32, 580, 16, TK.ink2);
+        Ink.text(ctx, '正在接收《潮汐与账本》', 32, 488, 22, S.night ? TK.paper : TK.ink);
+        Ink.drawProgress(ctx, 32, 512, W - 64, S.transferPct);
+        Ink.text(ctx, S.transferPct + '% · 2.1 MB / 3.4 MB · CRC32 校验中', 32, 548, 16, TK.ink2);
       }
       S0.bottomBar(ctx, S, '点击入口开始 · 左上角返回');
     },
@@ -312,11 +317,11 @@
       for (var i = 0; i < steps.length; i++) {
         var y = 96 + i * 118;
         var done = (i < S.otaStage);
-        Ink.fillRect(ctx, 32, y, 8, 92, done ? TK.ink : TK.ink4);
+        Ink.fillRR(ctx, 32, y, 8, 92, 4, done ? TK.ink : TK.ink4);
         Ink.text(ctx, (i + 1) + '. ' + steps[i][0], 60, y + 30, 24,
           S.night ? TK.paper : TK.ink, { weight: 600 });
         Ink.text(ctx, steps[i][1], 60, y + 62, 18, TK.ink2);
-        Ink.text(ctx, done ? '已完成' : steps[i][2], W - 32, y + 30, 20,
+        Ink.text(ctx, done ? '已完成' : steps[i][2], W - 32, y + 30, TY.body,
           done ? TK.ink : TK.ink3, { align: 'right', weight: 600 });
       }
       var r = { x: 32, y: H - 140, w: (W - 80) / 2, h: 60 };

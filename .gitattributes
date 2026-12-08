@@ -1,0 +1,10 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.webp binary
+*.zip binary
+*.bin binary
+*.exe binary
+*.pdb binary
+*.axf binary

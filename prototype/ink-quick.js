@@ -17,7 +17,7 @@
 
   var Ink = global.Ink;
   var W = Ink.W;
-  var R_MAIN = Ink.R_MAIN, MARGIN = Ink.MARGIN;
+  var TY = Ink.TYPE, R_MAIN = Ink.R_MAIN, MARGIN = Ink.MARGIN;
 
   /* 圆钮：直径 96 px。TOUCH_MIN=56 是下限，96 更接近 kiikoread 实机观感。 */
   var R_BTN = 48;
@@ -200,7 +200,7 @@
     Ink.zone('soft', { x: P.x, y: P.y, w: P.w, h: P.h });
 
     Ink.text(ctx, '快捷面板', P.x + 32, P.y + 54, 24, t.ink, { weight: 600 });
-    Ink.text(ctx, q.hint || '按下先反馈，松手才执行', P.x + 32, P.y + 84, 16, t.ink3);
+    Ink.text(ctx, q.hint || '按下先反馈，松手才执行', P.x + 32, P.y + 84, TY.meta, t.ink3);
 
     var C = P.close;
     Ink.ring(ctx, C.x + C.w / 2, C.y + C.h / 2, C.w / 2 - 1, t.ink3, 2);
@@ -257,7 +257,7 @@
 
     Ink.text(ctx, '提交次数 1 · 强弱区同轮扫描同步呈现', R.x + 32, R.y + 186, 18, t.ink);
     Ink.text(ctx, '并集 ' + (uni ? uni.w + '×' + uni.h + ' px' : '—') + ' 一次送显，不拆多次',
-      R.x + 32, R.y + 216, 15, t.ink3);
+      R.x + 32, R.y + 216, TY.micro, t.ink3);
 
     /* 这一行刻意不随 pressed/done 变化：面板下方的说明区若跟着状态改字，
      * 就自己破坏了「按下只脏一个圆钮」——评审时也会误判成整块重绘。 */
@@ -265,8 +265,8 @@
     Ink.text(ctx, '单圆钮脏区 ' + (b0.r * 2) + '×' + (b0.r * 2) + ' px · ' + blocksOf(b0) +
       ' 块，不整屏重绘', R.x + 32, R.y + 254, 16, t.ink2);
     Ink.text(ctx, '强：封面/材质/图片/正文　柔：状态栏/题头/分页栏/列表',
-      R.x + 32, R.y + 288, 15, t.ink4);
-    Ink.text(ctx, '手动全刷不重排：直接对当前帧缓冲全刷', R.x + 32, R.y + 314, 15, t.ink4);
+      R.x + 32, R.y + 288, TY.micro, t.ink4);
+    Ink.text(ctx, '手动全刷不重排：直接对当前帧缓冲全刷', R.x + 32, R.y + 314, TY.micro, t.ink4);
   }
 
   function close(S) {
