@@ -1,0 +1,20 @@
+# 编译产物：用 README 里的 zig 命令自行生成，不入库
+firmware/build/
+*.o
+*.obj
+*.exe
+*.pdb
+*.map
+*.elf
+*.bin.tmp
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 本地临时
+*.log
+tmp/
