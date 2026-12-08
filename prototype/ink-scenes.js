@@ -118,9 +118,13 @@
     if (right) { Ink.text(ctx, right, bx - 96, 31, TY.micro, t.ink3, { align: 'right' }); }
   }
 
-  var NAV_KEYS = ['home', 'library', 'files', 'settings'];
+var NAV_KEYS = ['home', 'library', 'files', 'settings'];
   var NAV_OF = { library: 'library', files: 'files', settings: 'settings' };
-  /* 底栏 = 胶囊容器 + 4 个线性图标；当前页用「黑色实心圆底 + 白色图标」表示，不用横条。
+  /* 当前项胶囊：高 44（居中于 56 高的底栏）、宽 96。单圆直径 44 在 173 px 的槽位里
+   * 只占 25%，与两侧留白不成比例；改成 2.2:1 的胶囊后，选中块自身的形状语言
+   * 与底栏容器同族（都是胶囊），一屏里不再混入第二种转角。 */
+  var NAV_PILL_W = 96, NAV_PILL_H = 44;
+  /* 底栏 = 胶囊容器 + 4 个线性图标；当前页用「黑色实心胶囊 + 白色图标」表示，不用横条。
    * hint 是给评审看的操作提示，落在胶囊上方一行；本文件自己的场景不传 hint。 */
   function bottomBar(ctx, S, hint, opt) {
     var t = Ink.th();
@@ -134,11 +138,14 @@
     var slot = w / 4, rects = [];
     for (var i = 0; i < 4; i++) {
       var cx = x + slot * i + slot / 2, cy = y + h / 2;
-      var on = NAV_KEYS[i] === active;
-      /* 当前项 = 黑色实心圆（直径 44）+ 反白图标。底栏不做「按下态」：
+var on = NAV_KEYS[i] === active;
+      /* 当前项 = 黑色实心胶囊 + 反白图标。底栏不做「按下态」：
        * 墨水屏上一次按下反馈就是一次局部刷新，为了 100 ms 的视觉反馈多闪一次不划算，
        * 场景切换本身就是最明确的反馈（ADR-25 微交互原则）。 */
-      if (on) { Ink.fillCircle(ctx, cx, cy, 22, t.ink); }
+      if (on) {
+        Ink.fillPill(ctx, Math.round(cx - NAV_PILL_W / 2), Math.round(cy - NAV_PILL_H / 2),
+          NAV_PILL_W, NAV_PILL_H, t.ink);
+      }
       Ink.icon(ctx, NAV_KEYS[i], cx, cy, 22, on ? t.on : t.ink, 2);
       rects.push({ x: x + slot * i, y: y, w: slot, h: h, k: NAV_KEYS[i] });
     }
