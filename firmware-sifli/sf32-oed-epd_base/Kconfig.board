@@ -1,0 +1,93 @@
+# sf32-oed-epd_base —— OED-EPD 系列共用板级选项
+# 具体引脚在各板自己的 hcpu/board.conf 里覆盖。
+
+config BSP_USING_PINMUX
+    bool "Enable board pinmux"
+    default y
+
+config BSP_USING_KEY1
+    bool "Enable board key1"
+    default n
+
+config BSP_KEY1_PIN
+    int "board key1 pin"
+    depends on BSP_USING_KEY1
+    default 34
+
+config BSP_KEY1_ACTIVE_HIGH
+    bool "board key1 active high"
+    depends on BSP_USING_KEY1
+    default n
+
+config BSP_USING_KEY2
+    bool "Enable board key2"
+    default n
+
+config BSP_KEY2_PIN
+    int "board key2 pin"
+    depends on BSP_USING_KEY2
+    default 38
+
+config BSP_KEY2_ACTIVE_HIGH
+    bool "board key2 active high"
+    depends on BSP_USING_KEY2
+    default n
+
+config BSP_USING_LCD
+    bool "Enable LCD/EPD"
+    default y
+
+config BSP_USING_TOUCHD
+    bool "Enable touch device"
+    default y
+
+config TOUCH_IRQ_PIN
+    int "touch irq pin"
+    default 26
+
+config BSP_USING_PSRAM
+    bool "Enable PSRAM"
+    default y
+
+config BSP_USING_PSRAM1
+    bool "Enable PSRAM1"
+    depends on BSP_USING_PSRAM
+    default y
+
+config BSP_USING_PSRAM2
+    bool "Enable PSRAM2"
+    depends on BSP_USING_PSRAM
+    default n
+
+config CHARGE_USING_SIMPLE_CHARGE
+    bool "Enable simple charge"
+    default n
+
+config BSP_USING_CHARGER
+    bool "Enable charger"
+    default n
+
+config BSP_USING_CHARGER_DETECT
+    bool "Enable charger detect"
+    default n
+
+config BSP_CHARGER_INT_PIN
+    int "charger interrupt pin"
+    depends on BSP_USING_CHARGER
+    default 27
+
+config BSP_CHARGING_PIN
+    int "USB insert detect pin"
+    default 32
+
+config BSP_USING_AW9523
+    bool "Enable AW9523B GPIO expander"
+    default n
+
+config BSP_USING_SDMMC2
+    bool "Enable SDMMC2"
+    default n
+
+config BSP_TF_DETECT_PIN
+    int "TF card detect pin"
+    default 30

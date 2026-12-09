@@ -18,3 +18,9 @@ Thumbs.db
 # 本地临时
 *.log
 tmp/
+
+# SDK 构建中间产物
+firmware-sifli/project/build_*/
+firmware-sifli/project/.sconsign.dblite
+__pycache__/
+*.pyc
