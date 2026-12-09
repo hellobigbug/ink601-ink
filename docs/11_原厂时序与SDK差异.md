@@ -204,6 +204,49 @@ firmware-sifli/sf32-oed-epd_bc601/lcpu/__pycache__/*.pyc
 3. 拆补丁：SBL 阶段码单独一份，必要改动单独一份。
 4. `bc601_board_init.c` 与 SDK 等价性再确认一次，确认后删除。
 
+### 5.4 槽位与布局重叠
+
+原厂 HCPU 应用有两个槽，我们的表里两个槽指向同一地址：
+
+| | 原厂 | 我们 |
+|---|---|---|
+| `ftab[4]` 槽 A | `0x62100000`，`0x360000` | `0x620A0000`，`0x600000` |
+| `ftab[8]` 槽 B | `0x62460000`，`0x360000` | **`0x620A0000`**，`0x600000` |
+
+跑哪个槽由 `sec_configuration` 末尾的 `running_imgs[CORE_HCPU]` 指针决定
+（两份表都是 `0x62001400` → `imgs[2]` → `ftab[4]` → 槽 A），SBL 的
+`select_boot()` 再按 RTC 备份寄存器 `RTC_BACKUP_NAND_OTA_DES` 做切换与回滚。
+
+**B 槽同址不是配置错误**：`tools/build/gen_ftab.py` 里写死
+
+```python
+entries[PartitionIndex.HCPU_IMAGE]      = (base_addr, size, xip_addr, 0)
+entries[PartitionIndex.HCPU_IMAGE_PONG] = (base_addr, size, xip_addr, 0)
+```
+
+SDK 没有提供第二个地址的入口。本方案不走 OTA，没必要为此改 SDK 生成器。
+
+**真正的影响是覆盖**。我们的应用区 `0x620A0000..0x626A0000`：
+
+| 原厂区域 | 范围 | 被覆盖 |
+|---|---|---|
+| `sys`（384KB） | `0x62080000`–`0x620E0000` | 后 256KB |
+| 应用槽 A | `0x62100000`–`0x62460000` | 全部 |
+| 应用槽 B | `0x62460000`–`0x627C0000` | 前 1.5MB |
+
+所以：
+
+1. 刷过我们固件的设备，NAND 里没有可运行的原厂镜像。屏幕上如果还显示完整
+   原厂界面，那是墨水屏保留的上一幅画面，不是从 NAND 跑起来的。
+2. 早期"进了原厂固件但字体全是方块"的现象，地址算术对得上：原厂 app 还在
+   `0x62100000` 跑，而 `sys` 里 2/3 的资源已被我们的应用写坏。
+3. 恢复原厂时必须**同时写回 `sys.bin` 和两个应用槽**，只写槽 A 不够——
+   状态机一旦切到槽 B，载到的是我们的残数据。
+
+已修正：新增 `firmware-sifli/restore-factory.ps1`（按 `downfile.ini` 写全六个
+区域并回读校验），`BUILD.md` 的手工命令补上 `ER_IROM1.bin@0x62460000`，
+`flash.ps1` 增加应用区大小上限检查（超出 6MB 直接拒绝）。
+
 ---
 
 ## 六、原厂 EPD 时序参数（已逆向确认）

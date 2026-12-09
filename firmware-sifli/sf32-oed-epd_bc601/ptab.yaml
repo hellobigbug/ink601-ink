@@ -49,6 +49,19 @@ partitions:
   - HCPU_FLASH_CODE_LOAD_REGION
   # app 必须拷到 PSRAM 执行（NAND 不能 XIP）。
   # SBL 的 dfu_boot_img_in_flash() 会按 ftab 把它从 NAND 拷到 xip_base。
+  #
+  # 关于 A/B 槽位（ftab[4] / ftab[8]）：
+  #   SDK 的 tools/build/gen_ftab.py 把 HCPU_IMAGE_PONG 写死成与 HCPU_IMAGE
+  #   相同的 base，所以本工程没有真正的第二槽，也不支持 OTA 回滚。
+  #   这是有意的：本方案不走 OTA，多写一份 6MB 镜像换取用不上的回滚不划算。
+  #
+  # 关于与原厂布局的关系（恢复原厂固件时必须注意）：
+  #   本应用区 0x620A0000..0x626A0000 会覆盖
+  #     原厂 sys     0x62080000 + 0x60000 -> 后 256KB
+  #     原厂 app A   0x62100000..0x62460000 -> 全部
+  #     原厂 app B   0x62460000..0x627C0000 -> 前 1.5MB
+  #   所以恢复原厂固件要同时写回 sys.bin 和两个 app 槽，
+  #   见 release/BUILD.md 与 firmware-sifli/restore-factory.ps1。
   exec:
     region: psram1
     offset: '0x00000000'

@@ -51,14 +51,31 @@ sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
 
 ## 恢复原厂固件
 
-原厂包自带的 `downfile.ini` 是权威清单，按其中的地址写入即可：
+用 `firmware-sifli/restore-factory.ps1`：
+
+```powershell
+.\firmware-sifli\restore-factory.ps1 -Port COM8 [-FactoryDir <原厂包目录>]
+```
+
+原厂包自带的 `downfile.ini` 是权威清单。注意 **应用有两个槽位**，必须都写：
 
 ```bash
 sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
   write_flash --no-compress --verify \
   ftab.bin@0x62000000 ftab_b.bin@0x62020000 bootloader.bin@0x62060000 \
-  ER_IROM1.bin@0x62100000 sys.bin@0x62080000
+  sys.bin@0x62080000 \
+  ER_IROM1.bin@0x62100000 ER_IROM1.bin@0x62460000
 ```
+
+为什么必须写槽 B：原厂 `ftab` 里 HCPU 应用占 `ftab[4]`（`0x62100000`）和
+`ftab[8]`（`0x62460000`）两个槽。跑哪个槽由 `sec_configuration` 末尾的
+`running_imgs[CORE_HCPU]` 指针决定，SBL 还会根据 RTC 备份寄存器
+`RTC_BACKUP_NAND_OTA_DES` 在槽间切换、失败回滚。我们的 5.3MB 应用写在
+`0x620A0000`，覆盖了原厂 `sys` 的后 256KB 和**两个**应用槽；只恢复槽 A 的话，
+一旦状态机切到槽 B 就会载到我们的残数据。
+
+同理，`sys.bin` 也必须一并刷回：我们的应用区从 `0x620A0000` 开始，切掉了
+原厂 `sys`（`0x62080000`，384KB）的后 2/3。
 
 ## 调试
 
@@ -72,6 +89,8 @@ msh 诊断命令：`uistate`、`fbhist`（帧缓冲灰阶分布）、`fbink <y0>
   时序参数已与原厂逐字段核对：12 项中 10 项相同，不同的 2 项在两边都没有读者。
   当前最可疑的是**行长**：原厂按 1032 像素/行送数（1024 可视 + 8 哑列），
   我们按 1024。详见 `docs/11_原厂时序与SDK差异.md` 第 6.5 节。
+- **应用区余量只剩约 700 KB**（5.31 MB / 6 MB）。超过 6 MB 会撞上
+  `dfu_flash_code`（`0x626A0000`），`flash.ps1` 会直接拒绝刷写。
 - 首次进入「书架」会同步扫描 TF 卡上的 EPUB，期间界面无响应，约 15–20 秒。
 - 启动日志里的 `[SBL:...]` / `[BOOT]` 是调试输出，功能稳定后应移除。
 

@@ -48,6 +48,17 @@ Write-Host ("ftab.bin       : {0} B" -f (Get-Item $Ftab).Length)
 Write-Host ("bootloader.bin : {0} B" -f (Get-Item $Sbl).Length)
 Write-Host ("main.bin       : {0} B" -f (Get-Item $Bin).Length)
 
+# The app region declared in ptab.yaml is 0x600000 (6 MB) at 0x620A0000.
+# Beyond that it would run into dfu_flash_code at 0x626A0000.
+$appSize = (Get-Item $Bin).Length
+$appMax = 0x600000
+if ($appSize -gt $appMax) {
+    Write-Host ("main.bin exceeds the 6 MB app region (0x{0:X} > 0x{1:X})" -f $appSize, $appMax) -ForegroundColor Red
+    exit 1
+}
+Write-Host ("app region     : 0x620A0000 + 0x600000, used {0:P0}, free {1} B" -f ($appSize / $appMax), ($appMax - $appSize))
+Write-Host "note: this overwrites the factory sys tail and BOTH factory app slots; use restore-factory.ps1 to go back." -ForegroundColor DarkGray
+
 $write = $common + @('--connect-attempts', '8', 'write_flash', '--no-compress', '--verify',
     "$Ftab@0x62000000", "$Ftab@0x62020000", "$Sbl@0x62060000", "$Bin@0x620A0000")
 if (-not (Invoke-Sftool $write)) { Write-Host "FLASH FAILED (write)" -ForegroundColor Red; exit 1 }
