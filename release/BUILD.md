@@ -71,6 +71,10 @@ sftool -p COM9 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
 
 ## 已知限制
 
+- **本版源码尚未编译验证**：这台机器上没有 SiFli SDK / arm-gcc，
+  最后一批改动（共用控件层、翻页走 GL16、排版页文案）只有静态检查。
+  首次构建若报错，优先看 `ui_core.cpp` 新增函数与各页的 include。
+- `release/main.bin` 是 `8b9d2b1` 之前的产物，**不含本批改动**。
 - 首次进入「书架」会扫描 TF 卡并解析 EPUB，约需 15–20 秒（阻塞 UI）。
   扫描完成后首页的「继续阅读 / 最近在读」才会有内容。
 - 16 级灰需要 GL16/GC16 波形驱动，纯黑白区域才走快速局刷。
