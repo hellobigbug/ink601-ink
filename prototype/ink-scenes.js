@@ -756,7 +756,7 @@ var on = NAV_KEYS[i] === active;
     zone('soft', pr);
 
     Ink.text(ctx, '阅读排版', pr.x + 32, pr.y + 46, TY.subhead, t.ink, { weight: 600 });
-    S.prefReset = { x: pr.x + pr.w - 128, y: pr.y + 22, w: 104, h: 40 };
+    S.prefReset = { x: pr.x + pr.w - 128, y: pr.y + 22, w: 104, h: 44 };
     Ink.text(ctx, '恢复默认', S.prefReset.x + S.prefReset.w, pr.y + 48, TY.meta, t.ink3,
       { align: 'right' });
 
@@ -786,7 +786,7 @@ var on = NAV_KEYS[i] === active;
     S.prefWeight = [];
     var sw = (pr.w - 128 - 28 - 16) / 3;
     for (var w = 0; w < WEIGHTS.length; w++) {
-      var wr = { x: cx0 + w * (sw + 8), y: wy + 4, w: sw, h: 40 };
+      var wr = { x: cx0 + w * (sw + 8), y: wy + 4, w: sw, h: 44 };
       Ink.drawButton(ctx, wr, WEIGHTS[w][0], { size: TY.body, inverse: curW === WEIGHTS[w][1] });
       S.prefWeight.push(wr);
     }
@@ -798,12 +798,12 @@ var on = NAV_KEYS[i] === active;
     S.prefAlign = [];
     var aw = (pr.w - 128 - 28 - 8) / 2;
     for (var a = 0; a < al.length; a++) {
-      var ar = { x: cx0 + a * (aw + 8), y: ay + 4, w: aw, h: 40 };
+      var ar = { x: cx0 + a * (aw + 8), y: ay + 4, w: aw, h: 44 };
       Ink.drawButton(ctx, ar, al[a][0], { size: TY.body, inverse: !!sv(S, 'justify', true) === al[a][1] });
       S.prefAlign.push(ar);
     }
 
-    S.prefDone = { x: pr.x + 24, y: pr.y + pr.h - 56, w: pr.w - 48, h: 44 };
+    S.prefDone = { x: pr.x + 24, y: pr.y + pr.h - 64, w: pr.w - 48, h: 52 };
     Ink.drawButton(ctx, S.prefDone, '完成', { size: TY.body, inverse: true, weight: 600 });
   }
   var Reader = {
@@ -974,8 +974,8 @@ var on = NAV_KEYS[i] === active;
       S.tocOffset = off;
 
       /* 每次跳 10 章：长书里一页页翻目录比翻正文还慢。 */
-      var jump = { x: W - MARGIN - 176, y: 56, w: 80, h: 40 };
-      var jump2 = { x: W - MARGIN - 88, y: 56, w: 80, h: 40 };
+      var jump = { x: W - MARGIN - 176, y: 56, w: 80, h: 44 };
+      var jump2 = { x: W - MARGIN - 88, y: 56, w: 80, h: 44 };
       S.tocJump = [jump, jump2];
       var canUp = off > 0, canDn = off < maxOff;
       Ink.drawButton(ctx, jump, '前 10', { size: TY.meta, disabled: !canUp, radius: R_MD });
@@ -1040,7 +1040,7 @@ var on = NAV_KEYS[i] === active;
        * 看一眼列表 → 顺手加一条，比在工具栏里猜两个书签图标哪个是「加」更直接。 */
       var here = (S.page | 0);
       var has = S.bookmarks.some(function (b) { return b.page === here; });
-      S.markAdd = { x: MARGIN, y: CONTENT_TOP_TIGHT, w: W - 2 * MARGIN, h: 64 };
+      S.markAdd = { x: MARGIN, y: CONTENT_TOP_TIGHT, w: W - 2 * MARGIN, h: 52 };
       Ink.drawButton(ctx, S.markAdd, has ? '移除本页书签（第 ' + (here + 1) + ' 页）'
         : '＋ 收藏本页（第 ' + (here + 1) + ' 页）',
         { size: TY.body, radius: R_MD, ghost: true });
@@ -1269,8 +1269,8 @@ var on = NAV_KEYS[i] === active;
         W / 2, card.y + 226, TY.micro, t.ink3, { align: 'center' });
 
       /* 两条滑条都拉满内容宽度：滑条越短，中间值越难落准。 */
-      var r1 = { x: MARGIN, y: 452, w: W - 2 * MARGIN, h: 60 };
-      var r2 = { x: MARGIN, y: 560, w: W - 2 * MARGIN, h: 60 };
+      var r1 = { x: MARGIN, y: 452, w: W - 2 * MARGIN, h: 52 };
+      var r2 = { x: MARGIN, y: 560, w: W - 2 * MARGIN, h: 52 };
       Ink.text(ctx, '冷光', r1.x, r1.y, TY.body, t.ink, { weight: 600 });
       Ink.text(ctx, cold + '%', r1.x + r1.w, r1.y, TY.body, t.ink, { align: 'right', weight: 600 });
       Ink.drawSlider(ctx, r1.x, r1.y + 32, r1.w, cold);
@@ -1339,12 +1339,12 @@ var on = NAV_KEYS[i] === active;
     var t = Ink.th();
     var st = lockStyleOf(S);
     var rects = [];
-    var chip = Ink.drawChip(ctx, MARGIN, H - 72, '样式 ' + LOCK_NAMES[st], { size: 18, h: 56, on: true });
+    var chip = Ink.drawChip(ctx, MARGIN, H - 72, '样式 ' + LOCK_NAMES[st], { size: 18, h: 52, on: true });
     chip.k = 'style';
     rects.push(chip);
     if (st === 'wallpaper') {
       var c2 = Ink.drawChip(ctx, chip.x + chip.w + 12, H - 72,
-        '壁纸 ' + (((sv(S, 'lockWallpaper', 0) | 0) % 3) + 1) + ' / 3', { size: 18, h: 56 });
+        '壁纸 ' + (((sv(S, 'lockWallpaper', 0) | 0) % 3) + 1) + ' / 3', { size: 18, h: 52 });
       c2.k = 'wall';
       rects.push(c2);
     }

@@ -380,11 +380,11 @@
       S.fsPaste = null;
       S.fsMultiBtn = null;
       if (S.fsClip) {
-        S.fsPaste = { x: W - 32 - 140, y: 62, w: 140, h: 44 };
+        S.fsPaste = { x: W - 32 - 140, y: 62, w: 140, h: 52 };
         Ink.drawButton(ctx, S.fsPaste, '粘贴 ' + S.fsClip.items.length + ' 项',
           { size: TY.meta, inverse: true, radius: R_MD });
       } else if (!multi && node.files.length) {
-        S.fsMultiBtn = { x: W - 32 - 92, y: 62, w: 92, h: 44 };
+        S.fsMultiBtn = { x: W - 32 - 92, y: 62, w: 92, h: 52 };
         Ink.drawButton(ctx, S.fsMultiBtn, '多选', { size: TY.meta, radius: R_MD, ghost: true });
         Ink.text(ctx, (node.dirs.length + node.files.length) + ' 项',
           S.fsMultiBtn.x - 20, 94, TY.meta, t.ink3, { align: 'right' });
@@ -466,7 +466,7 @@
         var aw = (W - 64 - 8 * (acts.length - 1)) / acts.length;
         Ink.text(ctx, '已选 ' + (S.fsSel || []).length + ' 项', 32, 936, TY.micro, t.ink3);
         for (var a = 0; a < acts.length; a++) {
-          var ar = { x: 32 + a * (aw + 8), y: 948, w: aw, h: 56 };
+          var ar = { x: 32 + a * (aw + 8), y: 948, w: aw, h: 52 };
           var off = !(S.fsSel || []).length && acts[a].k !== 'all' && acts[a].k !== 'exit';
           Ink.drawButton(ctx, ar, acts[a].t, {
             size: TY.meta, radius: R_MD, disabled: off,
@@ -732,7 +732,7 @@
       for (var i = 0; i < steps.length; i++) {
         var y = 128 + i * 118;
         var done = (i < S.otaStage);
-        Ink.fillRR(ctx, 32, y, 8, 92, 4, done ? Ink.th().accent : t.ink4);
+        Ink.fillRR(ctx, 32, y, 8, 92, 4, done ? Ink.th().accent : t.ink4);  // pill 半径 = min(8,92)/2
         Ink.text(ctx, (i + 1) + '. ' + steps[i][0], 60, y + 30, 24,
           t.ink, { weight: 600 });
         Ink.text(ctx, steps[i][1], 60, y + 62, 18, t.ink2);
@@ -741,8 +741,8 @@
       }
       /* 按钮底沿必须让出 bottomBar 的提示行（H-84）与底栏（H-80）：
        * 原来 y = H-140 正好压到 H-80，把「升级期间禁止休眠」整行盖住了。 */
-      var r = { x: 32, y: H - 190, w: (W - 80) / 2, h: 60 };
-      var r2 = { x: 48 + (W - 80) / 2, y: H - 190, w: (W - 80) / 2, h: 60 };
+      var r = { x: 32, y: H - 190, w: (W - 80) / 2, h: 52 };
+      var r2 = { x: 48 + (W - 80) / 2, y: H - 190, w: (W - 80) / 2, h: 52 };
       Ink.drawButton(ctx, r, '开始升级', { size: 22, inverse: true });
       Ink.drawButton(ctx, r2, '模拟失败回滚', { size: 22 });
       S.otaRects = [r, r2];
@@ -777,7 +777,7 @@
       S0.statusBar(ctx, S, S.clock || '20:41', '');
       S0.headerRow(ctx, S, '异常态', (S.edgeIdx % EDGE.length + 1) + ' / 6 · 空状态与错误态');
       Ink.drawStatePage(ctx, e.k, e.t, e.d, S.night);
-      var r = { x: (W - 360) / 2, y: 700, w: 360, h: 60 };
+      var r = { x: (W - 360) / 2, y: 700, w: 360, h: 52 };
       Ink.drawButton(ctx, r, '下一个异常态', { size: 22, inverse: true });
       S.edgeRect = r;
       S0.bottomBar(ctx, S, '');

@@ -47,7 +47,7 @@
     }
   })();
 
-  var CLOSE = { x: W - 32 - 48, y: 52, w: 48, h: 48 };
+  var CLOSE = { x: W - 32 - 48, y: 52, w: 44, h: 44 };
   var PANEL = {
     x: 0, y: 0, w: W, h: SHEET_H, radius: SHEET_R,
     buttons: BTNS, close: CLOSE, rowCy: ROW_CY
@@ -283,9 +283,9 @@
     Ink.hline(ctx, 32, 318, W - 64, t.ink4, 1);
 
     /* 色标 + 数字排成一行，比上一版的两块色标列表省一半高度。 */
-    Ink.fillRR(ctx, 32, 340, 12, 12, 4, t.accent);
+    Ink.fillRR(ctx, 32, 340, 12, 12, 6, t.accent);
     Ink.text(ctx, '强 ' + nStrong, 52, 351, TY.micro, t.ink2);
-    Ink.fillRR(ctx, 132, 340, 12, 12, 4, t.ink4);
+    Ink.fillRR(ctx, 132, 340, 12, 12, 6, t.ink4);
     Ink.text(ctx, '柔 ' + nSoft, 152, 351, TY.micro, t.ink2);
     Ink.text(ctx, '1 次送显' + (uni ? ' · 并集 ' + uni.w + '×' + uni.h : ''),
       W - 32, 351, TY.micro, t.ink3, { align: 'right' });

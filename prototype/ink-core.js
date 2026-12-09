@@ -29,7 +29,10 @@
   var TOKEN = {
     ink: GRAY[0],      // G0  #000000 主文字 / 图标 / 强调
     ink2: GRAY[4],     // G4  #444444 次要文字 / 辅助说明
-    ink3: GRAY[9],     // G9  #999999 三级文字 / 滑块轨道 / 禁用
+    /* G9 (#999) 在白纸上只有 2.85:1，14–16 px 的注记读不清。
+     * 提到 G6 (#666)：白底 5.74:1，承托框 G13 上 4.23:1，
+     * 仍然明显轻于 G4 的正文灰，层级靠亮度差而不是靠「淡到看不见」。 */
+    ink3: GRAY[6],     // G6  #666666 三级文字 / 滑块轨道 / 禁用
     ink4: GRAY[11],    // G11 #BBBBBB 浅分隔 / 占位
     card: GRAY[12],    // G12 #CCCCCC 卡片 / 模块底 / 书架隔板
     surface: GRAY[13], // G13 #DDDDDD 页面底（不再是纯白）
@@ -876,7 +879,7 @@
     var t = th();
     var size = opt.size || TYPE.body;
     var w = Math.ceil(measure(ctx, label, size, { weight: opt.on ? 600 : 400 })) + chipPadX(size) * 2;
-    var h = opt.h || 48;
+    var h = opt.h || 52;
     /* 未激活 chip 从「实心灰胶囊」改成「纸面 + 发丝描边」：一排 7 个灰胶囊
      * 会把控制行压成一条重带，白底 chip 让控制行退到内容之后，激活态仍然最重。 */
     if (opt.plain) {
@@ -922,7 +925,7 @@
       ctx.beginPath(); ctx.moveTo(cx - 60, cy - 80); ctx.lineTo(cx + 60, cy + 40); ctx.stroke();
     } else {
       for (var i = 0; i < 3; i++) {
-        fillRR(ctx, cx - 62 + i * 46, cy - 14, 28, 28, 8, i === 1 ? c : t.ink3);
+        fillRR(ctx, cx - 62 + i * 46, cy - 14, 28, 28, 14, i === 1 ? c : t.ink3);
       }
     }
     text(ctx, title, cx, cy + 124, 28, t.ink, { align: 'center', weight: 600 });

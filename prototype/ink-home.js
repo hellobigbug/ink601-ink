@@ -641,7 +641,7 @@ if (wide) {
 
     var pad = 24;
     Ink.text(ctx, '最近在读', r.x + pad, r.y + 34, TY.body, t.ink, { weight: 600 });
-    Ink.text(ctx, '本周 ' + total.toFixed(1) + ' 小时', r.x + r.w - pad, r.y + 35, TY.meta, t.ink3,
+    Ink.text(ctx, '本周 ' + total.toFixed(1) + ' 小时', r.x + r.w - pad, r.y + 35, TY.meta, t.ink2,
       { align: 'right' });
 
     var books = shelfBooks(S);
@@ -697,7 +697,7 @@ var cx = W / 2;
     /* 「交换」只在浏览态出现一次（双组件时）：它是编辑动作，不该常驻首页。 */
     var swap = null;
     if (cards.length > 1) {
-      swap = { x: r.x + r.w - 24 - 96, y: r.y + 16, w: 96, h: 44 };
+      swap = { x: r.x + r.w - 24 - 96, y: r.y + 16, w: 96, h: 52 };
       Ink.fillPill(ctx, swap.x, swap.y, swap.w, swap.h, t.card);
       Ink.text(ctx, '交换', swap.x + swap.w / 2, swap.y + 29, 18, t.ink, { align: 'center' });
       zone('soft', swap);
@@ -716,7 +716,7 @@ var cx = W / 2;
     Ink.fillCircle(ctx, next.x + 44, cy, 40, t.card);
     Ink.icon(ctx, 'chevL', prev.x + 44, cy, 36, t.ink2, 2);
     Ink.icon(ctx, 'chevR', next.x + 44, cy, 36, t.ink2, 2);
-    var confirm = { x: cx - 120, y: r.y + r.h - 120, w: 240, h: 64 };
+    var confirm = { x: cx - 120, y: r.y + r.h - 120, w: 240, h: 52 };
     Ink.fillRR(ctx, confirm.x, confirm.y, confirm.w, confirm.h, R_MD, t.accent);
     Ink.text(ctx, '确认应用', cx, confirm.y + 42, 24, t.on, { align: 'center', weight: 600 });
 Ink.text(ctx, '左右浏览同族样式 · 点组件也能换', cx, r.y + r.h - 36, 16, t.ink3, { align: 'center' });
