@@ -471,6 +471,17 @@ void ui_chevron(Renderer *r, int x, int y, int size)
   }
 }
 
+/* 左向箭头：上一页用。与 ui_chevron 同一套线条语言（3px 点阵、8px 高），
+ * 不再拿 "<" 字符当图标——字形与其它线条图标的粗细对不上。 */
+void ui_chevron_left(Renderer *r, int x, int y, int size)
+{
+  for (int i = 0; i < size; i++)
+  {
+    r->fill_rect(x + i, y + size - i, 3, 3, 0);
+    r->fill_rect(x + i, y + size + i, 3, 3, 0);
+  }
+}
+
 // 细密黑点遮罩：3px 网格上 1px 黑点（约 11% 覆盖），压暗背景但保留可读性。
 // 纯黑白网点，快速局刷可正常驱动。
 void ui_dither_mask(Renderer *r, int x, int y, int w, int h)

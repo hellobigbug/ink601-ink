@@ -221,6 +221,13 @@ public:
     const int M = UiTheme::MARGIN;
     const int content_w = UiTheme::SCREEN_W - M * 2;
 
+    /* 4×3 网格：每页 12 本。m_rows 必须在这里就定下来 —— 下面的翻页控件
+     * 先于网格绘制，用旧值（构造时是 6）算页数会显示成「1 / 2」，
+     * 而网格实际一页 12 本。 */
+    const int COLS = 4, ROWS_N = 3;
+    const int PER_PAGE = COLS * ROWS_N;
+    m_rows = PER_PAGE;
+
     int y = UiTheme::CONTENT_Y + 8;
     /* 英文眉题（LIBRARY）已移除：中文标题本身就是页面名，双语并列是旧设计的多余层 */
     int ty = y + 6;
@@ -243,22 +250,23 @@ public:
 
     // 翻页控件与"全部书籍"同行右侧
     {
-      const int btn = 40;
-      int bx2 = UiTheme::SCREEN_W - M - btn;
-      int bx1 = bx2 - btn - 10;
-      int by = list_label_y + (lh - btn) / 2;
-      ui_round_stroke(renderer, bx1, by, btn, btn, UiTheme::R_MD, 2);
-      ui_round_stroke(renderer, bx2, by, btn, btn, UiTheme::R_MD, 2);
-      int gw = renderer->get_text_width("<");
-      ui_text(renderer, bx1 + (btn - gw) / 2, by + (btn - lh) / 2, "<");
-      ui_text(renderer, bx2 + (btn - gw) / 2, by + (btn - lh) / 2, ">");
+      /* 页码是文字信息，交给文字表达：两条线条箭头夹住「1 / 4」，
+       * 不再用两个 40×40 描边方按钮 + "<" ">" 字符。方框在整页里多出两个
+       * 高权重矩形，字符箭头又和线条图标粗细对不上。 */
+      const int icon = 14;   /* 8 px 半点阵的视觉宽度 */
       int pages = count > 0 ? (count + m_rows - 1) / m_rows : 1;
       char pg[24];
       rt_snprintf(pg, sizeof(pg), "%d / %d", m_page + 1, pages);
       int pw = renderer->get_text_width(pg);
-      ui_text_gray(renderer, bx1 - pw - 14, by + (btn - lh) / 2, pg, false, UiTheme::GRAY_TEXT);
-      g_ui_controls.add(bx1, by, btn, btn, ID_LIB_PREV, UI_CTL_TAP);
-      g_ui_controls.add(bx2, by, btn, btn, ID_LIB_NEXT, UI_CTL_TAP);
+      int group_w = icon + 12 + pw + 12 + icon;
+      int gx = UiTheme::SCREEN_W - M - group_w;
+      int gy = list_label_y + (lh - 19) / 2;
+      ui_chevron_left(renderer, gx, gy, 8);
+      ui_text(renderer, gx + icon + 12, list_label_y, pg, false);
+      ui_chevron(renderer, gx + icon + 12 + pw + 12, gy, 8);
+      /* 命中区仍然给足 48 px，视觉小而点击大 */
+      g_ui_controls.add(gx - 12, gy - 14, 48, 48, ID_LIB_PREV, UI_CTL_TAP);
+      g_ui_controls.add(gx + group_w - 36, gy - 14, 48, 48, ID_LIB_NEXT, UI_CTL_TAP);
     }
 
     /* ---- 4×3 灰框网格 ----
@@ -266,10 +274,6 @@ public:
      * 之前是长条列表（一行一本，一屏 8 本），信息密度低且每行都是同一种白卡。 */
     int list_y = list_label_y + lh + 10;
     int list_h = UiTheme::NAV_Y - 24 - list_y;
-    const int COLS = 4, ROWS_N = 3;
-    const int PER_PAGE = COLS * ROWS_N;
-
-    m_rows = PER_PAGE;     /* 网格下一页 12 本，翻页逻辑沿用 m_rows */
     int pages = (count + PER_PAGE - 1) / PER_PAGE;
     if (m_page >= pages) m_page = pages - 1;
     if (m_page < 0) m_page = 0;
@@ -369,7 +373,7 @@ public:
 
 private:
   static const int MAX_ROWS = 8;   /* 行高 96，内容区约可容 7 行 */
-  int m_rows = 6;
+  int m_rows = 12;   /* 4×3 网格；构造时就要是每页本数 */
 
   int bookCount() const
   {
@@ -557,24 +561,22 @@ public:
     /* ---------------- 1. 时钟带 64..384 ---------------- */
     {
       const int TOP = 64, CH = 320;
-      const int BIG = 104, hLabel = 16, hDate = 26;
+      /* 不再画「本地时间」小标：104 px 的时间自己说明这是什么，
+       * 上面再挂一行同义小字只会把大字往下压、把三段挤成四段。 */
+      const int BIG = 104, hDate = 26;
       const int hTime = BIG * 76 / 100;
-      const int gapA = 18, gapB = 26;
-      const int DH = hLabel + gapA + hTime + gapB + hDate;
+      const int gapB = 22;
+      const int DH = hTime + gapB + hDate;
       const int y0 = TOP + (CH - DH) / 2;
 
       int hh = -1, mm = 0, mon = 0, day = 0, wd = 0;
       home_now(&hh, &mm, &mon, &day, &wd);
 
-      home_set_size(16);
-      home_text_c(renderer, UiTheme::SCREEN_W / 2, y0 + hLabel, "本地时间", false,
-                  UiTheme::G_AUX);
-
       char tb[8];
       if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
       else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
       home_set_size(BIG);
-      home_text_c(renderer, UiTheme::SCREEN_W / 2, y0 + hLabel + gapA + hTime, tb, true, 0);
+      home_text_c(renderer, UiTheme::SCREEN_W / 2, y0 + hTime, tb, true, 0);
 
       static const char *kWd[7] = {"星期日", "星期一", "星期二", "星期三",
                                    "星期四", "星期五", "星期六"};
@@ -627,13 +629,15 @@ public:
                     (int)it.current_section + 1, (int)it.current_page + 1);
         home_text(renderer, tx, cyy + 92, sub, false, UiTheme::G_ACCENT);
 
-        int barW = textW < 280 ? textW : 280;
-        ui_progress(renderer, tx, cyy + 126, barW, 6, pct);
-
+        /* 只留环，不再同时画一条进度条：环和条编码的是同一个数，
+         * 并排放等于把百分比说了两遍。这行换成「本章还剩几页」——
+         * 和百分比是两种单位，不重复。 */
         home_set_size(16);
+        int left_pages = (int)it.pages_in_current_section - (int)it.current_page;
+        if (left_pages < 0) left_pages = 0;
         char tail[32];
-        rt_snprintf(tail, sizeof(tail), "本章已读 %d%%", pct);
-        home_text(renderer, tx, cyy + 160, tail, false, UiTheme::G_AUX);
+        rt_snprintf(tail, sizeof(tail), "本章还剩 %d 页", left_pages);
+        home_text(renderer, tx, cyy + 134, tail, false, UiTheme::G_AUX);
 
         ui_ring(renderer, ringX, cardy + cardh / 2, ringR, 6, pct);
         home_set_size(18);
@@ -713,13 +717,12 @@ public:
         home_fit(renderer, tname, sizeof(tname), book_title(it), cw3);
         home_text(renderer, bx, cy0 + ch3 + 30, tname, true, 0);
 
-        ui_progress(renderer, bx, cy0 + ch3 + 44, cw3 - 44, 4, pct);
-
+        /* 书名占满整列，百分比另起一行左对齐：四本书各带一条 4 px 进度条 +
+         * 一个右浮的百分比，横向读起来像条形码；并到书名同一行又会把书名截短。 */
         home_set_size(14);
         char pb[8];
         rt_snprintf(pb, sizeof(pb), "%d%%", pct);
-        int pw = renderer->get_text_width(pb);
-        home_text(renderer, bx + cw3 - pw, cy0 + ch3 + 52, pb, false, UiTheme::G_AUX);
+        home_text(renderer, bx, cy0 + ch3 + 56, pb, false, UiTheme::G_ACCENT);
 
         g_ui_controls.add(bx, cy0, cw3, ch3 + 64, ID_SHELF_ROW_BASE + k, UI_CTL_TAP);
       }
@@ -1028,7 +1031,7 @@ public:
 
 private:
   static const int MAX_ROWS = 6;
-  int m_rows = 6;
+  int m_rows = 12;   /* 4×3 网格；构造时就要是每页本数 */
   static const int MAX_ENTRIES = 64;
 
   struct Entry

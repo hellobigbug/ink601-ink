@@ -303,12 +303,13 @@
     /* 三段（标签 / 时间 / 日期）先算出总高，整块落在卡片中线。
      * 上一版全是 r.y + 固定偏移，卡片一变高内容就全堆在上半部；那条 1 px 分隔线
      * 与「墨芯 · 无推送打扰」也一并去掉——首页不需要标语。 */
-    var hLabel = 16, hTime = Math.round(big * 0.76), hDate = 26;
-    var gapA = 18, gapB = 26;
-    var DH = hLabel + gapA + hTime + gapB + hDate;
+    /* 去掉「本地时间」小标：104 px 的时间自己就能说明这是什么，
+     * 上面再挂一行同义的小字只会把大字往下压、把三段挤成四段。 */
+    var hTime = Math.round(big * 0.76), hDate = 26;
+    var gapB = 22;
+    var DH = hTime + gapB + hDate;
     var y0 = r.y + Math.round((r.h - DH) / 2);
-    Ink.text(ctx, '本地时间', cx, y0 + hLabel, 16, t.ink3, { align: 'center' });
-    Ink.text(ctx, pad2(p.h) + ':' + pad2(p.m), cx, y0 + hLabel + gapA + hTime,
+    Ink.text(ctx, pad2(p.h) + ':' + pad2(p.m), cx, y0 + hTime,
       big, t.ink, { align: 'center', weight: 600 });
     Ink.text(ctx, p.mon + ' 月 ' + p.day + ' 日 ' + WD[p.wd],
       cx, y0 + DH - 4, TY.body, t.ink2, { align: 'center' });
@@ -593,12 +594,11 @@ if (wide) {
     Ink.text(ctx, Ink.fitText(ctx, book.a + ' · 第 2 章', textW, TY.body, 'sans'),
       tx, cy0 + 92, TY.body, t.ink2);
 
-    /* 细进度条铺在文字下方：条给「读了多少」一个可量的长度，
-     * 环给「还剩多少」一个可感的比例，两者分工不重复。 */
-    var barW = Math.min(textW, 280);
-    Ink.drawProgress(ctx, tx, cy0 + 126, barW, Math.round(pct * 100), { h: 6 });
+    /* 只留环，不再同时画一条进度条：环和条编码的是同一个数，
+     * 并排放等于把 62% 说了两遍，还把卡片下半部压成两条平行线。
+     * 环负责「一眼看比例」，下面这行字负责「还剩多久」，两种单位，不重复。 */
     Ink.text(ctx, '剩余约 ' + Math.round((1 - pct) * 65) / 10 + ' 小时',
-      tx, cy0 + 160, TY.meta, t.ink3);
+      tx, cy0 + 134, TY.meta, t.ink3);
 
     arcRing(ctx, ringX, ringY, ringR, pct, 6, t.ink4, t.ink);
     Ink.text(ctx, Math.round(pct * 100) + '%', ringX, ringY + 7, TY.body,
@@ -667,12 +667,14 @@ if (wide) {
             spine: true, plain: true });
       }
       zone('strong', { x: bx, y: cy0, w: cw, h: chh });
-      Ink.text(ctx, Ink.fitText(ctx, b.t, cw, TY.meta, 'sans', 600), bx, cy0 + chh + 30,
-        TY.meta, t.ink, { weight: 600 });
-      /* 书名下的细进度 + 百分比：与 hero 的「条 + 数」同一套读法。 */
-      Ink.drawProgress(ctx, bx, cy0 + chh + 44, cw - 44, Math.round(pct * 100), { h: 4 });
-      Ink.text(ctx, Math.round(pct * 100) + '%', bx + cw, cy0 + chh + 52, TY.micro, t.ink3,
-        { align: 'right' });
+      /* 书名占满整列宽度，百分比退到下一行左对齐。
+       * 上一版是「书名 + 一条 4 px 进度条 + 右侧浮动的百分比」，四本书就是四条长短不一的
+       * 横线加四个散落的数字，横向读起来像条形码；把数字并到书名同一行又会挤掉书名
+       * （「图书馆的旧杂志」被截成「图书馆的旧…」）。分两行后，书名不再被截，
+       * 百分比也回到同一条左对齐线上。 */
+      Ink.text(ctx, Ink.fitText(ctx, b.t, cw, TY.meta, 'sans', 600),
+        bx, cy0 + chh + 30, TY.meta, t.ink, { weight: 600 });
+      Ink.text(ctx, Math.round(pct * 100) + '%', bx, cy0 + chh + 56, TY.micro, t.ink2);
       S.shelfRects.push({ x: bx, y: cy0, w: cw, h: chh + 64, book: b });
     }
   }

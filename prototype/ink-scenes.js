@@ -456,11 +456,11 @@ var on = NAV_KEYS[i] === active;
     if (S.libMulti) {
       return [
         { k: 'multi', t: '退出多选', on: true },
-        { k: 'selPage', t: '本页全选' },
-        { k: 'selClear', t: '清除勾选' },
-        { k: 'opRemove', t: '移出书架' },
-        { k: 'opReset', t: '清进度' },
-        { k: 'opDelete', t: S.libConfirm ? '确认删除' : '删除所选', on: !!S.libConfirm }
+        { k: 'selPage', t: '本页全选', act: true },
+        { k: 'selClear', t: '清除勾选', act: true },
+        { k: 'opRemove', t: '移出书架', act: true },
+        { k: 'opReset', t: '清进度', act: true },
+        { k: 'opDelete', t: S.libConfirm ? '确认删除' : '删除所选', act: true, on: !!S.libConfirm }
       ];
     }
     var src = sv(S, 'libSource', 'all');
@@ -471,10 +471,10 @@ var on = NAV_KEYS[i] === active;
       { k: 'source', t: '来源 ' + (SRC_NAMES[src] || SRC_NAMES.all) },
       { k: 'style', t: '外观 ' + SHELF_NAMES[st] },
       { k: 'sort', t: '排序 ' + (SORT_NAMES[so] || SORT_NAMES.recent) },
-      { k: 'search', t: q ? '搜索 ' + q : '搜索' },
-      { k: 'fav', t: sv(S, 'libFilter', 'all') === 'fav' ? '收藏 ✓' : '收藏', on: sv(S, 'libFilter', 'all') === 'fav' },
-      { k: 'multi', t: '多选' },
-      { k: 'rescan', t: '重新扫描' }
+      { k: 'search', t: q ? '搜索 ' + q : '搜索', act: true },
+      { k: 'fav', t: sv(S, 'libFilter', 'all') === 'fav' ? '收藏 ✓' : '收藏', act: true, on: sv(S, 'libFilter', 'all') === 'fav' },
+      { k: 'multi', t: '多选', act: true },
+      { k: 'rescan', t: '重新扫描', act: true }
     ];
   }
 
@@ -502,7 +502,8 @@ var on = NAV_KEYS[i] === active;
     }
     var x = MARGIN, out = [];
     for (var j = 0; j < n; j++) {
-      var r = Ink.drawChip(ctx, x, y, chips[j].t, { size: size, h: h, on: !!chips[j].on });
+      var r = Ink.drawChip(ctx, x, y, chips[j].t,
+        { size: size, h: h, on: !!chips[j].on, plain: !!chips[j].act && !chips[j].on });
       r.k = chips[j].k;
       out.push(r);
       x += r.w + gap;
@@ -1181,25 +1182,25 @@ var on = NAV_KEYS[i] === active;
       /* 说明卡：R_MD 比容器低一级，层级靠圆角与底色分层，不靠描边。 */
       var noteR = { x: MARGIN, y: listR.y + listR.h + ROW_GAP, w: W - 2 * MARGIN,
                     h: CONTENT_BOTTOM - (listR.y + listR.h + ROW_GAP) };
+      /* 说明改成「脚注」而不是又一张卡：白底描边的空盒子看起来像没填完的输入框，
+       * 而且这是设置页里的第二层卡片 —— 卡片套卡片只会让层级越描越乱。
+       * 现在只用一条发丝线把它和上面的列表分开，文字退回 ink3，读完就退场。 */
       var noteLines = SETTINGS[S.setTab].note || [];
-      if (noteLines.length && noteR.h >= 120) {
-        Ink.fillRR(ctx, noteR.x, noteR.y, noteR.w, noteR.h, R_MD, t.paper);
-        Ink.strokeRR(ctx, noteR.x, noteR.y, noteR.w, noteR.h, R_MD, t.ink4, 1);
-        /* 文本块在卡内竖直居中：卡片高度由版面决定（不是由行数决定），
-         * 固定顶部对齐会在条目少时留下一条明显的空底边。
-         * blockH 按「视觉高」算（标题帽高 20 + 间 26 + 行距 + 降部 14），
-         * 不是按基线差算 —— 后者会让整块偏下 10 px。 */
+      if (noteLines.length && noteR.h >= 96) {
         var LH = 30;
-        var blockH = 20 + 26 + (noteLines.length - 1) * LH + 14;
-        var y0 = noteR.y + Math.max(24, Math.round((noteR.h - blockH) / 2));
-        Ink.text(ctx, '说明', noteR.x + 28, y0 + 20, TY.meta, t.ink, { weight: 600 });
-        var ly = y0 + 20 + 26;
+        /* 脚注压到内容区底沿：列表在上、说明在下，中间留白。
+         * 贴着列表放会在页面下半截留出一大块说不清用途的空地，
+         * 贴底之后这块留白变成「呼吸」，版面读起来是收口的。 */
+        var blockH = 50 + (noteLines.length - 1) * LH;
+        var y0 = CONTENT_BOTTOM - blockH;
+        Ink.hline(ctx, MARGIN, y0, W - 2 * MARGIN, t.ink4, 1);
+        var ly = y0 + 30;
         for (var q = 0; q < noteLines.length; q++) {
-          Ink.text(ctx, Ink.fitText(ctx, noteLines[q], noteR.w - 56, TY.meta, 'sans'),
-            noteR.x + 28, ly, TY.meta, t.ink2);
+          Ink.text(ctx, Ink.fitText(ctx, noteLines[q], noteR.w, TY.meta, 'sans'),
+            MARGIN, ly, TY.meta, t.ink2);
           ly += LH;
         }
-        zone('soft', noteR);
+        zone('soft', { x: MARGIN, y: y0, w: noteR.w, h: ly - y0 });
       }
       bottomBar(ctx, S, '');
     },

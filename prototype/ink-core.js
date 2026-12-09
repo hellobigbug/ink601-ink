@@ -786,17 +786,19 @@
     opt = opt || {};
     var t = th();
     var r = opt.r || 20;
+    var size = opt.size || TYPE.meta;
     var canPrev = cur > 1, canNext = cur < total;
-    icon(ctx, 'chevL', cx - r - 34, y, 22, canPrev ? t.ink : t.ink4, 2);
-    icon(ctx, 'chevR', cx + r + 34, y, 22, canNext ? t.ink : t.ink4, 2);
-    fillCircle(ctx, cx, y, r, t.accent);
-    /* 页码用 meta 16 而不是 22：圆底是「位置标记」，数字只需要读得清，
-     * 放大到 22 会让分页器抢掉正文的注意力。 */
-    text(ctx, String(cur), cx, y + Math.round(r * 0.34), opt.size || TYPE.meta, t.on,
+    /* 页码不再垫一个深灰圆底：圆底让它看起来像未读角标，且整页里又多了一个实心块。
+     * 现在是「‹ 1 / 4 ›」一行字 —— 分页本来就是文字信息，交给文字表达。 */
+    var label = cur + ' / ' + total;
+    var tw = Math.ceil(measure(ctx, label, size, { weight: 600 }));
+    var half = Math.max(r, Math.ceil(tw / 2) + 6);
+    icon(ctx, 'chevL', cx - half - 38, y, 22, canPrev ? t.ink : t.ink4, 2);
+    icon(ctx, 'chevR', cx + half + 38, y, 22, canNext ? t.ink : t.ink4, 2);
+    text(ctx, label, cx, y + Math.round(size * 0.36), size, t.ink,
       { align: 'center', weight: 600 });
-    text(ctx, '/ ' + total, cx + r + 58, y + 6, TYPE.meta, t.ink3, { align: 'left' });
-    return { prev: { x: cx - r - 34 - 28, y: y - 28, w: 56, h: 56 },
-             next: { x: cx + r + 34 - 28, y: y - 28, w: 56, h: 56 } };
+    return { prev: { x: cx - half - 38 - 28, y: y - 28, w: 56, h: 56 },
+             next: { x: cx + half + 38 - 28, y: y - 28, w: 56, h: 56 } };
   }
 
   /* ---------- 控件（ADR-11 组件清单） ---------- */
@@ -877,11 +879,19 @@
     var h = opt.h || 48;
     /* 未激活 chip 从「实心灰胶囊」改成「纸面 + 发丝描边」：一排 7 个灰胶囊
      * 会把控制行压成一条重带，白底 chip 让控制行退到内容之后，激活态仍然最重。 */
-    fillRR(ctx, x, y, w, h, pillR(w, h), opt.on ? t.accent : (opt.fill || t.paper));
-    if (!opt.on) { strokeRR(ctx, x, y, w, h, pillR(w, h), t.ink4, 1); }
-    text(ctx, label, x + w / 2, y + h / 2 + Math.round(size / 3), size,
-      opt.on ? t.on : (opt.ink || t.ink2),
-      { align: 'center', weight: opt.on ? 600 : 400 });
+    if (opt.plain) {
+      /* 动作项（搜索 / 收藏 / 多选 / 重扫）不画胶囊：它们和左边三个「状态筛选」
+       * 不是一回事，同样描边会让整行读成七个并列开关。去掉边框后，
+       * 左边是「当前筛成什么样」，右边是「点一下做什么」，一眼可分。 */
+      text(ctx, label, x + w / 2, y + h / 2 + Math.round(size / 3), size, t.ink2,
+        { align: 'center', weight: 400 });
+    } else {
+      fillRR(ctx, x, y, w, h, pillR(w, h), opt.on ? t.accent : (opt.fill || t.paper));
+      if (!opt.on) { strokeRR(ctx, x, y, w, h, pillR(w, h), t.ink4, 1); }
+      text(ctx, label, x + w / 2, y + h / 2 + Math.round(size / 3), size,
+        opt.on ? t.on : (opt.ink || t.ink2),
+        { align: 'center', weight: opt.on ? 600 : 400 });
+    }
     return { x: x, y: y, w: w, h: h };
   }
   /* 状态页：空 / 错误 / 加载。图标用 1-bit 线条画，不用图片资源。 */

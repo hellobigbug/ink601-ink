@@ -108,6 +108,7 @@ void ui_slider(Renderer *r, int x, int cy, int w, int pct);
 void ui_ring(Renderer *r, int cx, int cy, int rad, int thick, int pct);
 // 右向 chevron（列表 ›）
 void ui_chevron(Renderer *r, int x, int y, int size);
+void ui_chevron_left(Renderer *r, int x, int y, int size);
 // 细密黑点抖动遮罩：在指定矩形铺黑白网点，用于压暗背景（纯黑白，快速局刷安全）
 void ui_dither_mask(Renderer *r, int x, int y, int w, int h);
 // 圆环按钮：外圈描边 + 中心文字
