@@ -471,7 +471,10 @@ void EpubReader::render_overlay()
   int area_y = (page_h * 2) / 3;
   int area_h = page_h - area_y;
 
-  renderer->fill_rect(0, area_y, page_w, area_h, 240);
+  /* 跳页浮层：白纸面 + 2px 顶边，不用 240（非法灰阶值，面板会量化成 238，
+     * 且整片灰会强迫 GC16 全刷）。 */
+  renderer->fill_rect(0, area_y, page_w, area_h, 255);
+  renderer->fill_rect(0, area_y, page_w, 2, 0);
 
   // 重建 overlay 按钮命中矩形（新 UI 经 overlay_get_rect 读取）
   overlay_rect_count = 0;
@@ -567,7 +570,7 @@ void EpubReader::render_overlay()
         }
         else
         {
-          renderer->draw_rect(x, y, w, row_h, 80);
+          renderer->draw_rect(x, y, w, row_h, 68);
         }
         reg_area(x, y, w, row_h);
 
@@ -600,7 +603,7 @@ void EpubReader::render_overlay()
         }
         else
         {
-          renderer->draw_rect(x, y, btn_w, row_h, 80);
+          renderer->draw_rect(x, y, btn_w, row_h, 68);
         }
         reg_area(x, y, btn_w, row_h);
 

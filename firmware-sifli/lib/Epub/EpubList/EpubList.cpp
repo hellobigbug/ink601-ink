@@ -133,7 +133,7 @@ bool EpubList::load(const char *path)
       uint16_t y = renderer->get_page_height()/2-80;
       renderer->show_img(18, y+41, warning_width, warning_height, warning_data);
       const char * warning = "Storage unavailable";
-      renderer->draw_rect(1, y, renderer->get_text_width(warning, true, false)+150, 115, 80);
+      renderer->draw_rect(1, y, renderer->get_text_width(warning, true, false)+150, 115, 68);
       renderer->draw_text_box(warning, warning_width+25, y+4, renderer->get_page_width(), 80, true, false);
       perror("");
       renderer->flush_display();
@@ -296,7 +296,7 @@ void EpubList::render()
     else
     {
       // 非选中用细描边
-      renderer->draw_rect(x, btn_y, btn_w, btn_h, 80);
+      renderer->draw_rect(x, btn_y, btn_w, btn_h, 68);
     }
     int t_w = renderer->get_text_width(text);
     int t_h = renderer->get_line_height();

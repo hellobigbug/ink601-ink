@@ -173,7 +173,7 @@ void EpubToc::render()
     else
     {
       // 非选中用细描边（灰色）
-      renderer->draw_rect(x, btn_y, btn_w, btn_h, 80);
+      renderer->draw_rect(x, btn_y, btn_w, btn_h, 68);
     }
     int t_w = renderer->get_text_width(text);
     int t_h = renderer->get_line_height();
