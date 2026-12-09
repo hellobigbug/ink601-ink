@@ -131,8 +131,13 @@ void HAL_PreInit(void)
 
 #ifndef LXT_DISABLE
         HAL_PMU_EnableXTAL32();
-        if (HAL_PMU_LXTReady() != HAL_OK)
-            HAL_ASSERT(0);
+        /* 原厂 bc-601_v10 的 HAL_PreInit（反汇编 0x102cf956 起）等 LXT 就绪后
+         * 把返回值当「已就绪」用：cbz r0 → 非零就跳过。而我们抄的是
+         * lcd_base 的写法：HAL_OK 才继续，否则 HAL_ASSERT(0) 进 __BKPT 死循环。
+         * 26MHz 板上 HXT32 未装时 HAL_PMU_LXTReady 会超时返回 HAL_ERROR，
+         * 于是 CPU 卡在断点里，串口一声不响 —— 这正是我们之前看到的现象。
+         * 改成与原厂一致：等不到就继续，不要让启动流程死在这里。 */
+        (void)HAL_PMU_LXTReady();
         // RTC/GTIME/LPTIME Using same low power clock source
         HAL_RTC_ENABLE_LXT();
 #endif
