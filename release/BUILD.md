@@ -82,8 +82,36 @@ sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
 串口 COM 口，1,000,000 波特率。启动时依次输出 `[SBL:...]`（bootloader 阶段）和 `[BOOT] ...`（应用启动阶段）。
 msh 诊断命令：`uistate`、`fbhist`（帧缓冲灰阶分布）、`fbink <y0> <y1>`（黑色像素包围盒）、`fillstat`、`uitap <x> <y>`。
 
+**刷之前先听，不要先写。** 当前的刷写链路依赖应用里的 msh 收 `reboot`
+来抢下载窗口；应用没起来时这条路整体失效，而固件里**还没有独立的 BOOT 入口**。
+
+```powershell
+# 1) 先监听 30 秒，看有没有 [SBL]/[BOOT]
+#    有输出 → 固件在跑，别刷，直接查
+#    无输出 → 进第 2 步
+# 2) 再读回 64 字节，跟 release/ 比对
+sftool -p COM8 -c SF32LB52 -m nand --before no_reset --connect-attempts 6 `
+  read_flash "$env:TEMP\probe.bin@0x62000000:00000040"
+# 3) 读得到 → 芯片活着，可以安全重刷
+#    读不到 → 才考虑硬件入口（CH340 的 DTR/RTS 是否接复位脚、板上有无 BOOT 焊盘）
+```
+
+两种失败报错含义不同，别混淆：
+
+| 报错 | 含义 |
+|---|---|
+| `Failed to connect to the chip` | 芯片没响应同步包，卡在更早的位置 |
+| `Timeout("waiting for shell prompt")` | **stub 已发进去**，在等芯片回提示符——更靠后一步 |
+
+另外：`write OK` 只代表 `sftool` 退出码为 0，**不等于写进去了**。
+真正的证据是脚本末尾的回读逐字节比对；没跑到那一步就说明未被验证。
+
 ## 已知限制
 
+- **2026-12-09 之后设备无响应**。这一轮的 UI 改动已编入 `main.bin`，刷写后
+  `write OK` 但回读校验没连上，串口零字节。分区表与 SBL 与上次可启动版本
+  **逐字节相同**，只有应用变了；`main.bin` 向量表正常。详见
+  `docs/10_固件移植排障记录.md` 第五节。**这版固件未在真机验证。**
 - **屏幕显示尚未验证**。启动链路（SBL → 分区表 → 应用）已在真机确认，
   但屏幕信号引脚映射的修正（官方开发板默认值 + 14）还没上机验证。
   时序参数已与原厂逐字段核对：12 项中 10 项相同，不同的 2 项在两边都没有读者。
