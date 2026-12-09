@@ -10,10 +10,14 @@ config TOUCH_IRQ_PIN
 
 rsource "../../sf32-oed-epd_base/Kconfig.board"
 
-# EPD 面板尺寸：YZC085 758x1024（物理 758x1032，多出 8 行是驱动哑行）
-# 驱动里 LCD_HOR_RES_MAX / LCD_VER_RES_MAX 直接当 EPD_WIDTH / EPD_HEIGHT 用
-configdefault LCD_HOR_RES_MAX
-    default 758
+# 面板尺寸（YZC085 758x1032）由 SDK 的 Kconfig_lcd 按
+# BSP_USING_BOARD_SF32_OED_EPD_BC601 给出默认值。
 
-configdefault LCD_VER_RES_MAX
-    default 1032
+# App 纯 XIP：不生成 .retm_data（RAM 运行的常驻代码段），
+# 让 bsp_init/bsp_power/bf0_hal_rcc 等全部留在 Flash 0x10000000 起的 XIP 区执行。
+# 原因：本板刷原厂 SBL，它只做 XIP 执行、不按 .copy.table 把代码搬到 RAM，
+# 若保留 .retm_data 会在第一条取指时就 HardFault（CPU 卡死、串口无输出）。
+# 打开后链接模板走 bc601 的工程级 link.jinja2（模板 + BC601_APP_PURE_XIP 开关）。
+config BC601_APP_PURE_XIP
+    bool "BC-601: link app as pure XIP (no RAM-retained .retm_data)"
+    default y if BSP_USING_BOARD_SF32_OED_EPD_BC601

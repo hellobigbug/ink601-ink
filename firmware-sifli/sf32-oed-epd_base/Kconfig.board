@@ -1,88 +1,109 @@
-# sf32-oed-epd_base —— OED-EPD 系列共用板级选项
-# 具体引脚在各板自己的 hcpu/board.conf 里覆盖。
+# BC-601: every EPD signal sits at (OED-EPD V1.1 default + 14). The conditional
+# defaults below come from the factory bc-601_v10 firmware (BSP_PIN_LCD and its
+# pin table), so each symbol keeps the official value for the V1.1/V1.2 boards.
+config ASIC
+    bool 
+    default y 
 
-config BSP_USING_PINMUX
-    bool "Enable board pinmux"
-    default y
-
-config BSP_USING_KEY1
-    bool "Enable board key1"
-    default n
-
-config BSP_KEY1_PIN
-    int "board key1 pin"
-    depends on BSP_USING_KEY1
-    default 34
-
-config BSP_KEY1_ACTIVE_HIGH
-    bool "board key1 active high"
-    depends on BSP_USING_KEY1
-    default n
-
-config BSP_USING_KEY2
-    bool "Enable board key2"
-    default n
-
-config BSP_KEY2_PIN
-    int "board key2 pin"
-    depends on BSP_USING_KEY2
-    default 38
-
-config BSP_KEY2_ACTIVE_HIGH
-    bool "board key2 active high"
-    depends on BSP_USING_KEY2
-    default n
-
-config BSP_USING_LCD
-    bool "Enable LCD/EPD"
-    default y
-
-config BSP_USING_TOUCHD
-    bool "Enable touch device"
-    default y
-
-config TOUCH_IRQ_PIN
-    int "touch irq pin"
-    default 26
-
-config BSP_USING_CHARGER
-    bool "Enable charger"
-    default n
-
-config BSP_USING_CHARGER_DETECT
-    bool "Enable charger detect"
-    default n
-
-config BSP_CHARGER_INT_PIN
-    int "charger interrupt pin"
-    depends on BSP_USING_CHARGER
-    default 27
-
-config BSP_CHARGING_PIN
-    int "USB insert detect pin"
+config TOUCH_PWR_PIN
+    int
     default 32
 
-config BSP_USING_AW9523
-    bool "Enable AW9523B GPIO expander"
-    default n
-
-config BSP_USING_SDMMC2
-    bool "Enable SDMMC2"
-    default n
-
-config BSP_TF_DETECT_PIN
-    int "TF card detect pin"
+config TOUCH_IRQ_PIN
+    int
     default 30
 
-# BC-601 的触屏是 GT6972，走板内自带驱动（src/boards/touch/gt967）
+config TOUCH_RESET_PIN
+    int
+    default 31
+
+    config CHG_STATUS
+    int
+    default    26
+
+    config TPS_SDA
+    int
+    default    11
+    config TPS_SCL
+    int
+    default   10
+    config TPS_WAKEUP
+    int
+    default  20
+    config TPS_PWRCOM
+    int
+    default  44
+    config TPS_PWRUP
+    int
+    default  38
+    config EPD_LE
+    default 23 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default  9
+    config EPD_OE
+    default 19 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default  5
+    config EPD_SPH
+    default 20 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default  6
+    config EPD_STV
+    default 14 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default  0
+    config EPD_CPV
+    default 15 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default  1
+    config EPD_GMODE
+    default 17 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default  3
+    config EPD_KEY_GPADC
+    int
+    default  33
+    config EPD_KEY1
+    int
+    default  34
+    config EPD_CLK
+    default 18 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default  4
+    config EPD_D0
+    default 21 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   7
+    config EPD_D1
+    default 22 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   8
+    config EPD_D2
+    default 51 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   37
+    config EPD_D3
+    default 53 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   39
+    config EPD_D4
+    default 54 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   40
+    config EPD_D5
+    default 55 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   41
+    config EPD_D6
+    default 56 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   42
+    config EPD_D7
+    default 57 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+    int
+    default   43
+
+# BC-601 触屏：GT6972，走板内驱动
 config TSC_USING_GT967
-    bool "Enable GT967/GT6972 touch"
+    bool
     default y if BSP_USING_BOARD_SF32_OED_EPD_BC601
-
-config TSC_USING_FT5446U
-    bool "Enable FT5446U touch"
-    default n
-
-config TSC_USING_FT6336U
-    bool "Enable FT6336U touch"
-    default n

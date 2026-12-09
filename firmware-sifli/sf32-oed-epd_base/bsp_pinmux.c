@@ -1,53 +1,225 @@
+
 /*
- * sf32-oed-epd_base —— 引脚复用
+ * SPDX-FileCopyrightText: 2019-2022 SiFli Technologies(Nanjing) Co., Ltd
  *
- * 引脚编号取自 bc-601_v10 原厂固件反汇编（reversing/sdk__customer__boards/disasm/
- * bsp_pinmux.asm）。ASM 里 HAL_PIN_Set(pad, func, pull, 1) 的前两个参数一一对应，
- * 这里按原顺序重写。
- *
- * 注意：LCD / 触摸的引脚由 boards/display_dbi 与 boards/touch 自己按屏型号配置，
- * 本文件只负责「板级固定」的那部分：TF 卡、CH340 串口、按键。
+ * SPDX-License-Identifier: Apache-2.0
  */
 #include "bsp_board.h"
-
-/* ---- TF 卡（SDMMC/SPI）：PA38/PA39/PA42/PA43 ----
- * 反汇编里是 HAL_PIN_Set(38,0x149,0,1) 这一组：
- *   pad 38 -> func 0x149, pad 39 -> 0x148, pad 42 -> 0x146, pad 43 -> 0x147
- * 随后对同四脚调 HAL_PIN_Set_DS0(pin,1,1) 加强驱动。 */
-void BSP_TF_Pinmux(int enable)
+#ifdef BSP_USING_PSRAM1
+/* APS 128p*/
+static void board_pinmux_psram_func0()
 {
-    if (!enable)
+    HAL_PIN_Set(PAD_SA01, MPI1_DIO0, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA02, MPI1_DIO1, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA03, MPI1_DIO2, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA04, MPI1_DIO3, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA05, MPI1_DIO4, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA06, MPI1_DIO5, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA07, MPI1_DIO6, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA08, MPI1_DIO7, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA09, MPI1_DQSDM, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA10, MPI1_CLK,  PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_SA11, MPI1_CS,   PIN_NOPULL, 1);
+    HAL_PIN_Set_Analog(PAD_SA00, 1);
+    HAL_PIN_Set_Analog(PAD_SA12, 1);
+}
+/* APS 1:64p 2:32P, 4:Winbond 32/64/128p*/
+static void board_pinmux_psram_func1_2_4(int func)
+{
+    HAL_PIN_Set(PAD_SA01, MPI1_DIO0, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA02, MPI1_DIO1, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA03, MPI1_DIO2, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA04, MPI1_DIO3, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA08, MPI1_DIO4, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA09, MPI1_DIO5, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA10, MPI1_DIO6, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA11, MPI1_DIO7, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA07, MPI1_CLK,  PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_SA05, MPI1_CS,   PIN_NOPULL, 1);
+#ifdef FPGA
+    HAL_PIN_Set(PAD_SA00, MPI1_DM, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA06, MPI1_CLKB, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_SA12, MPI1_DQSDM, PIN_PULLDOWN, 1);
+#else
+    switch (func)
     {
-        return;
+    case 1:             // APS 64P XCELLA
+        HAL_PIN_Set(PAD_SA12, MPI1_DQSDM, PIN_PULLDOWN, 1);
+        HAL_PIN_Set_Analog(PAD_SA00, 1);
+        HAL_PIN_Set_Analog(PAD_SA06, 1);
+        break;
+    case 2:             // APS 32P LEGACY
+        HAL_PIN_Set(PAD_SA00, MPI1_DM, PIN_PULLDOWN, 1);
+        HAL_PIN_Set(PAD_SA12, MPI1_DQS, PIN_PULLDOWN, 1);
+        HAL_PIN_Set(PAD_SA06, MPI1_CLKB, PIN_NOPULL, 1);
+        break;
+    case 4:             // Winbond 32/64/128p
+        //HAL_PIN_Set(PAD_SA06, MPI1_CLKB, PIN_NOPULL, 1);
+        HAL_PIN_Set(PAD_SA12, MPI1_DQSDM, PIN_NOPULL, 1);
+        HAL_PIN_Set_Analog(PAD_SA00, 1);
+        HAL_PIN_Set_Analog(PAD_SA06, 1);
+        break;
     }
-    HAL_PIN_Set(PAD_PA38, SD1_CLK,  PIN_NOPULL, 1);
-    HAL_PIN_Set(PAD_PA39, SD1_CMD,  PIN_PULLUP, 1);
-    HAL_PIN_Set(PAD_PA42, SD1_DIO0, PIN_NOPULL, 1);
-    HAL_PIN_Set(PAD_PA43, SD1_DIO1, PIN_NOPULL, 1);
+#endif
+}
+/* APS 16p*/
+static void board_pinmux_psram_func3()
+{
+    HAL_PIN_Set(PAD_SA09, MPI1_CLK, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_SA08, MPI1_CS,  PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_SA05, MPI1_DIO0, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA07, MPI1_DIO1, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_SA06, MPI1_DIO2, PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_SA10, MPI1_DIO3, PIN_PULLUP, 1);
+    HAL_PIN_Set_Analog(PAD_SA00, 1);
+    HAL_PIN_Set_Analog(PAD_SA01, 1);
+    HAL_PIN_Set_Analog(PAD_SA02, 1);
+    HAL_PIN_Set_Analog(PAD_SA03, 1);
+    HAL_PIN_Set_Analog(PAD_SA04, 1);
+    HAL_PIN_Set_Analog(PAD_SA11, 1);
+    HAL_PIN_Set_Analog(PAD_SA12, 1);
+}
+static void board_pinmux_mpi1_none(void)
+{
+    uint32_t i;
+    for (i = 0; i <= 12; i++)
+    {
+        HAL_PIN_Set_Analog(PAD_SA00 + i, 1);
+    }
+}
+#endif
+static void BSP_PIN_Common(void)
+{
+#ifdef SOC_BF0_HCPU
+    // HCPU pins
+    uint32_t pid = (hwp_hpsys_cfg->IDR & HPSYS_CFG_IDR_PID_Msk) >> HPSYS_CFG_IDR_PID_Pos;
+    pid &= 7;
+#ifdef BSP_USING_PSRAM1
+    switch (pid)
+    {
+    case 5: //BOOT_PSRAM_APS_16P:
+        board_pinmux_psram_func3();         // 16Mb APM QSPI PSRAM
+        break;
+    case 4: //BOOT_PSRAM_APS_32P:
+        board_pinmux_psram_func1_2_4(2);    // 32Mb APM LEGACY PSRAM
+        break;
+    case 6: //BOOT_PSRAM_WINBOND:                // Winbond HYPERBUS PSRAM
+        board_pinmux_psram_func1_2_4(4);
+        break;
+    case 3: // BOOT_PSRAM_APS_64P:
+        board_pinmux_psram_func1_2_4(1);    // 64Mb APM XCELLA PSRAM
+        break;
+    case 2: //BOOT_PSRAM_APS_128P:
+        board_pinmux_psram_func0();         // 128Mb APM XCELLA PSRAM
+        break;
+    default:
+        board_pinmux_mpi1_none();
+        break;
+    }
+#endif /* BSP_USING_PSRAM1 */
+#ifdef BSP_ENABLE_MPI2
+    // MPI2
+    HAL_PIN_Set(PAD_PA16, MPI2_CLK,  PIN_NOPULL,   1);
+    HAL_PIN_Set(PAD_PA12, MPI2_CS,   PIN_NOPULL,   1);
+    HAL_PIN_Set(PAD_PA15, MPI2_DIO0, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA13, MPI2_DIO1, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA14, MPI2_DIO2, PIN_PULLUP,   1);
+    HAL_PIN_Set(PAD_PA17, MPI2_DIO3, PIN_PULLUP, 1);
+    
+#endif
 
-    HAL_PIN_Set_DS0(PAD_PA38, 1, 1);
-    HAL_PIN_Set_DS0(PAD_PA39, 1, 1);
-    HAL_PIN_Set_DS0(PAD_PA42, 1, 1);
-    HAL_PIN_Set_DS0(PAD_PA43, 1, 1);
+#ifdef RT_USING_SPI_MSD
+    /*****SPI TF card HCPU******************************START*/
+     //SPI1(TF card)
+    HAL_PIN_Set(PAD_PA24, SPI1_DIO, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA25, SPI1_DI,  PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA28, SPI1_CLK, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA29, SPI1_CS,  PIN_NOPULL, 1);
+    /*TF detect*/
+    HAL_PIN_Set(PAD_PA27, GPIO_A27, PIN_PULLUP, 1);/*card detect pin*/
+    /*****SPI TF card HCPU******************************END***/
+#endif
+
+    // UART1 - debug
+    HAL_PIN_Set(PAD_PA18, USART1_RXD, PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_PULLUP, 1);
+
+
+    // Key1 - Power key
+    /* Keep default pull-down unchanged. Uart download driver would use this function,
+     * if pulldown is disabled, download driver would not work on the board without external pull-down
+     */
+    // key init
+    HAL_PIN_Set(PAD_PA00 + EPD_KEY1, GPIO_A0 + EPD_KEY1, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_KEY_GPADC, GPIO_A0 + EPD_KEY_GPADC, PIN_NOPULL, 1); //GPADC key
+    HAL_PIN_Set(PAD_PA02, GPIO_A2,  PIN_NOPULL, 1);//AU_PA_EN
+    HAL_PIN_Set(PAD_PA35, I2C2_SCL, PIN_NOPULL, 1);//SENSOR
+    HAL_PIN_Set(PAD_PA36, I2C2_SDA, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + CHG_STATUS, GPIO_A0 + CHG_STATUS, PIN_NOPULL, 1);//CHG_STATUS
+#endif
 }
 
-/* ---- CH340 下载串口：PA32/PA33 复用成 USART2 ---- */
-void BSP_CH340_UART_pinmux_config(int on)
+void BSP_PIN_Touch(void)
 {
-    if (on)
-    {
-        HAL_PIN_Set(PAD_PA32, USART2_TXD, PIN_PULLUP, 1);
-        HAL_PIN_Set(PAD_PA33, USART2_RXD, PIN_PULLUP, 1);
-    }
-    else
-    {
-        HAL_PIN_Set(PAD_PA32, GPIO_A32, PIN_NOPULL, 1);
-        HAL_PIN_Set(PAD_PA33, GPIO_A33, PIN_NOPULL, 1);
-    }
+    // Touch
+    
+    HAL_PIN_Set(PAD_PA00 + TOUCH_IRQ_PIN, GPIO_A0 + TOUCH_IRQ_PIN, PIN_NOPULL, 1);       
+    HAL_PIN_Set(PAD_PA00 + TOUCH_RESET_PIN, GPIO_A0 + TOUCH_RESET_PIN, PIN_NOPULL, 1); 
 }
-
-/* ---- 板级总入口（HAL_MspInit 里调用）---- */
+void BSP_PIN_LCD(void)
+{
+    //edp gpio pin
+    const uint32_t pin_out[] =
+    {
+        TPS_WAKEUP,
+        TPS_PWRCOM,
+        TPS_PWRUP,
+        EPD_LE,
+        EPD_OE,
+        EPD_STV,
+        EPD_CPV,
+        EPD_GMODE,
+    };
+    int pin_num = sizeof(pin_out) / sizeof(pin_out[0]);
+#ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
+    /* BC-601 has no TPS power chip: its rails are switched through AW9523B
+     * (bit-banged I2C on PA38/PA20, see bc601_epd_power.c) and PA44 is the
+     * hall-sensor input, so the three TPS_* entries must not be driven. */
+    int first = 3;
+#else
+    int first = 0;
+#endif
+    //epd pin init
+    for (int i = first; i < pin_num; i++)
+    {
+        HAL_PIN_Set(PAD_PA00 + pin_out[i], GPIO_A0 + pin_out[i], PIN_NOPULL, 1);
+    }
+    HAL_RCC_EnableModule(RCC_MOD_GPIO1); // GPIO clock enable
+    GPIO_InitTypeDef GPIO_InitStruct;
+    for (int i = first; i < pin_num; i++)
+    {
+        GPIO_InitStruct.Pin = pin_out[i];
+        GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT;
+        GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+        HAL_GPIO_Init(hwp_gpio1, &GPIO_InitStruct);
+        HAL_GPIO_WritePin(hwp_gpio1, pin_out[i], GPIO_PIN_RESET);
+    }
+    HAL_PIN_Set(PAD_PA00 + EPD_CLK, LCDC1_8080_WR, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_SPH, LCDC1_8080_DC, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D0,  LCDC1_8080_DIO0, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D1,  LCDC1_8080_DIO1, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D2,  LCDC1_8080_DIO2, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D3,  LCDC1_8080_DIO3, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D4,  LCDC1_8080_DIO4, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D5,  LCDC1_8080_DIO5, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D6,  LCDC1_8080_DIO6, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D7,  LCDC1_8080_DIO7, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + TPS_SCL, I2C1_SCL, PIN_NOPULL, 1); // CTP
+    HAL_PIN_Set(PAD_PA00 + TPS_SDA, I2C1_SDA, PIN_NOPULL, 1);
+}
 void BSP_PIN_Init(void)
 {
-    BSP_TF_Pinmux(1);
+    BSP_PIN_Common();
+    BSP_PIN_LCD();
 }
+/************************ (C) COPYRIGHT Sifli Technology *******END OF FILE****/

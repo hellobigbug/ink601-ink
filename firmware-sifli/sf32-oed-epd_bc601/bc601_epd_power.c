@@ -8,7 +8,7 @@
  */
 #include <rtconfig.h>
 
-#if defined(BSP_USING_RTTHREAD) && !defined(CFG_BOOTROM) && defined(BSP_USING_BOARD_SF32_OED_EPD_BC601)
+#if defined(BSP_USING_RTTHREAD) && !defined(CFG_BOOTROM) && !defined(CFG_BOOTLOADER) && defined(BSP_USING_BOARD_SF32_OED_EPD_BC601)
 
 #include <rtthread.h>
 #include <rtdevice.h>

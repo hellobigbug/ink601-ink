@@ -21,7 +21,7 @@
  */
 #include <rtconfig.h>
 
-#if defined(BSP_USING_RTTHREAD) && !defined(CFG_BOOTROM)
+#if defined(BSP_USING_RTTHREAD) && !defined(CFG_BOOTROM) && !defined(CFG_BOOTLOADER)
 
 #include <rtthread.h>
 #include "board.h"
@@ -113,4 +113,4 @@ void rt_hw_board_init(void)
     BC_MARK(8);
 }
 
-#endif /* BSP_USING_RTTHREAD */
+#endif /* BSP_USING_RTTHREAD && !CFG_BOOTROM && !CFG_BOOTLOADER */

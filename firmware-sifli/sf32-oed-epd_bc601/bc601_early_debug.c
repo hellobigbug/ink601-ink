@@ -15,6 +15,7 @@
  *       所以这里的静态变量必须自带魔数判断，不能假定初值为 0。
  */
 #include <stdint.h>
+#include <string.h>
 #include "bf0_hal.h"
 
 #define BC_BKP7R       (*(volatile uint32_t *)0x500cb04Cu)
@@ -81,3 +82,47 @@ void bc_early_hold(const char *s, uint32_t sec)
         bc_early_mark(s);
     }
 }
+
+/* 仅在 SBL 里使用的 ROM 版调用：ROM bootloader 会把 "SFBL" 标签和错误码通过
+ * 同一个 UART 打出来，所以 SBL 主流程打印阶段码时直接走这条通道即可。 */
+#ifdef CFG_BOOTLOADER
+#include <board.h>
+
+void boot_uart_tx(USART_TypeDef *uart, uint8_t *data, int len);
+
+static void bc_sbl_put(const char *s)
+{
+    boot_uart_tx(hwp_usart1, (uint8_t *)s, (int)strlen(s));
+}
+
+/* sbl_entry_mark 在 SBL 的 main() 开头调用一次：
+ *   - 初始化 UART1（TX=PA19，1M 波特率沿用 ROM 设置）
+ *   - 打印 "[SBL]"（SBL 入口）
+ * 只做“使能发送 + TX 引脚复用”，不改波特率/接收，避免破坏 ROM/刷机工具的串口状态。 */
+void sbl_entry_mark(const char *s)
+{
+    HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_NOPULL, 1);
+    hwp_usart1->CR1 |= USART_CR1_TE;
+    bc_sbl_put(s);
+    bc_sbl_put("\r\n");
+}
+
+/* 调试用：打印 "标签=0x%08x"，用于观察 SBL 变量（镜像长度、地址等） */
+void sbl_entry_hex(const char *s, uint32_t v)
+{
+    char buf[48];
+    int n = 0;
+    const char *p;
+    for (p = s; *p && n < 24; p++) buf[n++] = *p;
+    buf[n++] = '='; buf[n++] = '0'; buf[n++] = 'x';
+    for (int i = 28; i >= 0; i -= 4)
+    {
+        uint8_t d = (v >> i) & 0xF;
+        buf[n++] = d < 10 ? '0' + d : 'A' + d - 10;
+    }
+    buf[n++] = '\r'; buf[n++] = '\n';
+    HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_NOPULL, 1);
+    hwp_usart1->CR1 |= USART_CR1_TE;
+    boot_uart_tx(hwp_usart1, (uint8_t *)buf, n);
+}
+#endif /* CFG_BOOTLOADER */

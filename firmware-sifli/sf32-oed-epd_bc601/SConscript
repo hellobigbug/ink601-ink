@@ -6,10 +6,21 @@ src = Glob('./*.c')
 path =  [cwd, 
          os.path.join(cwd, '../include')]
 
+# 应用层按下面板默认用“纯备份寄存器”模式（不碰 UART/PIN，避免与刷机工具的
+# 串口握手冲突）；bootloader 阶段则保留 UART 阶段码，便于定位 SBL 卡在哪一步。
+board_defines = ['BC601_EARLY_DEBUG']
+if not GetDepend('CFG_BOOTLOADER'):
+    board_defines += ['BC601_NO_UART_MARK']
+
 group = DefineGroup('Drivers', src, depend = ['BSP_USING_BOARD_SF32_OED_EPD_BC601'], CPPPATH = path,
-                    CPPDEFINES=['BC601_EARLY_DEBUG', 'BC601_NO_UART_MARK'])
+                    CPPDEFINES=board_defines)
 
 if GetDepend('BSP_USING_BOARD_SF32_OED_EPD_BC601'):
     group = group + SConscript(os.path.join(cwd, '../sf32-oed-epd_base/SConscript'), variant_dir="base", duplicate=0)
+
+# 链接模板：本目录的 link.jinja2.jinja2 由 project/rtconfig.py 的 BC601_LINK_TEMPLATE
+# 选中（SDK 的 GetLinkScript 不查工程 board 目录）。它不生成 .retm_data / .rom_ex，
+# 让 app 成为单一 XIP load region，不再依赖 SBL 搬运代码到 RAM。
+# （模板文件名以 .jinja2 结尾，SConscript 不被 Glob 收录，无需额外依赖声明。）
 
 Return('group')

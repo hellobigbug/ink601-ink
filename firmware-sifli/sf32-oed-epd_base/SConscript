@@ -2,9 +2,12 @@ from building import *
 
 cwd = GetCurrentDir()
 
-src = Glob('./*.c')
+src = Glob('*.c')
 
-path = [cwd, os.path.join(cwd, '../include')]
+if not GetDepend('USING_BATTERY_CALCULATOR'):
+    SrcRemove(src, 'battery_table.c')
+
+path =  [os.path.join(cwd, ".")]
 
 group = DefineGroup('Drivers', src, depend = [], CPPPATH = path)
 

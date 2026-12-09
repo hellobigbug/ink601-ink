@@ -1,69 +1,57 @@
-# INK601 自制固件 · 构建与刷写说明
+# INK601 自制固件 · 构建与刷写
 
-本目录是 **OBOOK BC-601 / SiFli SF32LB52X** 墨水屏阅读器的自制固件产物。
-源码在仓库 `firmware-sifli/`，这里只放可直接刷写的二进制。
+目标设备：OBOOK BC-601（SiFli SF32LB52X，128MB SPI NAND，16MB PSRAM，YZC085 758×1024 墨水屏）。
+源码在 `firmware-sifli/`，本目录放可直接刷写的二进制。
 
-## 产物
+## 产物与刷写地址
 
 | 文件 | 作用 | 刷写地址 |
 |---|---|---|
-| `ftab.bin` | 分区表（A/B 各一份） | `0x62000000` 与 `0x62020000` |
-| `main.bin` | HCPU 主镜像（含 UI / EPUB 引擎 / EPD 驱动） | `0x620A0000` |
+| `ftab.bin` | 分区表 | `0x62000000`，备份写到 `0x62020000` |
+| `bootloader.bin` | 二级 bootloader（SBL），由 SDK 构建 | `0x62060000` |
+| `main.bin` | 应用固件（UI / EPUB 引擎 / EPD 驱动） | `0x620A0000` |
 
-`main.bin` 约 5.3 MiB，`ftab.bin` 约 11 KiB。
+布局与原厂一致（SBL 在 `0x62060000`）。NAND 不能就地执行，SBL 会把应用拷到 PSRAM 再跳转。
 
 ## 构建
 
-依赖 SiFli SDK 与 `arm-none-eabi-gcc 14.2.1`。仓库根目录有 `build.ps1`：
+依赖：SiFli SDK（含 `middleware/bluetooth` 子模块）、`arm-none-eabi-gcc 14.2.1`、`scons`，以及 Python 包 `jinja2`、`rich`。
 
 ```powershell
-.\build.ps1                      # 默认 SDK 与工具链路径见脚本 param
-.\build.ps1 -Jobs 8
+.\build.ps1      # 编译并把 main.bin / ftab.bin / bootloader.bin 同步到 release\
 ```
 
-编译完成后自动把 `main.bin` / `ftab.bin` 同步到 `release/`。
-
-手动构建：
+SDK 必须打上 `firmware-sifli/sdk-patches/bc601-sdk.patch`：
 
 ```bash
-export SIFLI_SDK="D:/code/sifli-sdk/"
-export RTT_CC=gcc
-export RTT_EXEC_PATH="D:/code/toolchain/gnu_gcc/arm_gcc_14.2.1/bin"
-export PYTHONPATH="$SIFLI_SDK/tools/build;$SIFLI_SDK/tools"
-export PATH="$RTT_EXEC_PATH:$PATH"
-export BC601_SKIP_JLINK_SCRIPT=1
-
-cd firmware-sifli/project
-scons --board=sf32-oed-epd_bc601 --board_search_path=.. --no-sf-pkg -j8
+git -C <SDK> apply <仓库>/firmware-sifli/sdk-patches/bc601-sdk.patch
 ```
 
-## 刷写
+补丁内容：
+- SBL：入口阶段码、栈从 8KB 增到 16KB（8KB 时 `boot_images_help` 一进函数就栈溢出）
+- 构建脚本：允许原厂分区布局、跳过 JLink 脚本生成、使用板级链接模板
+- elm-fat：TF 卡这类普通块设备的直通读写，以及 `FF_MULTI_PARTITION`
 
-`firmware-sifli/flash.ps1`：
+## 刷写
 
 ```powershell
 .\firmware-sifli\flash.ps1 -Port COM8
 ```
 
-设备没有磁铁时，脚本会先通过串口发 `reboot` 抢 bootloader 窗口，失败自动重试。
+脚本先通过串口发 `reboot` 抢占下载窗口，写入后回读三块镜像的头部做校验。
 
 手动：
 
 ```bash
-# 本固件 ptab.yaml 的 hcpu_flash_code.offset = 0x000A0000
-# 换算到 NAND 物理地址：0x62000000 + 0x000A0000 = 0x620A0000
 sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
   write_flash --no-compress --verify \
-  release/ftab.bin@0x62000000 release/ftab.bin@0x62020000 release/main.bin@0x620A0000
+  release/ftab.bin@0x62000000 release/ftab.bin@0x62020000 \
+  release/bootloader.bin@0x62060000 release/main.bin@0x620A0000
 ```
-
-**地址不能和原厂混用**：原厂固件的 app 在 `0x62100000`，我们的在 `0x620A0000`。
-bootloader 按 `ftab.bin` 里记的地址跳转，写错地址的表现就是开机全无输出。
 
 ## 恢复原厂固件
 
-原厂包（`D:\code\刷机工具及固件\固件\bc_601_v10_epd(2)\bc_601_v10_epd`）
-自带 `downfile.ini`，按里面的地址写：
+原厂包自带的 `downfile.ini` 是权威清单，按其中的地址写入即可：
 
 ```bash
 sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
@@ -72,19 +60,12 @@ sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
   ER_IROM1.bin@0x62100000 sys.bin@0x62080000
 ```
 
-已实测可恢复，串口能正常输出启动日志。
+## 调试
 
-## 源码 vs 产物
-
-`release/main.bin` 是**最后一次成功编译**并同步的产物。
-改了 `firmware-sifli/src` 之后要重新跑一次 `build.ps1`，否则刷到的是旧界面。
+串口 COM 口，1,000,000 波特率。启动时依次输出 `[SBL:...]`（bootloader 阶段）和 `[BOOT] ...`（应用启动阶段）。
+msh 诊断命令：`uistate`、`fbhist`（帧缓冲灰阶分布）、`fbink <y0> <y1>`（黑色像素包围盒）、`fillstat`、`uitap <x> <y>`。
 
 ## 已知限制
 
-- **EPD 时序引脚未上机核对**：`epd_pin_defs.h` 里
-  CLK/LE/OE/SPH/STV/CPV/GMODE = 18/20/21/22/51/53/54，
-  来源是 `bc-601_v10` 原厂固件 `BSP_LCD_PowerDown` 的 `movs` 立即数。
-  首次上电若花屏/不出图，优先核对这 7 个数。
-- 首次进入「书架」会扫描 TF 卡并解析 EPUB，约需 15–20 秒（阻塞 UI）。
-  扫描完成后首页的「继续阅读 / 最近在读」才会有内容。
-- 16 级灰需要 GL16/GC16 波形驱动，纯黑白区域才走快速局刷。
+- 首次进入「书架」会同步扫描 TF 卡上的 EPUB，期间界面无响应，约 15–20 秒。
+- 启动日志里的 `[SBL:...]` / `[BOOT]` 是调试输出，功能稳定后应移除。

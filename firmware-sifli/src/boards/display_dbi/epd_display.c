@@ -65,10 +65,10 @@
  * 所以 LCD_HOR_RES_MAX / LCD_VER_RES_MAX 不会由 Kconfig 提供，这里本地兜底。
  * YZC085 物理 758x1032（可视 758x1024，多出 8 行是驱动哑行）。 */
 #ifndef LCD_HOR_RES_MAX
-#define LCD_HOR_RES_MAX  758
+#define LCD_HOR_RES_MAX  1024
 #endif
 #ifndef LCD_VER_RES_MAX
-#define LCD_VER_RES_MAX  1032
+#define LCD_VER_RES_MAX  758
 #endif
 
 #define LCD_ID                  0x85
@@ -637,6 +637,12 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     LCD_DRIVER_DELAY_MS(50);
     oedtps_vcom_enable();
     LCD_DRIVER_DELAY_MS(10);
+#ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
+    /* BC-601 shares PA20 between the AW9523B SDA line and the LCD 8080 DC
+     * strobe. Every rail switch bit-bangs I2C and leaves PA20 as a plain GPIO,
+     * so it has to be muxed back to LCDC before the frame is clocked out. */
+    HAL_PIN_Set(PAD_PA00 + EPD_SPH, LCDC1_8080_DC, PIN_NOPULL, 1);
+#endif
 
     LOG_I("LCD_WriteMultiplePixels ColorMode=%d", hlcdc->Layer[HAL_LCDC_LAYER_DEFAULT].data_format);
 

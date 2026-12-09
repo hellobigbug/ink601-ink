@@ -10,11 +10,29 @@ memory:
   size: 134217728
 partitions:
 
+- name: flash_table
+  type: ftab
+  region: mpi2
+  # 与原厂一致：ftab 区 128KB
+  offset: '0x00000000'
+  size: '0x00020000'
+
+- name: calibration
+  type: data
+  subtype: calibration
+  region: mpi2
+  # 原厂 ftab 的 [1] 指向 0x62020000（备份表位置）
+  offset: '0x00020000'
+  size: '0x00002000'
+
 - name: bootloader
   type: bootloader
   subtype: factory
   region: mpi2
-  offset: '0x00080000'
+  # 与原厂固件一致：SBL 在 0x60000，sys 在 0x80000。
+  # SDK 的 validate_ptab_v3 强制要求 4*block_size(0x80000)，
+  # 但原厂就是这么放的且能正常工作，这里按原厂布局。
+  offset: '0x00060000'
   size: '0x00010000'
   core: HCPU
   exec:
@@ -29,6 +47,8 @@ partitions:
   core: HCPU
   aliases:
   - HCPU_FLASH_CODE_LOAD_REGION
+  # app 必须拷到 PSRAM 执行（NAND 不能 XIP）。
+  # SBL 的 dfu_boot_img_in_flash() 会按 ftab 把它从 NAND 拷到 xip_base。
   exec:
     region: psram1
     offset: '0x00000000'

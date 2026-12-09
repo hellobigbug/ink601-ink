@@ -1,46 +1,89 @@
 /*
- * sf32-oed-epd_base —— LCD / 触摸电源与复位
+ * SPDX-FileCopyrightText: 2019-2022 SiFli Technologies(Nanjing) Co., Ltd
  *
- * BC-601 没有独立 TCON，EPD 的电源由 FP9931（I2C1 0x18）与 AW9523B（I2C3 0x59）
- * 控制，具体时序在 sf32-oed-epd_bc601/bc601_epd_power.c 里。这里只留空实现，
- * 保证 display_dbi / touch 驱动里的通用调用不会链接失败。
+ * SPDX-License-Identifier: Apache-2.0
  */
 #include "bsp_board.h"
-
-__WEAK void BSP_LCD_PowerUp(void)   {}
-__WEAK void BSP_LCD_PowerDown(void) {}
-__WEAK void BSP_LCD_Reset(uint8_t v) { (void)v; }
-__WEAK void BSP_LCD_GMODE_Set(uint8_t v) { (void)v; }
-
-__WEAK void BSP_TP_PowerUp(void)   {}
-__WEAK void BSP_TP_PowerDown(void) {}
-__WEAK void BSP_TP_Reset(uint8_t v) { (void)v; }
-
-__WEAK void BSP_PIN_LCD(void) {}
-__WEAK void BSP_PIN_Touch(void) {}
-__WEAK void BSP_PIN_TP_Power_Down(void) {}
-
-/* TF 卡电源：BC-601 用 GPIO1 pin16（见 bsp_power.c），这里只保留兼容入口 */
-/* TF 卡电源：BC-601 走 bsp_power.c 的 MPI2 电源脚。 */
-void BSP_TF_Power_Up(void)
+//#include "epd_tps.h"
+extern void BSP_GPIO_Set(int pin, int val, int is_porta);
+/***************************LCD ***********************************/
+extern void BSP_PIN_LCD(void);
+void BSP_LCD_Reset(uint8_t high1_low0)
 {
-    BSP_GPIO_Set(16, 1, 1);
 }
-
-void BSP_TF_Power_Down(void)
+void BSP_LCD_PowerDown(void)
 {
-    BSP_GPIO_Set(16, 0, 1);
+    
+    HAL_PIN_Set(PAD_PA00 + EPD_D0,    GPIO_A0 + EPD_D0,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D1,    GPIO_A0 + EPD_D1,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D2,    GPIO_A0 + EPD_D2,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D3,    GPIO_A0 + EPD_D3,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D4,    GPIO_A0 + EPD_D4,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D5,    GPIO_A0 + EPD_D5,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D6,    GPIO_A0 + EPD_D6,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_D7,    GPIO_A0 + EPD_D7,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_LE,    GPIO_A0 + EPD_LE,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_OE,    GPIO_A0 + EPD_OE,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_CLK,    GPIO_A0 + EPD_CLK,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_SPH,    GPIO_A0 + EPD_SPH,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_STV,    GPIO_A0 + EPD_STV,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_CPV,    GPIO_A0 + EPD_CPV,    PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + EPD_GMODE,    GPIO_A0 + EPD_GMODE,    PIN_PULLDOWN, 1);
+
+  
+    
 }
-
-/* ---- SD 卡电源 ----
- * BC-601 的 TF 卡由 BSP_TF_Power_Up/Down 控制（bsp_power.c → GPIO1 pin16）。
- * SF32Paper.cpp 里的 SD_card_power_on/off 是历史命名，直接转过去。 */
-void SD_card_power_on(void)
+void BSP_LCD_PowerUp(void)
 {
-    BSP_TF_Power_Up();
+
+    BSP_PIN_LCD();
+
+
 }
+/***************************Touch ***********************************/
+extern void BSP_PIN_Touch(void);
 
-void SD_card_power_off(void)
+void BSP_TP_PowerUp(void)
 {
-    BSP_TF_Power_Down();
+    BSP_GPIO_Set(32, 1, 1); // TP Power
+    BSP_GPIO_Set(TOUCH_IRQ_PIN, 1, 1); 
+    BSP_GPIO_Set(TOUCH_RESET_PIN, 1, 1); 
+    HAL_PIN_Set(PAD_PA32, GPIO_A32, PIN_PULLUP, 1);   /* SENSOR_SDA */
+    HAL_PIN_Set(PAD_PA00 + TOUCH_IRQ_PIN, GPIO_A0 + TOUCH_IRQ_PIN, PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA00 + TOUCH_RESET_PIN, GPIO_A0 + TOUCH_RESET_PIN, PIN_NOPULL, 1);
+
+}
+void BSP_TP_PowerDown(void)
+{
+    //TODO: Setup TP power down pin
+    BSP_GPIO_Set(32, 0, 1); // TP Power
+    BSP_GPIO_Set(TOUCH_IRQ_PIN, 0, 1);
+    BSP_GPIO_Set(TOUCH_RESET_PIN, 0, 1);
+    HAL_PIN_Set(PAD_PA32, GPIO_A32, PIN_PULLDOWN, 1);   /* SENSOR_SDA */ 
+    HAL_PIN_Set(PAD_PA00 + TOUCH_IRQ_PIN, GPIO_A0 + TOUCH_IRQ_PIN, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA00 + TOUCH_RESET_PIN, GPIO_A0 + TOUCH_RESET_PIN, PIN_PULLDOWN, 1);
+             
+
+
+}
+void BSP_TP_Reset(uint8_t high1_low0)
+{
+    BSP_GPIO_Set(TOUCH_RESET_PIN, high1_low0, 1);
+}
+void SD_card_power_off()
+{
+    HAL_PIN_Set(PAD_PA24, GPIO_A24, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA25, GPIO_A25, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA28, GPIO_A28, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA29, GPIO_A29, PIN_PULLDOWN, 1);
+    HAL_PIN_Set(PAD_PA27, GPIO_A27, PIN_PULLDOWN, 1);
+}
+void SD_card_power_on()
+{
+
+    HAL_PIN_Set(PAD_PA24, SPI1_DIO, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA25, SPI1_DI,  PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA28, SPI1_CLK, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA29, SPI1_CS,  PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA27, GPIO_A27, PIN_PULLUP, 1);/*card detect pin*/
 }

@@ -54,6 +54,16 @@ public:
       : EpdiyFrameBufferRenderer(regular_font, bold_font, italic_font, bold_italic_font, busy_icon, busy_icon_width, busy_icon_height)
   {
     lcd_device = rt_device_find("lcd");
+    /* lcd 设备由 SDK 的 drv_lcd.c 注册（依赖 BSP_USING_LCD）。
+     * 本方案把 EPD 驱动挂在 LcdDriverDescTab 里，但如果 drv_lcd.c 没编进来，
+     * find 会返回 NULL —— 之前这里直接 rt_device_open(NULL) 触发空指针。 */
+    if (!lcd_device)
+    {
+        rt_kprintf("SF32PaperRenderer: lcd device not found\n");
+        m_frame_buffer = (uint8_t *)framebuffer1;
+        clear_screen();
+        return;
+    }
     if (rt_device_open(lcd_device, RT_DEVICE_OFLAG_RDWR) == RT_EOK)
     {
         struct rt_device_graphic_info info;
