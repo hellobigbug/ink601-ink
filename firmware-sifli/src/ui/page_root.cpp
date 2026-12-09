@@ -224,7 +224,7 @@ public:
     int y = UiTheme::CONTENT_Y + 8;
     /* 英文眉题（LIBRARY）已移除：中文标题本身就是页面名，双语并列是旧设计的多余层 */
     int ty = y + 6;
-    ui_text(renderer, M - 2, ty, "书架", false);
+    ui_text(renderer, M, ty, "书架", true);   /* 页面标题：左对齐 MARGIN、加粗（原型 weight 600） */
 
     int line_y = ty + lh + 10;
     /* 题头下不再画分割线：白纸+大留白本身就能分层，横线会把页面切成两截 */
@@ -247,8 +247,8 @@ public:
       int bx2 = UiTheme::SCREEN_W - M - btn;
       int bx1 = bx2 - btn - 10;
       int by = list_label_y + (lh - btn) / 2;
-      ui_round_stroke(renderer, bx1, by, btn, btn, btn / 2, 2);
-      ui_round_stroke(renderer, bx2, by, btn, btn, btn / 2, 2);
+      ui_round_stroke(renderer, bx1, by, btn, btn, UiTheme::R_MD, 2);
+      ui_round_stroke(renderer, bx2, by, btn, btn, UiTheme::R_MD, 2);
       int gw = renderer->get_text_width("<");
       ui_text(renderer, bx1 + (btn - gw) / 2, by + (btn - lh) / 2, "<");
       ui_text(renderer, bx2 + (btn - gw) / 2, by + (btn - lh) / 2, ">");
@@ -310,7 +310,7 @@ public:
 
       if (index == epub_list_state.selected_item)
       {
-        ui_round_stroke(renderer, cx, cy, cw, ch, UiTheme::RADIUS, 3);
+        ui_round_stroke(renderer, cx, cy, cw, ch, UiTheme::R_MD, 3);
       }
       g_ui_controls.add(cx, cy, cw, ch, ID_LIB_ROW_BASE + i, UI_CTL_TAP);
     }
@@ -450,46 +450,6 @@ inline void home_fit(Renderer *r, char *dst, size_t cap, const char *src, int ma
   }
   if (last_ok == 0) dst[0] = '\0';
   else if (src[last_ok] != '\0') strncat(dst, "…", cap - strlen(dst) - 1);
-}
-
-/* 胶囊进度条：轨道 G11，已读深灰 G4 */
-static void home_progress(Renderer *r, int x, int y, int w, int h, int pct)
-{
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
-  r->needs_gray(UiTheme::G_HAIR);
-  ui_round_fill(r, x, y, w, h, h / 2, UiTheme::G_HAIR);
-  int fw = w * pct / 100;
-  if (fw > 0)
-  {
-    if (fw < h) fw = h;
-    r->needs_gray(UiTheme::G_ACCENT);
-    ui_round_fill(r, x, y, fw, h, h / 2, UiTheme::G_ACCENT);
-  }
-}
-
-/* 环形进度：轨道 + 弧。逐 3° 打点，纯灰度，无 alpha。 */
-static void home_ring(Renderer *r, int cx, int cy, int rad, int thick, int pct)
-{
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
-  const int dot = thick / 2;
-  r->needs_gray(UiTheme::G_HAIR);
-  for (int d = 0; d < 360; d += 3)
-  {
-    float a = (float)(d - 90) * 3.14159265f / 180.0f;
-    r->fill_circle(cx + (int)(cosf(a) * rad), cy + (int)(sinf(a) * rad), dot,
-                   UiTheme::G_HAIR);
-  }
-  if (pct <= 0) return;
-  int span = 360 * pct / 100;
-  r->needs_gray(UiTheme::G_ACCENT);
-  for (int d = 0; d < span; d += 3)
-  {
-    float a = (float)(d - 90) * 3.14159265f / 180.0f;
-    r->fill_circle(cx + (int)(cosf(a) * rad), cy + (int)(sinf(a) * rad), dot,
-                   UiTheme::G_ACCENT);
-  }
 }
 
 /* 白封面 + 细边；有图贴图，无图画首字 */
@@ -663,14 +623,14 @@ public:
         home_text(renderer, tx, cyy + 92, sub, false, UiTheme::G_ACCENT);
 
         int barW = textW < 280 ? textW : 280;
-        home_progress(renderer, tx, cyy + 126, barW, 6, pct);
+        ui_progress(renderer, tx, cyy + 126, barW, 6, pct);
 
         home_set_size(16);
         char tail[32];
         rt_snprintf(tail, sizeof(tail), "本章已读 %d%%", pct);
         home_text(renderer, tx, cyy + 160, tail, false, UiTheme::G_AUX);
 
-        home_ring(renderer, ringX, cardy + cardh / 2, ringR, 6, pct);
+        ui_ring(renderer, ringX, cardy + cardh / 2, ringR, 6, pct);
         home_set_size(18);
         char pb[8];
         rt_snprintf(pb, sizeof(pb), "%d%%", pct);
@@ -748,7 +708,7 @@ public:
         home_fit(renderer, tname, sizeof(tname), book_title(it), cw3);
         home_text(renderer, bx, cy0 + ch3 + 30, tname, true, 0);
 
-        home_progress(renderer, bx, cy0 + ch3 + 44, cw3 - 44, 4, pct);
+        ui_progress(renderer, bx, cy0 + ch3 + 44, cw3 - 44, 4, pct);
 
         home_set_size(14);
         char pb[8];
@@ -845,7 +805,7 @@ public:
 
     /* 英文眉题（STORAGE）已移除 */
     int ty = y + 6;
-    ui_text(renderer, M - 2, ty, "存储", false);
+    ui_text(renderer, M, ty, "存储", true);   /* 页面标题：左对齐 MARGIN、加粗（原型 weight 600） */
 
     // 右侧 ghost 胶囊：刷新 / 上级
     const int pill_h = lh + 8 < 44 ? 44 : lh + 8;
@@ -934,7 +894,7 @@ public:
       int cy = ry + (row_h - th) / 2;
       if (e.dir)
       {
-        ui_round_stroke(renderer, cx, cy, tw, th, 4, 2);
+        ui_round_stroke(renderer, cx, cy, tw, th, UiTheme::R_XS, 2);
         // 文件夹小图标
         renderer->fill_rect(cx + tw / 2 - 11, cy + th / 2 - 8, 22, 3, 0);
         renderer->fill_rect(cx + tw / 2 - 11, cy + th / 2 - 5, 3, 13, 0);
@@ -1235,7 +1195,7 @@ public:
     int y = UiTheme::CONTENT_Y + 8;
 
     int ty = y + 6;
-    ui_text(renderer, M - 2, ty, "设置", false);
+    ui_text(renderer, M, ty, "设置", true);   /* 页面标题：左对齐 MARGIN、加粗（原型 weight 600） */
     int line_y = ty + lh + 10;
     /* 题头下不再画分割线：白纸+大留白本身就能分层，横线会把页面切成两截 */
 
@@ -1262,17 +1222,14 @@ public:
 
     int gy = start;
 
-    /* 单块灰框承托三个分组（组标题 + 行卡），框外留 6px 顶部呼吸 */
-    {
-      const int list_y = start - 6;
-      const int list_h = UiTheme::NAV_Y - 24 - list_y;
-      ui_frame(renderer, M, list_y, content_w, list_h);
-    }
+    /* 原型是「每个分组各一张承托卡」，组与组之间留 GAP 白 ———
+     * 一整块灰框套住三组，组间只能靠一个小标题分开，层级读不出来。 */
 
     // ---- 组 1：显示与系统 ----
     ui_text_tracked(renderer, M + 12, gy, kGroupNames[0], 2, false, UiTheme::GRAY_TEXT_LIGHT);
     int card_y = gy + lh + hdr_gap;
     int card_h = pad * 2 + kRowsPerGroup[0] * row_h;
+    ui_frame(renderer, M, card_y, content_w, card_h);
 
     int ry = card_y + pad + row_off;
     ui_card(renderer, row_x, ry, row_w, row_hh);
@@ -1309,6 +1266,7 @@ public:
     ui_text_tracked(renderer, M + 12, gy, kGroupNames[1], 2, false, UiTheme::GRAY_TEXT_LIGHT);
     card_y = gy + lh + hdr_gap;
     card_h = pad * 2 + kRowsPerGroup[1] * row_h;
+    ui_frame(renderer, M, card_y, content_w, card_h);
     ry = card_y + pad + row_off;
     ui_card(renderer, row_x, ry, row_w, row_hh);
     draw_value_row(renderer, ry, row_hh, "阅读排版", "字号 · 行距 · 边距", false);
@@ -1321,6 +1279,7 @@ public:
     ui_text_tracked(renderer, M + 12, gy, kGroupNames[2], 2, false, UiTheme::GRAY_TEXT_LIGHT);
     card_y = gy + lh + hdr_gap;
     card_h = pad * 2 + kRowsPerGroup[2] * row_h;
+    ui_frame(renderer, M, card_y, content_w, card_h);
 
     ry = card_y + pad + row_off;
     ui_card(renderer, row_x, ry, row_w, row_hh);
@@ -1467,8 +1426,8 @@ private:
     int vw = r->get_text_width(vbuf);
     ui_text(r, mx - 18 - vw, ty, vbuf);
 
-    ui_round_stroke(r, mx, by, d, d, d / 2, 2);
-    ui_round_stroke(r, px, by, d, d, d / 2, 2);
+    ui_round_stroke(r, mx, by, d, d, UiTheme::R_MD, 2);
+    ui_round_stroke(r, px, by, d, d, UiTheme::R_MD, 2);
     {
       int mw = r->get_text_width("-");
       int pwt = r->get_text_width("+");

@@ -22,11 +22,11 @@ namespace UiTheme
    *   R_LG  32  主容器（书架面板 / 设置容器 / 阅读菜单 / 首页分区框 / 票根）
    *   R_MD  20  内层卡片（列表行 / 按钮 / 目录行 / 底栏当前项）
    *   R_XS  10  封面 / 缩略图 / 小色块
-   * 旧名 RADIUS 保留为 R_MD 别名，既有调用点跟随到 20。 */
+   * 旧别名 RADIUS 已删除：留着它会让新代码继续写「差不多」的圆角，
+   * 四级梯就白定了。 */
   const int R_LG = 32;
   const int R_MD = 20;
   const int R_XS = 10;
-  const int RADIUS = R_MD;
   const int TAB_COUNT = 4;          // 首页 / 书架 / 文件 / 设置
   const uint8_t BLACK = 0;
   const uint8_t WHITE = 255;
@@ -83,8 +83,29 @@ void ui_hairline(Renderer *r, int x, int y, int w);
 void ui_round_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color);
 void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int thickness = 2,
                      uint8_t color = 0);
+// 同上，但圆角按四级梯钳到最近一级（R_LG/R_MD/R_XS）。
+// 页面上任何元素的转角都应走这两个封装，避免出现第四种圆角。
+void ui_round_fill_ladder(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color);
+void ui_round_stroke_ladder(Renderer *r, int x, int y, int w, int h, int radius,
+                            int thickness = 2, uint8_t color = 0);
+int  ui_ladder_radius(int radius);
+// 胶囊：只用于「高度即圆角」的情形（开关、百分比徽标），
+// 结构容器一律走四级梯，不要再出现 96×44 和 166×52 两种选中块并存的旧问题。
 void ui_pill_fill(Renderer *r, int x, int y, int w, int h);
 void ui_pill_stroke(Renderer *r, int x, int y, int w, int h);
+// 圆形返回键：56×56 圆 + 左向 chevron（全站题头统一用这一个）
+void ui_back_key(Renderer *r, int x, int y, int size = 56);
+// 底部抽屉的拖手柄：64×6 G11 胶囊（快捷面板 / 阅读菜单共用）
+void ui_drag_handle(Renderer *r, int center_x, int y);
+// 分段控件：G14 容器 + G4 实心当前项，返回各段宽度（调用方自行注册控件）
+void ui_segment_bar(Renderer *r, int x, int y, int w, int h,
+                    const char *const *labels, int count, int selected);
+// 细进度条：G11 轨道 + G4 已读
+void ui_progress(Renderer *r, int x, int y, int w, int h, int pct);
+// 滑条：G11 轨道 + G4 已选 + 实心旋钮 + 白心
+void ui_slider(Renderer *r, int x, int cy, int w, int pct);
+// 环形进度：G11 轨道环 + G4 已读弧
+void ui_ring(Renderer *r, int cx, int cy, int rad, int thick, int pct);
 // 右向 chevron（列表 ›）
 void ui_chevron(Renderer *r, int x, int y, int size);
 // 细密黑点抖动遮罩：在指定矩形铺黑白网点，用于压暗背景（纯黑白，快速局刷安全）

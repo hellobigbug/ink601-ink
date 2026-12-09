@@ -289,13 +289,7 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
   /* 题头：圆形返回键 + 标题（与全站同一套），计数在右 */
   {
     const int cy = UiTheme::STATUS_H + 24, rr = 22, bx = M;
-    renderer->fill_circle(bx + rr, cy, rr, 255);
-    ui_round_stroke(renderer, bx, cy - rr, rr * 2, rr * 2, rr, 2);
-    for (int i = 0; i < 8; i++)
-    {
-      renderer->fill_rect(bx + rr - 8 + i, cy - 2 - i, 3, 3, 0);
-      renderer->fill_rect(bx + rr - 8 + i, cy + 2 + i, 3, 3, 0);
-    }
+    ui_back_key(renderer, bx, cy - rr, rr * 2);
     ui_text(renderer, bx + rr * 2 + 14, cy - lh / 2, "相册", true);
     g_ui_controls.add(bx, cy - rr, rr * 2 + 14 + renderer->get_text_width("相册"),
                       rr * 2, ID_BACK, UI_CTL_TAP);
@@ -335,7 +329,7 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
     int cy = grid_top + row * (cell_h + GRID_GAP);
 
     /* 先描边（内部会被填白），再贴缩略图，否则圆角描边会把图擦白 */
-    ui_round_stroke(renderer, cx - 2, cy - 2, cell_w + 4, cell_h + 4, 8, 2);
+    ui_round_stroke(renderer, cx - 2, cy - 2, cell_w + 4, cell_h + 4, UiTheme::R_XS, 2);
     if (!blitThumb(renderer, idx, cx, cy, cell_w, cell_h))
     {
       /* 解码失败/过大的占位：横杠 */

@@ -8,6 +8,7 @@
 #include "Renderer/Renderer.h"
 #include "ui_board.h"          /* ui_board_frontlight_apply */
 #include "ui_settings.h"       /* ui_settings().cold/warm */
+#include "ui_core.h"
 #include "font_manager.h"      /* font_manager_get_name */
 
 namespace
@@ -57,20 +58,7 @@ namespace
     int tx0 = x + 20;
     int tx1 = x + w - 20;
     int cy = y + 64 - 16;
-    int kx = tx0 + (tx1 - tx0) * value / 100;
-    const int th = 8;
-    r->needs_gray(UiTheme::G_HAIR);
-    ui_round_fill(r, tx0, cy - th / 2, tx1 - tx0, th, th / 2, UiTheme::G_HAIR);
-    if (kx > tx0)
-    {
-      int fw = kx - tx0;
-      if (fw < th) fw = th;
-      r->needs_gray(UiTheme::G_ACCENT);
-      ui_round_fill(r, tx0, cy - th / 2, fw, th, th / 2, UiTheme::G_ACCENT);
-    }
-    r->needs_gray(UiTheme::G_ACCENT);
-    r->fill_circle(kx, cy, 14, UiTheme::G_ACCENT);
-    r->fill_circle(kx, cy, 5, 255);
+    ui_slider(r, tx0, cy, tx1 - tx0, value);
 
     g_ui_controls.add(tx0 - 24, cy - 26, (tx1 - tx0) + 48, 52, drag_id, UI_CTL_DRAG);
   }
@@ -109,14 +97,7 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
   ui_gray_begin();
   {
     const int cy = 64, rr = 24, bx = M;
-    renderer->fill_circle(bx + rr, cy, rr, 255);
-    renderer->needs_gray(UiTheme::G_HAIR);
-    ui_round_stroke(renderer, bx, cy - rr, rr * 2, rr * 2, rr, 2, UiTheme::G_HAIR);
-    for (int i = 0; i < 9; i++)
-    {
-      renderer->fill_rect(bx + rr - 9 + i, cy - 2 - i, 3, 3, 0);
-      renderer->fill_rect(bx + rr - 9 + i, cy + 2 + i, 3, 3, 0);
-    }
+    ui_back_key(renderer, bx, cy - rr, rr * 2);
     ui_text(renderer, bx + rr * 2 + 14, cy - lh / 2, "阅读排版", true);
     g_ui_controls.add(bx, cy - rr,
                       rr * 2 + 14 + renderer->get_text_width("阅读排版"),

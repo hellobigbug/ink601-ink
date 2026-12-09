@@ -321,6 +321,147 @@ void ui_pill_stroke(Renderer *r, int x, int y, int w, int h)
   ui_round_stroke(r, x, y, w, h, h / 2, 2);
 }
 
+// ---------------------------------------------------------------------------
+// 四级圆角梯 + 共用控件
+//
+// 为什么要有这一层：之前的圆角散落在 4/8/12/16/20/22/24 六种取值上，
+// 同一屏里出现「一个方一个圆」，读起来像两套设计拼在一起。
+// 现在所有转角都由 ui_ladder_radius() 吸附到 R_LG / R_MD / R_XS 三档之一。
+// ---------------------------------------------------------------------------
+int ui_ladder_radius(int radius)
+{
+  if (radius <= 0) return 0;
+  /* 就近吸附，等距时取小的一档：宁可方一点，也不要「似圆非圆」。 */
+  int d_lg = radius > UiTheme::R_LG ? radius - UiTheme::R_LG : UiTheme::R_LG - radius;
+  int d_md = radius > UiTheme::R_MD ? radius - UiTheme::R_MD : UiTheme::R_MD - radius;
+  int d_xs = radius > UiTheme::R_XS ? radius - UiTheme::R_XS : UiTheme::R_XS - radius;
+  if (d_lg <= d_md && d_lg <= d_xs) return UiTheme::R_LG;
+  if (d_md <= d_xs) return UiTheme::R_MD;
+  return UiTheme::R_XS;
+}
+
+void ui_round_fill_ladder(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color)
+{
+  ui_round_fill(r, x, y, w, h, ui_ladder_radius(radius), color);
+}
+
+void ui_round_stroke_ladder(Renderer *r, int x, int y, int w, int h, int radius,
+                            int thickness, uint8_t color)
+{
+  ui_round_stroke(r, x, y, w, h, ui_ladder_radius(radius), thickness, color);
+}
+
+// 圆形返回键：全站题头只用这一个，避免「<」「‹」「圆形+折角」三种写法并存。
+void ui_back_key(Renderer *r, int x, int y, int size)
+{
+  int rad = size / 2;
+  int cx = x + rad, cy = y + rad;
+  r->fill_circle(cx, cy, rad, 255);
+  ui_round_stroke(r, x, y, size, size, rad, 2);
+
+  /* 左向 chevron：两笔 3px 斜线，笔长随 size 缩放 */
+  int arm = size / 5;
+  int step = size / 18;
+  if (step < 1) step = 1;
+  for (int i = 0; i < arm; i++)
+  {
+    r->fill_rect(cx - arm / 2 + i, cy - arm + i, 3, 3, 0);
+    r->fill_rect(cx - arm / 2 + i, cy + arm - i - 3, 3, 3, 0);
+  }
+}
+
+void ui_drag_handle(Renderer *r, int center_x, int y)
+{
+  r->needs_gray(UiTheme::G_HAIR);
+  ui_round_fill(r, center_x - 32, y, 64, 6, UiTheme::R_XS, UiTheme::G_HAIR);
+}
+
+void ui_segment_bar(Renderer *r, int x, int y, int w, int h,
+                    const char *const *labels, int count, int selected)
+{
+  if (count <= 0) return;
+  r->needs_gray(UiTheme::G_CARD);
+  ui_round_fill(r, x, y, w, h, UiTheme::R_MD, UiTheme::G_CARD);
+
+  int seg_w = w / count;
+  for (int i = 0; i < count; i++)
+  {
+    int sx = x + seg_w * i;
+    int sw = (i == count - 1) ? (x + w - sx) : seg_w;
+    bool sel = (i == selected);
+    if (sel)
+    {
+      r->needs_gray(UiTheme::G_ACCENT);
+      ui_round_fill(r, sx + 4, y + 4, sw - 8, h - 8, UiTheme::R_MD, UiTheme::G_ACCENT);
+    }
+    int tw = r->get_text_width(labels[i], sel);
+    r->set_text_fg(sel ? 15 : 0);
+    ui_text(r, sx + (sw - tw) / 2, y + (h - r->get_line_height()) / 2, labels[i], sel);
+    r->set_text_fg(0);
+  }
+}
+
+void ui_progress(Renderer *r, int x, int y, int w, int h, int pct)
+{
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  r->needs_gray(UiTheme::G_HAIR);
+  ui_round_fill(r, x, y, w, h, h / 2, UiTheme::G_HAIR);
+  int fw = w * pct / 100;
+  if (fw < h) fw = (pct > 0) ? h : 0;
+  if (fw > 0)
+  {
+    r->needs_gray(UiTheme::G_ACCENT);
+    ui_round_fill(r, x, y, fw, h, h / 2, UiTheme::G_ACCENT);
+  }
+}
+
+// 环形进度：轨道 + 弧。逐 3° 打点，纯灰度，无 alpha。
+// 环形比条形多一个「方向」维度，用于「这一本读了多少」更像一页书。
+void ui_ring(Renderer *r, int cx, int cy, int rad, int thick, int pct)
+{
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  const int dot = thick / 2;
+  r->needs_gray(UiTheme::G_HAIR);
+  for (int d = 0; d < 360; d += 3)
+  {
+    float a = (float)(d - 90) * 3.14159265f / 180.0f;
+    r->fill_circle(cx + (int)(cosf(a) * rad), cy + (int)(sinf(a) * rad), dot,
+                   UiTheme::G_HAIR);
+  }
+  if (pct <= 0) return;
+  int span = 360 * pct / 100;
+  r->needs_gray(UiTheme::G_ACCENT);
+  for (int d = 0; d < span; d += 3)
+  {
+    float a = (float)(d - 90) * 3.14159265f / 180.0f;
+    r->fill_circle(cx + (int)(cosf(a) * rad), cy + (int)(sinf(a) * rad), dot,
+                   UiTheme::G_ACCENT);
+  }
+}
+
+void ui_slider(Renderer *r, int x, int cy, int w, int pct)
+{
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  const int th = 8;
+  r->needs_gray(UiTheme::G_HAIR);
+  ui_round_fill(r, x, cy - th / 2, w, th, th / 2, UiTheme::G_HAIR);
+
+  int kx = x + w * pct / 100;
+  if (kx > x)
+  {
+    int fw = kx - x;
+    if (fw < th) fw = th;
+    r->needs_gray(UiTheme::G_ACCENT);
+    ui_round_fill(r, x, cy - th / 2, fw, th, th / 2, UiTheme::G_ACCENT);
+  }
+  r->needs_gray(UiTheme::G_ACCENT);
+  r->fill_circle(kx, cy, 14, UiTheme::G_ACCENT);
+  r->fill_circle(kx, cy, 5, 255);
+}
+
 void ui_chevron(Renderer *r, int x, int y, int size)
 {
   for (int i = 0; i < size; i++)
@@ -719,11 +860,11 @@ void ui_frame(Renderer *r, int x, int y, int w, int h)
 // 描边从 1px 加粗到 2px：1px 在 200PPI 墨水屏上会被量化掉一半，边界读不出来。
 void ui_card(Renderer *r, int x, int y, int w, int h)
 {
-  ui_layer_fill(r, x, y, w, h, UiTheme::RADIUS, UiTheme::G_PAPER);
+  ui_layer_fill(r, x, y, w, h, UiTheme::R_MD, UiTheme::G_PAPER);
   /* 描边取 G11 发丝（原型 ink4），不是纯黑：纯黑 2px 会把白卡框成「一个盒子」，
    * 压在浅灰承托框上显得又硬又旧。 */
   r->needs_gray(UiTheme::G_HAIR);
-  ui_round_stroke(r, x, y, w, h, UiTheme::RADIUS, 2, UiTheme::G_HAIR);
+  ui_round_stroke(r, x, y, w, h, UiTheme::R_MD, 2, UiTheme::G_HAIR);
 }
 
 // 选中态：只允许在「整屏刷新」区域用实心深灰。
@@ -755,7 +896,7 @@ void ui_gray_begin(void)
   if (!s_gray_announced)
   {
     s_gray_announced = true;
-    rt_kprintf("[INK601] ui apply v4: home3-band nav=barband radius=20/32\n");
+    rt_kprintf("[INK601] ui apply v5: tokens+batch (ladder/segment/slider/ring)\n");
   }
 }
 void ui_gray_end(void)   { s_gray_enabled = false; }

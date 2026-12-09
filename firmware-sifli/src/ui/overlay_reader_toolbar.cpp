@@ -10,6 +10,7 @@
 #include "EpubList/EpubReader.h"
 #include "Renderer/Renderer.h"
 #include "ui_board.h"
+#include "ui_core.h"
 
 extern EpubListState epub_list_state;
 
@@ -35,12 +36,12 @@ namespace
   {
     const int lh = r->get_line_height();
     ui_text(r, cx, y + (48 - lh) / 2, label, true);
-    ui_round_stroke(r, cx + 120, y, 48, 48, UiTheme::RADIUS, 2);
+    ui_round_stroke(r, cx + 120, y, 48, 48, UiTheme::R_MD, 2);
     int mw = r->get_text_width("-");
     ui_text(r, cx + 120 + (48 - mw) / 2, y + (48 - lh) / 2, "-");
     int vw = r->get_text_width(value);
     ui_text(r, cx + 172 + (72 - vw) / 2, y + (48 - lh) / 2, value);
-    ui_round_stroke(r, cx + 252, y, 48, 48, UiTheme::RADIUS, 2);
+    ui_round_stroke(r, cx + 252, y, 48, 48, UiTheme::R_MD, 2);
     int pw = r->get_text_width("+");
     ui_text(r, cx + 252 + (48 - pw) / 2, y + (48 - lh) / 2, "+");
     g_ui_controls.add(cx + 120, y, 48, 48, minus_id, UI_CTL_TAP);
@@ -81,21 +82,13 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   ui_gray_begin();
   renderer->fill_rect(0, PANEL_Y, W, H - PANEL_Y, 255);
   /* 3px 黑线换成 64×6 拖手柄：与快捷面板同一套「底部抽屉」语言 */
-  renderer->needs_gray(UiTheme::G_HAIR);
-  ui_round_fill(renderer, W / 2 - 32, PANEL_Y + 10, 64, 6, 3, UiTheme::G_HAIR);
+  ui_drag_handle(renderer, W / 2, PANEL_Y + 10);
   g_ui_controls.add(0, 0, W, PANEL_Y, ID_BG, UI_CTL_TAP);
 
   // 头部：圆形返回键 / 书名 / 关闭
   {
     const int cy = 664, rr = 24, bx = UiTheme::MARGIN;
-    renderer->fill_circle(bx + rr, cy, rr, 255);
-    ui_round_stroke(renderer, bx, cy - rr, rr * 2, rr * 2, rr, 2);
-    /* 左向 chevron：两笔 3px 斜线 */
-    for (int i = 0; i < 9; i++)
-    {
-      renderer->fill_rect(bx + rr - 9 + i, cy - 2 - i, 3, 3, 0);
-      renderer->fill_rect(bx + rr - 9 + i, cy + 2 + i, 3, 3, 0);
-    }
+    ui_back_key(renderer, bx, cy - rr, rr * 2);
     ui_text(renderer, bx + rr * 2 + 12, cy - lh / 2, "书架");
     g_ui_controls.add(bx, cy - rr, rr * 2 + 12 + renderer->get_text_width("书架"),
                       rr * 2, ID_BACK, UI_CTL_TAP);
@@ -153,22 +146,12 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   // 刷新模式分段直选（浅灰容器 + 深灰实心当前项）
   int cur = screen_get_full_refresh_period();
   int seg_x = UiTheme::MARGIN, seg_w = (W - UiTheme::MARGIN * 2) / 4;
-  renderer->needs_gray(UiTheme::G_CARD);
-  ui_round_fill(renderer, seg_x, 892, seg_w * 4, 52, UiTheme::R_MD, UiTheme::G_CARD);
+  int sel_idx = 0;
+  for (int i = 0; i < 4; i++) { if (SEG_VALUES[i] == cur) sel_idx = i; }
+  ui_segment_bar(renderer, seg_x, 892, seg_w * 4, 52, SEG_LABELS, 4, sel_idx);
   for (int i = 0; i < 4; i++)
   {
-    int x = seg_x + i * seg_w;
-    bool sel = (SEG_VALUES[i] == cur);
-    if (sel)
-    {
-      renderer->needs_gray(UiTheme::G_ACCENT);
-      ui_round_fill(renderer, x + 3, 895, seg_w - 6, 46, UiTheme::R_MD, UiTheme::G_ACCENT);
-    }
-    int tw = renderer->get_text_width(SEG_LABELS[i], sel);
-    renderer->set_text_fg(sel ? 15 : 0);
-    ui_text(renderer, x + (seg_w - tw) / 2, 892 + (52 - lh) / 2, SEG_LABELS[i], sel);
-    renderer->set_text_fg(0);
-    g_ui_controls.add(x, 892, seg_w, 52, ID_SEG_BASE + i, UI_CTL_TAP);
+    g_ui_controls.add(seg_x + i * seg_w, 892, seg_w, 52, ID_SEG_BASE + i, UI_CTL_TAP);
   }
 
   // 动作行：全刷 / 跳页 / 更多
