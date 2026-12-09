@@ -21,21 +21,25 @@
   var R_MAIN = Ink.R_MAIN, R_SMALL = Ink.R_SMALL, MARGIN = Ink.MARGIN;
 
 /* ---------- 布局（全部落在 8 px 网格上，且与其它页面共用同一条竖直节奏） ----------
-   *   48 状态栏 │ 120..928 内容 │ 952..1008 底栏
+   *   48 状态栏 │ 64..920 内容 │ 944..1008 底栏
    * 首页只保留三段：组件卡 / 继续阅读 / 阅读记录，**两处段间距都等于 GAP**。
    * 上一版顶部还有一行「底色 / 双组件 / 交换」配置胶囊——那是设置项，不是首页内容，
    * 占了整整一行还把内容顶到 188，首页因此头重脚轻。现在这些开关只在调试面板与
    * 长按浏览态里，首页画布上不再出现任何控件。
    * 卡片高度由「剩余空间 − 两段 − 两间隙」反推，改任何一段，间距仍相等。 */
   var STATUS_H = 48;                       // 状态栏
-  var TOP = 120;                           // 卡片顶（= 其它页控制行所在的那条线）
-  var GAP = 20;                            // 段间距（两处相等）
-  var CONT_H = 88;                         // 继续阅读
-  var LOG_H = 240;                         // 阅读记录
-  var CARD_H = 928 - TOP - CONT_H - LOG_H - GAP * 2;   // 440
-  var CONT_Y = TOP + CARD_H + GAP;         // 580
-  var LOG_Y = CONT_Y + CONT_H + GAP;       // 688
-  var BROWSE_Y = CONT_Y, BROWSE_H = 928 - CONT_Y;   // 样式浏览面板（浏览态占下半屏）
+  var TOP = 64;                            // 组件带顶
+  var GAP = 20;                            // 段间距（处处相等）
+  var CARD_H = 320;                        // 组件带高（天气族按 320 设计，正好贴合）
+  /* 三段式：组件带 / 继续阅读 hero / 最近在读。
+   * 上一版组件卡独占 440 px（时钟只占中间 200 px，上下各空 120），
+   * 而最重要的「继续阅读」只是一条 88 px 的胶囊——视觉重心和操作重心完全相反。
+   * 现在组件带压到 320，把省下的 192 px 给 hero 与书架，阅读动作成为主角。 */
+  var HERO_Y = TOP + CARD_H + GAP;         // 404
+  var HERO_H = 224;
+  var SHELF_Y = HERO_Y + HERO_H + GAP;     // 648
+  var SHELF_H = 916 - SHELF_Y;             // 268（底栏上移到 940 后让出 4 px）
+  var BROWSE_Y = HERO_Y, BROWSE_H = 916 - HERO_Y;   // 样式浏览面板
 
   /* Hero 数字：组件卡片里唯一允许「超大字号」的地方。
    * 它不参与六级字号阶，而是按卡宽取 8 px 阶梯（64/72/…/104）——
@@ -98,6 +102,42 @@
     ];
   }
 
+  /* 按钮槽位按「实际要有几个组件」等分：
+   * 一个组件就整行，两个就二分，三个以上按等分 */
+  function rectsFor(n) {
+    if (n <= 1) { return [{ x: MARGIN, y: TOP, w: W - 2 * MARGIN, h: CARD_H }]; }
+    var w = Math.floor((W - 2 * MARGIN - GAP * (n - 1)) / n);
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      out.push({ x: MARGIN + i * (w + GAP), y: TOP, w: w, h: CARD_H });
+    }
+    return out;
+  }
+
+  function isWeatherType(t) { return WEATHER_TYPES.indexOf(t) >= 0; }
+
+  /* 全部槽位（编辑态用：必须能看见并切换未连接的天气） */
+  function allSlots(S) {
+    var n = sv(S, 'homeDual', true) === false ? 1 : 2;
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      out.push({ idx: i, key: slotKey(S, i), type: slotType(S, i) });
+    }
+    return out;
+  }
+
+  /* 展示槽位：未连接的天气直接收掉，剩下的占满整行。
+   * 天气靠手机 BLE 代理供数，没有代理时那块区域只能反复说「未连接」，
+   * 占着半屏却不提供任何信息 —— 首页的第一条规则是「只放有用的东西」。 */
+  function activeSlots(S) {
+    var all = allSlots(S);
+    if (weatherConnected(S)) { return all; }
+    var kept = all.filter(function (s) { return !isWeatherType(s.type); });
+    if (kept.length) { return kept; }
+    /* 只剩天气且全断线：回落到时钟，首页不能空着 */
+    return [{ idx: 0, key: all[0].key, type: 'clock_wide' }];
+  }
+
   /* 左槽显示 homeLeft、右槽显示 homeRight；homeSwap 只交换「内容」不交换槽位坐标，
    * 这样点击命中与视觉位置永远一致。 */
   function slotType(S, i) {
@@ -138,11 +178,19 @@
     return S.homeSwap;
   }
 
-  /* ---------- 通用图形 ---------- */
+  /* ---------- 通用图形 ----------
+   * 组件带默认「无卡片」：直接落在 G13 页底上。
+   * 三块白卡各自浮着时，整页是同一种块的重复，反而没有层级；
+   * 让组件退成「扁平的信息」，hero 才是唯一的高台，封面才是唯一的肌理。
+   * 调试面板的「底色」开关仍可切回卡片模式（gray/white）。 */
   function cardBase(ctx, r, S) {
     var t = Ink.th();
-    /* 底色只有两档：浅灰（--card）/ 白（--paper）。层级靠底色，不描边。 */
-    var fill = (sv(S, 'homeBg', 'gray') === 'white') ? t.paper : t.card;
+    var mode = sv(S, 'homeBg', 'flat');
+    if (mode === 'flat') { zone('soft', r); return t.page; }
+    var fill = (mode === 'white') ? t.paper : t.card;
+    if (fill === t.paper && !sv(S, 'night', false)) {
+      Ink.softShadow(ctx, r.x, r.y, r.w, r.h, R_MAIN, G[12], G[9], 6, 2);
+    }
     Ink.fillRR(ctx, r.x, r.y, r.w, r.h, R_MAIN, fill);
     zone('strong', r);
     return fill;
@@ -280,9 +328,9 @@
     dialTicks(ctx, cx, cy, R, t.ink3);
     var ah = ((p.h % 12) + p.m / 60) * Math.PI / 6 - Math.PI / 2;
     var am = p.m * Math.PI / 30 - Math.PI / 2;
-    hand(ctx, cx, cy, ah, R * 0.50, 4, t.ink);
-    hand(ctx, cx, cy, am, R * 0.76, 2, t.ink);
-    Ink.fillCircle(ctx, cx, cy, 5, t.ink);
+    hand(ctx, cx, cy, ah, R * 0.50, 4, t.accent);
+    hand(ctx, cx, cy, am, R * 0.76, 2, t.accent);
+    Ink.fillCircle(ctx, cx, cy, 5, t.accent);
     Ink.text(ctx, pad2(p.h) + ':' + pad2(p.m), cx, y0 + DH - 4, 22, t.ink2,
       { align: 'center', weight: 600 });
   }
@@ -322,9 +370,9 @@
     dialTicks(ctx, cx, cy, R, t.ink3);
     var ah = ((p.h % 12) + p.m / 60) * Math.PI / 6 - Math.PI / 2;
     var am = p.m * Math.PI / 30 - Math.PI / 2;
-    hand(ctx, cx, cy, ah, R * 0.48, 4, t.ink);
-    hand(ctx, cx, cy, am, R * 0.72, 2, t.ink);
-    Ink.fillCircle(ctx, cx, cy, 4, t.ink);
+    hand(ctx, cx, cy, ah, R * 0.48, 4, t.accent);
+    hand(ctx, cx, cy, am, R * 0.72, 2, t.accent);
+    Ink.fillCircle(ctx, cx, cy, 4, t.accent);
     Ink.text(ctx, pad2(p.h) + ':' + pad2(p.m), cx, y0 + DH - 4, TY.body, t.ink2,
       { align: 'center', weight: 600 });
   }
@@ -334,17 +382,20 @@
     cardBase(ctx, r, S);
     var t = Ink.th();
     var cx = r.x + r.w / 2;
-    var iconH = 64, hTitle = 28, hSub = 20, gapA = 44, gapB = 20;
+    var iconH = 56, hTitle = 28, hSub = 20, gapA = 44, gapB = 20;
     var DH = iconH + gapA + hTitle + gapB + hSub;
     var y0 = r.y + Math.round((r.h - DH) / 2);
     var icy = y0 + iconH / 2;
+    /* 徽章式空态：1 px 发丝环把图标收进一个「圆形章面」，
+     * 空卡片不再是漂着一个孤立图形，而是有中心的构图；斜杠改成 2 px 与图标同级。 */
+    Ink.ring(ctx, cx, icy, iconH / 2 + 22, t.ink4, 1);
     Ink.icon(ctx, 'bluetooth', cx, icy, iconH, t.ink3, 3);
     ctx.strokeStyle = Ink.rgb(t.ink3);
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(cx - 46, icy - 44);
-    ctx.lineTo(cx + 46, icy + 44);
+    ctx.moveTo(cx - 40, icy - 38);
+    ctx.lineTo(cx + 40, icy + 38);
     ctx.stroke();
     Ink.text(ctx, '未连接', cx, y0 + iconH + gapA + hTitle - 6, TY.subhead, t.ink,
       { align: 'center', weight: 600 });
@@ -447,7 +498,7 @@ var wide = r.w >= 560;
     }
     if (SC && SC.drawCover) {
       SC.drawCover(ctx, cx0, cy0, cw, ch, book, idx,
-        { night: !!S.night, shadow: true, shadowBase: G[13], shadowV: G[9], spread: 8, steps: 3 });
+        { night: !!S.night, shadow: true, shadowBase: G[12], shadowV: G[9], spread: 8, steps: 3 });
     } else {
       Ink.fillRect(ctx, cx0, cy0, cw, ch, t.paper);
     }
@@ -489,62 +540,140 @@ if (wide) {
    * 首页画布上**不再有任何配置控件**：底色 / 单双 / 交换都是设置项，
    * 放在调试面板与长按浏览态里；画布上只留「看的东西」。 */
 
-/* 继续阅读：深色圆形播放钮 + 右侧浅色长条，整块可点（不是只有字可点）。
-   * 长条与行同高（不再上下各缩 6 px）—— 缩进会让这一行的「视觉边界」比卡片窄 6 px，
-   * 于是上下留白看起来比别处大，整页节奏在这里断掉。 */
+/* 继续阅读 hero：整页唯一的阅读入口，也是视觉上最重的一块。
+   * 大封面（而不是一行小字）+ 书名 / 章节 / 剩余 + 右侧环形进度。
+   * 环形比进度条更像「一页书读到哪」——圆周有方向感，条没有。 */
+  function arcRing(ctx, cx, cy, R, pct, w, vTrack, vFill) {
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = Ink.rgb(vTrack);
+    ctx.lineWidth = w;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    if (pct > 0) {
+      ctx.strokeStyle = Ink.rgb(vFill);
+      ctx.beginPath(); ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp01(pct));
+      ctx.stroke();
+    }
+  }
+
   function paintContinue(ctx, S) {
     var t = Ink.th();
-    var book = S.book || (SC && SC.BOOKS ? SC.BOOKS[0] : { t: '潮汐与账本', prog: 0.62 });
-    var r = { x: MARGIN, y: CONT_Y, w: W - 2 * MARGIN, h: CONT_H };
-    var pill = { x: r.x + 44, y: r.y, w: r.w - 44, h: r.h };
-    Ink.fillPill(ctx, pill.x, pill.y, pill.w, pill.h, t.paper);
-    zone('soft', pill);
-    var cy = r.y + r.h / 2, ccx = r.x + 44;
-    Ink.fillCircle(ctx, ccx, cy, 40, t.ink);
-    ctx.fillStyle = Ink.rgb(t.on);
-    ctx.beginPath();
-    ctx.moveTo(ccx - 9, cy - 15);
-    ctx.lineTo(ccx + 17, cy);
-    ctx.lineTo(ccx - 9, cy + 15);
-    ctx.closePath();
-    ctx.fill();
-    var tx = ccx + 44;
-    Ink.text(ctx, '继续阅读', tx, cy - 5, TY.micro, t.ink3);
-    Ink.text(ctx, Ink.fitText(ctx, book.t, r.w - (tx - r.x) - 96, TY.body, 'sans', 600),
-      tx, cy + 24, TY.body, t.ink, { weight: 600 });
-    Ink.text(ctx, Math.round(clamp01(book.prog) * 100) + '%', r.x + r.w - 32, cy + 7, TY.body,
-      t.ink2, { align: 'right' });
+    var book = S.book || (SC && SC.BOOKS ? SC.BOOKS[0] : { t: '潮汐与账本', a: '老周', prog: 0.62 });
+    var pct = clamp01(book.prog);
+    var r = { x: MARGIN, y: HERO_Y, w: W - 2 * MARGIN, h: HERO_H };
+    var night = !!sv(S, 'night', false);
+
+    /* 灰底框 + 白卡：和书架面板同一套「灰托白」的分层，
+     * 而不是「白页上浮一张白卡」。灰底把 hero 从页面上切出来，
+     * 白卡再把封面和文字切出来，两层关系一眼可读。 */
+    Ink.fillRR(ctx, r.x, r.y, r.w, r.h, R_MAIN, Ink.th().frame);
+    zone('soft', r);
+
+    var inset = 12;
+    var card = { x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 };
+    Ink.fillRR(ctx, card.x, card.y, card.w, card.h, R_MD, t.paper);
+    if (!night) { Ink.strokeRR(ctx, card.x, card.y, card.w, card.h, R_MD, t.ink4, 1); }
+
+    var pad = 16;
+    var ch = card.h - pad * 2;              // 168
+    var cw = Math.round(ch * 0.70);         // 118
+    var cx0 = card.x + pad, cy0 = card.y + pad;
+    if (SC && SC.drawCover) {
+      SC.drawCover(ctx, cx0, cy0, cw, ch, book, (S.books && S.books.indexOf(book)) || 0,
+        { night: night, shadow: false, edge: t.ink4, edgeW: 1, plain: true, noBadge: true });
+    }
+    zone('strong', { x: cx0, y: cy0, w: cw, h: ch });
+
+    var tx = cx0 + cw + 26;
+    var ringR = 38, ringX = card.x + card.w - pad - ringR, ringY = card.y + card.h / 2;
+    var textW = ringX - ringR - 28 - tx;
+
+    Ink.text(ctx, '继续阅读', tx, cy0 + 18, TY.micro, t.ink3);
+    Ink.text(ctx, Ink.fitText(ctx, book.t, textW, TY.subhead + 2, 'sans', 600),
+      tx, cy0 + 58, TY.subhead + 2, t.ink, { weight: 600 });
+    Ink.text(ctx, Ink.fitText(ctx, book.a + ' · 第 2 章', textW, TY.body, 'sans'),
+      tx, cy0 + 92, TY.body, t.ink2);
+
+    /* 细进度条铺在文字下方：条给「读了多少」一个可量的长度，
+     * 环给「还剩多少」一个可感的比例，两者分工不重复。 */
+    var barW = Math.min(textW, 280);
+    Ink.drawProgress(ctx, tx, cy0 + 126, barW, Math.round(pct * 100), { h: 6 });
+    Ink.text(ctx, '剩余约 ' + Math.round((1 - pct) * 65) / 10 + ' 小时',
+      tx, cy0 + 160, TY.meta, t.ink3);
+
+    arcRing(ctx, ringX, ringY, ringR, pct, 6, t.ink4, t.ink);
+    Ink.text(ctx, Math.round(pct * 100) + '%', ringX, ringY + 7, TY.body,
+      t.ink, { align: 'center', weight: 600 });
     return r;
   }
 
-/* 阅读记录：7 根柱**通栏等分**，不再在右侧挂一个今日目标环。
-   * 柱子占固定 470 px + 右边一个 128 px 的环，是这一页「左密右疏」的来源：
-   * 左边七段，右边一个大空环，重心被拽到左下。现在整行只用一种元素一种节奏。
-   * 柱宽与缝用整数解：694 = 7×82 + 6×20，最后一根正好落在 726 的内容右边界上。 */
-  function paintLog(ctx, S) {
+/* 最近在读：横向 4 本封面。
+   * 上一版这里是 7 根柱状图——装饰性大于信息量，且整行只有「高度」一个维度。
+   * 封面带书名与进度，一屏内同时回答「在读什么」和「读到哪」，比柱状图有用得多。
+   * 本周时长压到标题行右侧做一行注记，不再单独占一条横带。 */
+  var SHELF_N = 4;
+
+  function shelfBooks(S) {
+    var all = sv(S, 'books', (SC && SC.BOOKS) || []);
+    if (!all || !all.length) { return []; }
+    var out = [];
+    for (var i = 0; i < all.length && out.length < SHELF_N; i++) {
+      /* 只收「读过但没读完」的书；读完的留在书架里，不该占首页位。 */
+      if (all[i].prog > 0 && all[i].prog < 1) { out.push(all[i]); }
+    }
+    for (var j = 0; j < all.length && out.length < SHELF_N; j++) {
+      if (out.indexOf(all[j]) < 0) { out.push(all[j]); }
+    }
+    return out.slice(0, SHELF_N);
+  }
+
+  function paintShelf(ctx, S) {
     var t = Ink.th();
-    var log = sv(S, 'readLog', [0.4, 0.7, 0.2, 0.9, 0.5, 0.6, 0.3]);
-    if (!log || !log.length) { log = [0.4, 0.7, 0.2, 0.9, 0.5, 0.6, 0.3]; }
-    Ink.text(ctx, '阅读记录', MARGIN, LOG_Y + 34, TY.body, t.ink, { weight: 600 });
+    var r = { x: MARGIN, y: SHELF_Y, w: W - 2 * MARGIN, h: SHELF_H };
+    var log = sv(S, 'readLog', [0.4, 0.7, 0.2, 0.9, 0.5, 0.6, 0.3]) || [];
     var total = 0;
     for (var i = 0; i < log.length; i++) { total += clamp01(log[i]); }
-    Ink.text(ctx, '近 7 日 ' + total.toFixed(1) + ' 小时', W - MARGIN, LOG_Y + 36, TY.meta, t.ink3,
-      { align: 'right' });
-    zone('soft', { x: 0, y: LOG_Y, w: W, h: LOG_H });
 
-    var baseY = LOG_Y + LOG_H - 52;
-    var maxH = baseY - (LOG_Y + 76);
-    var gap = 20, bw = Math.floor((W - 2 * MARGIN - gap * 6) / 7);   // 82
-    Ink.hline(ctx, MARGIN, baseY, W - 2 * MARGIN, t.ink4, 1);
-    var days = '一二三四五六日';
-    for (var d = 0; d < 7; d++) {
-      var v = d < log.length ? clamp01(log[d]) : 0;
-      var hgt = Math.round(maxH * v);
-      var col = t.ink;
-      if (hgt < 8) { hgt = 8; col = t.ink4; }
-      var bx = MARGIN + d * (bw + gap);
-      Ink.fillRR(ctx, bx, baseY - hgt, bw, hgt, 8, col);
-      Ink.text(ctx, days.charAt(d), bx + bw / 2, baseY + 30, TY.micro, t.ink3, { align: 'center' });
+    /* 与 hero 同一条分层规则：灰底框托住整块「最近在读」，
+     * 白封面压在上面 —— 灰底负责分区，白底负责内容。 */
+    var night = !!sv(S, 'night', false);
+    Ink.fillRR(ctx, r.x, r.y, r.w, r.h, R_MAIN, Ink.th().frame);
+    zone('soft', r);
+
+    var pad = 24;
+    Ink.text(ctx, '最近在读', r.x + pad, r.y + 34, TY.body, t.ink, { weight: 600 });
+    Ink.text(ctx, '本周 ' + total.toFixed(1) + ' 小时', r.x + r.w - pad, r.y + 35, TY.meta, t.ink3,
+      { align: 'right' });
+
+    var books = shelfBooks(S);
+    S.shelfRects = [];
+    if (!books.length) { return; }
+
+    /* 四本等分灰框内宽（694 - 2×24 = 646），缝 30 → 封面 139。
+     * 高度预算：标题 44 + 封面 150 + 书名 26 + 进度 18 + 底边 24 = 262 < 268。 */
+    var gap = 30, n = SHELF_N;
+    var innerW = r.w - pad * 2;
+    var cw = Math.floor((innerW - gap * (n - 1)) / n);   // 139
+    var chh = Math.min(150, Math.round(cw / 0.80));
+    var cy0 = r.y + 44;
+
+    for (var k = 0; k < books.length; k++) {
+      var b = books[k];
+      var bx = r.x + pad + k * (cw + gap);
+      var pct = clamp01(b.prog);
+      if (SC && SC.drawCover) {
+        /* 灰底上不再投影：白封面自己就能从 G13 上跳出来，加投影反而糊成灰边。 */
+        SC.drawCover(ctx, bx, cy0, cw, chh, b, ((SC.BOOKS && SC.BOOKS.indexOf(b)) || 0),
+          { night: night, shadow: false, edge: night ? G[11] : t.ink4, edgeW: 1,
+            spine: true, plain: true });
+      }
+      zone('strong', { x: bx, y: cy0, w: cw, h: chh });
+      Ink.text(ctx, Ink.fitText(ctx, b.t, cw, TY.meta, 'sans', 600), bx, cy0 + chh + 30,
+        TY.meta, t.ink, { weight: 600 });
+      /* 书名下的细进度 + 百分比：与 hero 的「条 + 数」同一套读法。 */
+      Ink.drawProgress(ctx, bx, cy0 + chh + 44, cw - 44, Math.round(pct * 100), { h: 4 });
+      Ink.text(ctx, Math.round(pct * 100) + '%', bx + cw, cy0 + chh + 52, TY.micro, t.ink3,
+        { align: 'right' });
+      S.shelfRects.push({ x: bx, y: cy0, w: cw, h: chh + 64, book: b });
     }
   }
 
@@ -583,10 +712,10 @@ var cx = W / 2;
     var next = { x: r.x + r.w - 44 - 88, y: cy - 44, w: 88, h: 88 };
     Ink.fillCircle(ctx, prev.x + 44, cy, 40, t.card);
     Ink.fillCircle(ctx, next.x + 44, cy, 40, t.card);
-    Ink.icon(ctx, 'chevL', prev.x + 44, cy, 36, t.ink, 2);
-    Ink.icon(ctx, 'chevR', next.x + 44, cy, 36, t.ink, 2);
+    Ink.icon(ctx, 'chevL', prev.x + 44, cy, 36, t.ink2, 2);
+    Ink.icon(ctx, 'chevR', next.x + 44, cy, 36, t.ink2, 2);
     var confirm = { x: cx - 120, y: r.y + r.h - 120, w: 240, h: 64 };
-    Ink.fillRR(ctx, confirm.x, confirm.y, confirm.w, confirm.h, R_MD, t.ink);
+    Ink.fillRR(ctx, confirm.x, confirm.y, confirm.w, confirm.h, R_MD, t.accent);
     Ink.text(ctx, '确认应用', cx, confirm.y + 42, 24, t.on, { align: 'center', weight: 600 });
 Ink.text(ctx, '左右浏览同族样式 · 点组件也能换', cx, r.y + r.h - 36, 16, t.ink3, { align: 'center' });
     return { prev: prev, next: next, confirm: confirm, swap: swap, slot: slot };
@@ -599,17 +728,20 @@ Ink.text(ctx, '左右浏览同族样式 · 点组件也能换', cx, r.y + r.h - 
 
 var R = { cards: [], cont: null, browse: null };
 
-    var rects = slotRects(S);
     var browsing = !!sv(S, 'homeBrowse', false);
+    /* 浏览态是「编辑」，必须看得见全部槽位（否则天气断线就再也切不回来）；
+     * 展示态才过滤未连接的天气。 */
+    var slots = browsing ? allSlots(S) : activeSlots(S);
+    var rects = rectsFor(slots.length);
     for (var i = 0; i < rects.length; i++) {
-      var type = slotType(S, i);
+      var type = slots[i].type;
       paintWidget(ctx, type, rects[i], S);
       if (browsing && i === (browseSlot % rects.length)) {
         /* 2 px 描边：ADR-11 只允许「焦点/接管态」加粗，浏览态正是接管态。 */
         Ink.strokeRR(ctx, rects[i].x, rects[i].y, rects[i].w, rects[i].h, R_MAIN, Ink.th().ink, 2);
       }
       R.cards.push({
-        slot: i, key: slotKey(S, i), type: type,
+        slot: i, key: slots[i].key, type: type,
         x: rects[i].x, y: rects[i].y, w: rects[i].w, h: rects[i].h
       });
     }
@@ -618,7 +750,7 @@ var R = { cards: [], cont: null, browse: null };
       R.browse = drawBrowse(ctx, S, R.cards);
     } else {
       R.cont = paintContinue(ctx, S);
-      paintLog(ctx, S);
+      paintShelf(ctx, S);
     }
     if (SC && SC.bottomBar) { SC.bottomBar(ctx, S); }
     S.homeRects = R;
@@ -659,6 +791,11 @@ var cards = R.cards || [];
       if (inRect(x, y, cards[j])) { browseSlot = j; S.homeBrowse = true; return true; }
     }
     if (inRect(x, y, R.cont)) { S.go('reader'); return true; }
+    /* 最近在读：点封面直接进那本书。 */
+    var sh = S.shelfRects || [];
+    for (var s = 0; s < sh.length; s++) {
+      if (inRect(x, y, sh[s])) { S.openBook ? S.openBook(sh[s].book) : S.go('reader'); return true; }
+    }
     return false;
   }
 

@@ -25,7 +25,8 @@
     home: '首页', quick: '快捷面板',
     library: '书架', reader: '阅读', toc: '目录', bookmarks: '书签', settings: '设置',
     frontlight: '前光', standby: '待机', calendar: '日历', calculator: '计算器',
-    stats: '统计', viewer: '看图', files: '文件导入', ota: 'OTA', edge: '异常态'
+    stats: '统计', viewer: '看图', files: '文件导入', browser: '文件管理',
+    ota: 'OTA', edge: '异常态'
   };
   /* 新模块单独缺失时也要能启动：用状态页说明缺口，而不是白屏或抛异常。 */
   function missingScene(name) {
@@ -43,22 +44,23 @@
     library: SC.library, reader: SC.reader, toc: SC.toc, bookmarks: SC.bookmarks,
     settings: SC.settings, frontlight: SC.frontlight, standby: SC.standby,
     calendar: AP.calendar, calculator: AP.calculator, stats: AP.stats,
-    viewer: AP.viewer, files: AP.files, ota: AP.ota, edge: AP.edge
+    viewer: AP.viewer, files: AP.files, browser: AP.browser, ota: AP.ota, edge: AP.edge
   };
 
   var S = {
     scene: 'home', night: false,
     fontSize: 24, lineHeight: 38, margin: 32, family: 'sans', justify: true,
     autoPage: false, longText: false,
-    blBright: 0, blCt: 50,
+    /* 前光两个通道各自独立：冷光和暖光都能单独调，不做「亮度 + 色温」的耦合换算。 */
+    blCold: 0, blWarm: 0,
     books: SC.BOOKS.slice(), trash: [], book: SC.BOOKS[0],
     libSort: 'recent', libFilter: 'all', libQuery: '', libScroll: 0, libList: [], libMenu: null,
     /* ADR-18 / ADR-19 的场景层状态：ink-scenes.js 用安全默认值读取，这里落成实际字段，
      * 评审时才能在右侧面板与点击路径之间来回切。 */
-    statusSignature: '', libSource: 'all', libSel: [], shelfStyle: 'glass',
+    statusSignature: '', libSource: 'all', libSel: [], shelfStyle: 'plain',
     lockStyle: 'ticket', lockWallpaper: 0, prevScene: 'library',
     /* ADR-17 首页组件桌面 */
-    homeDual: true, homeSwap: false, homeBg: 'gray', homeBrowse: false,
+    homeDual: true, homeSwap: false, homeBg: 'flat', homeBrowse: false,
     homeLeft: 'clock_wide', homeRight: 'weather_std',
     readLog: [0.4, 0.7, 0.2, 0.9, 0.5, 0.6, 0.3],
     /* ADR-22 快捷面板状态机 */
@@ -255,6 +257,7 @@
     var sc = SCENES[S.scene];
     if (!busy && sc && sc.press && sc.press(p.x, p.y, S)) { render(); }
   });
+  screen.addEventListener('pointercancel', function () { down = null; });
   screen.addEventListener('pointerup', function (ev) {
     if (!down) { return; }
     var p = toDevice(ev);
@@ -284,6 +287,17 @@
 
   document.addEventListener('keydown', function (ev) {
     var k = ev.key;
+    /* 重命名是唯一需要打字的地方：真机上会拉起软键盘，原型里用物理键盘代替。 */
+    if (S.fsModal) {
+      var m = S.fsModal;
+      if (k === 'Enter') { if (S.fsModalCommit) { S.fsModalCommit(); } ev.preventDefault(); return; }
+      if (k === 'Escape') { S.fsModal = null; render(); ev.preventDefault(); return; }
+      if (k === 'Backspace') {
+        m.value = m.value.slice(0, -1); render(); ev.preventDefault(); return;
+      }
+      if (k.length === 1 && k >= ' ') { m.value += k; render(); ev.preventDefault(); return; }
+      return;
+    }
     if (k === 'ArrowRight' || k === ' ' || k === 'PageDown') { nextPage(); ev.preventDefault(); }
     else if (k === 'ArrowLeft' || k === 'PageUp') { prevPage(); ev.preventDefault(); }
     else if (k === 'm' || k === 'M') { if (S.scene === 'reader') { S.readerMenu = !S.readerMenu; render(); } }
@@ -321,8 +335,8 @@
   bind('fontSize', function (el) { S.fontSize = +el.value; }, 'fontSizeV');
   bind('lineHeight', function (el) { S.lineHeight = +el.value; }, 'lineHeightV');
   bind('margin', function (el) { S.margin = +el.value; }, 'marginV');
-  bind('blBright', function (el) { S.blBright = +el.value; }, 'blBrightV');
-  bind('blCt', function (el) { S.blCt = +el.value; }, 'blCtV');
+  bind('blCold', function (el) { S.blCold = +el.value; }, 'blColdV');
+  bind('blWarm', function (el) { S.blWarm = +el.value; }, 'blWarmV');
   bind('fontFamily', function (el) { S.family = el.value; S.forceFull = true; });
   bind('justify', function (el) { S.justify = el.value === '1'; });
   bind('forceMode', function (el) { S.forceMode = el.value; });
@@ -354,16 +368,19 @@
     bgEl.addEventListener('change', function () { S.homeBg = bgEl.value; render(); });
   }
 
-  /* 快捷面板的前光档会改 S.blBright；右侧调试面板的滑条与输出必须跟着走，
+  /* 快捷面板的前光档会改两个通道；右侧调试面板的滑条与输出必须跟着走，
    * 否则同屏两个数字互相打脸。只在值真的变化时才动 DOM。 */
-  var lastBlSynced = -1;
+  var lastBlSynced = '';
   function syncPanel() {
-    if (S.blBright === lastBlSynced) { return; }
-    lastBlSynced = S.blBright;
-    var s = document.getElementById('blBright');
-    if (s && +s.value !== S.blBright) { s.value = S.blBright; }
-    var v = document.getElementById('blBrightV');
-    if (v) { v.textContent = S.blBright; }
+    var key = S.blCold + '/' + S.blWarm;
+    if (key === lastBlSynced) { return; }
+    lastBlSynced = key;
+    [['blCold', S.blCold], ['blWarm', S.blWarm]].forEach(function (p) {
+      var s = document.getElementById(p[0]);
+      if (s && +s.value !== p[1]) { s.value = p[1]; }
+      var v = document.getElementById(p[0] + 'V');
+      if (v) { v.textContent = p[1]; }
+    });
     updateBl();
   }
 
@@ -379,12 +396,12 @@
 
   /* ---------- 前光输出展示 ---------- */
   function updateBl() {
-    var m = SC.blMap(S.blBright, S.blCt, 6);
+    var m = SC.blMap(S.blCold, S.blWarm, 6);
     document.getElementById('blOut').innerHTML =
       '冷 ch0 <b>' + m.cold + '</b> · 暖 ch1 <b>' + m.warm + '</b><br>' +
-      'γ = 0.6 · level = ' + m.lvl.toFixed(3);
+      '两路独立，合成功率 ' + Math.round((S.blCold + S.blWarm) / 2) + '%';
   }
-  ['blBright', 'blCt'].forEach(function (id) {
+  ['blCold', 'blWarm'].forEach(function (id) {
     document.getElementById(id).addEventListener('input', updateBl);
   });
 

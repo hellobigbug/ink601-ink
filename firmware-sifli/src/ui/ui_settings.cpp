@@ -1,0 +1,80 @@
+#include "ui_settings.h"
+
+#include <rtthread.h>
+#include <string.h>
+#include <stdlib.h>
+#include <dfs_posix.h>
+
+#define UI_CFG_PATH "/ui.cfg"
+#define UI_CFG_BUF  1024
+
+static UiSettingsData s_settings = {30, 0, 40, 40};
+static char s_cfg_buf[UI_CFG_BUF];
+
+UiSettingsData &ui_settings(void)
+{
+  return s_settings;
+}
+
+void ui_settings_load(void)
+{
+  int fd = open(UI_CFG_PATH, O_RDONLY);
+  if (fd < 0)
+  {
+    return;
+  }
+  int n = read(fd, s_cfg_buf, sizeof(s_cfg_buf) - 1);
+  close(fd);
+  if (n <= 0)
+  {
+    return;
+  }
+  s_cfg_buf[n] = '\0';
+
+  char *line = s_cfg_buf;
+  while (line && *line)
+  {
+    char *nl = strchr(line, '\n');
+    if (nl)
+    {
+      *nl = '\0';
+    }
+    char *eq = strchr(line, '=');
+    if (eq)
+    {
+      *eq = '\0';
+      const char *key = line;
+      int val = atoi(eq + 1);
+      if (!strcmp(key, "timeout_min")) s_settings.timeout_min = val;
+      else if (!strcmp(key, "bt_enabled")) s_settings.bt_enabled = val ? 1 : 0;
+      else if (!strcmp(key, "cold")) s_settings.cold = val;
+      else if (!strcmp(key, "warm")) s_settings.warm = val;
+    }
+    line = nl ? nl + 1 : NULL;
+  }
+
+  if (s_settings.cold < 0) s_settings.cold = 0;
+  if (s_settings.cold > 100) s_settings.cold = 100;
+  if (s_settings.warm < 0) s_settings.warm = 0;
+  if (s_settings.warm > 100) s_settings.warm = 100;
+  if (s_settings.timeout_min < 0) s_settings.timeout_min = 0;
+}
+
+void ui_settings_save(void)
+{
+  char buf[192];
+  int len = rt_snprintf(buf, sizeof(buf),
+                        "timeout_min=%d\nbt_enabled=%d\ncold=%d\nwarm=%d\n",
+                        s_settings.timeout_min,
+                        s_settings.bt_enabled,
+                        s_settings.cold,
+                        s_settings.warm);
+  int fd = open(UI_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+  if (fd < 0)
+  {
+    rt_kprintf("[ui] open %s for write failed\n", UI_CFG_PATH);
+    return;
+  }
+  write(fd, buf, len);
+  close(fd);
+}

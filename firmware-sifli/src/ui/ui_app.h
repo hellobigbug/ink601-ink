@@ -1,0 +1,124 @@
+#pragma once
+
+#include <rtthread.h>
+
+#include "ui_core.h"
+#include "boards/controls/Actions.h"
+
+class Renderer;
+class TouchControls;
+
+enum class UiEventResult
+{
+  IGNORED,
+  HANDLED,
+  POP
+};
+
+class UiApp;
+
+class UiPage
+{
+public:
+  virtual ~UiPage() {}
+  virtual const char *name() const { return "page"; }
+  virtual void enter(UiApp &app) { (void)app; }
+  virtual void leave(UiApp &app) { (void)app; }
+  // 上层页面出栈、本页重新成为栈顶时调用
+  virtual void resume(UiApp &app) { (void)app; }
+  virtual void draw(UiApp &app, Renderer *renderer) = 0;
+  // 全屏不透明页：重绘时可跳过它下面的页面
+  virtual bool opaque() const { return false; }
+  // 快速局刷页（纯黑白 UI）：tick 时用 12 帧快速波形，切换更跟手
+  virtual bool fastRefresh() const { return false; }
+  // 页面字重（FreeType bold 级 0-2）：UI 默认中黑，阅读页随用户设置
+  virtual int fontBold() const { return 1; }
+  // 页面 UI 字号（像素）：UI 固定 28，阅读页返回用户字号（避免全局字号互相污染）
+  virtual int uiFontSize() const { return 28; }
+  // 页面行距倍数：UI 固定 1.0，阅读页返回用户行距。否则阅读页调大行距后返回 UI，
+  // 底栏/列表按被放大的行高排布，胶囊会被撑到贴线、贴屏幕下沿。
+  virtual float uiLineSpacing() const { return 1.0f; }
+  // 控件命中（控件表由页面在 draw 中注册）
+  virtual UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
+  {
+    (void)app; (void)id; (void)gesture; (void)x; (void)y;
+    return UiEventResult::IGNORED;
+  }
+  // 未被控件命中的手势（滑动/空白区点击等）
+  virtual UiEventResult onInput(UiApp &app, const UiInput &input)
+  {
+    (void)app; (void)input;
+    return UiEventResult::IGNORED;
+  }
+  // USB 存储模式退出（文件系统重挂载）后刷新缓存
+  virtual void onStorageExit() {}
+  // 实体按键（翻页键 UP/DOWN、确认 SELECT）
+  virtual UiEventResult onKey(UiApp &app, UIAction key)
+  {
+    (void)app; (void)key;
+    return UiEventResult::IGNORED;
+  }
+  // 拖拽控件（滑条）：开始 / 移动 / 结束
+  virtual void onDragStart(UiApp &app, int id, int x, int y) { (void)app;(void)id;(void)x;(void)y; }
+  virtual void onDragMove(UiApp &app, int id, int x, int y) { (void)app;(void)id;(void)x;(void)y; }
+  virtual void onDragEnd(UiApp &app, int id, int x, int y) { (void)app;(void)id;(void)x;(void)y; }
+};
+
+class UiApp
+{
+public:
+  static const int MAX_PAGE_DEPTH = 6;
+
+  explicit UiApp(Renderer *renderer);
+  ~UiApp();
+
+  UiApp(const UiApp &) = delete;
+  UiApp &operator=(const UiApp &) = delete;
+
+  Renderer *renderer() const { return m_renderer; }
+  void setTouchControls(TouchControls *controls) { m_touch_controls = controls; }
+
+  bool push(UiPage *page);
+  bool pop();
+  void popToRoot();
+  // 延迟出栈：可在页面回调里安全调用
+  void requestPop(int levels);
+  UiPage *top() const { return m_depth > 0 ? m_stack[m_depth - 1] : nullptr; }
+  UiPage *at(int index) const;
+  int depth() const { return m_depth; }
+
+  void markDirty() { m_dirty = true; }
+  bool isDirty() const { return m_dirty; }
+  void requestFullRefresh() { m_full_once = true; }
+  // 下一次刷新走 GL16 灰阶差分（不闪、清灰阶残影）：tab 切换等大面积变化
+  void requestGl16() { m_gl16_once = true; }
+
+  // 分发一次已完成识别的手势
+  bool handleInput(const UiInput &input);
+  // 分发实体按键
+  void handleKey(UIAction key);
+  // 重绘页面栈并按需刷屏
+  void tick(bool flush = true);
+
+  // 拖拽管线：DOWN 命中 DRAG 控件返回 true；MOVE/UP 转发给栈顶页面
+  bool beginDrag(int x, int y);
+  void dragMove(int x, int y);
+  void endDrag(int x, int y);
+  bool isDragging() const { return m_drag_id >= 0; }
+
+  void resetMargins();
+
+private:
+  void applyPendingPops();
+
+  Renderer *m_renderer;
+  TouchControls *m_touch_controls;
+  UiPage *m_stack[MAX_PAGE_DEPTH];
+  int m_depth;
+  int m_pending_pops;
+  bool m_dirty;
+  bool m_full_once;
+  bool m_gl16_once = false;
+  int m_drag_id;
+  int m_fast_count;   // 快速局刷计数，周期性插一次 GC16 清残影
+};

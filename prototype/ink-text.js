@@ -310,6 +310,15 @@
   function chapters() {
     return NOVEL.map(function (c, i) { return { index: i, title: c.t }; });
   }
+  /* 压力模式下的章节目录：40 章，用来演示「每次跳 10 章」和目录窗口滚动。
+   * 短篇只有 6 章，±10 永远落在边界上，功能看起来像坏的。 */
+  function stressChapters() {
+    var out = [];
+    for (var c = 1; c <= 40; c++) {
+      out.push({ index: c - 1, title: '第 ' + c + ' 章　压力测试段落' });
+    }
+    return out;
+  }
 
   global.InkText = {
     NO_LINE_START: NO_LINE_START, NO_LINE_END: NO_LINE_END,
@@ -318,6 +327,7 @@
     adv: adv, breakLines: breakLines, paginate: paginate, layout: layout,
     styleHash: styleHash, PARA_STEPS: PARA_STEPS,
     drawWeighted: drawWeighted, threshold: threshold,
-    NOVEL: NOVEL, novelText: novelText, stressText: stressText, chapters: chapters
+    NOVEL: NOVEL, novelText: novelText, stressText: stressText, chapters: chapters,
+    stressChapters: stressChapters
   };
 })(window);

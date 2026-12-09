@@ -74,15 +74,32 @@
    * 夜间不是「最后整屏反相」—— 那样局部反白的按钮会变成纸色块、层级全乱。
    * 这里用两套语义表让每个组件自己取前景/背景灰度，调用方不用逐个传参。 */
   var NIGHT = false;
+  /* 日间用「白底 + 浅灰承托 + 黑点睛」：
+   * 大面积（页面、面板、卡片）一律纸白，灰只用来承托（容器底色浅一档），
+   * 黑只给真正要抢眼的东西（当前项、进度、标题）。
+   * 上一版是反过来的——页底 G13，卡片靠「比页底白」浮起来，
+   * 整屏读下来是「一张灰纸上面贴白块」，与电子书「白纸黑字」的直觉相反。 */
+  /* accent = 深灰实心块（选中项 / 主按钮 / 进度填充）。
+   * 纯黑只留给文字：整屏如果到处是 G0 实心块，目光会被这些块反复拽住，
+   * 正文反而失去权重。深灰（G4）压得住版面，又不至于和字抢。 */
   var DAY = {
-    page: TOKEN.surface, card: TOKEN.card, paper: TOKEN.paper, raised: TOKEN.paper,
+    page: TOKEN.paper, card: GRAY[14], paper: TOKEN.paper, raised: TOKEN.paper,
+    /* frame = 比页底深一档的「承托框」（书架面板 / 首页两个分区框）。
+     * 它要比 card 再深一级，白卡片压在它上面才有「嵌进去」的层级。 */
+    frame: GRAY[13],
     ink: TOKEN.ink, ink2: TOKEN.ink2, ink3: TOKEN.ink3, ink4: TOKEN.ink4,
-    line: TOKEN.ink4, on: TOKEN.paper
+    accent: GRAY[4], on: TOKEN.paper,
+    line: TOKEN.ink4
   };
+  /* 夜间不是「把日间反过来」那么简单：黑底上所有暗色都会被吞掉。
+   * 上一版 page G0 / card G2 / ink2 G11，容器和黑底只差两级灰，
+   * 整屏读下来是一团黑，层级全靠字形硬撑。现在把三层同时抬亮：
+   *   页底 G0 · 承托 G5 · 浮层 G2/G4，正文 G15，次级 G12，三级 G10，发丝 G6。 */
   var NIGHT_THEME = {
-    page: TOKEN.ink, card: GRAY[2], paper: GRAY[1], raised: GRAY[2],
-    ink: TOKEN.paper, ink2: GRAY[11], ink3: GRAY[9], ink4: GRAY[5],
-    line: GRAY[5], on: TOKEN.ink
+    page: TOKEN.ink, card: GRAY[6], paper: GRAY[2], raised: GRAY[4], frame: GRAY[4],
+    ink: TOKEN.paper, ink2: GRAY[12], ink3: GRAY[10], ink4: GRAY[7],
+    accent: GRAY[11], on: TOKEN.ink,
+    line: GRAY[7]
   };
   function setNight(v) { NIGHT = !!v; }
   function th() { return NIGHT ? NIGHT_THEME : DAY; }
@@ -478,33 +495,71 @@
 
   /* ---------- 图标（线性为主，线宽 2 px，24 / 32 两档网格） ---------- */
   var ICONS = {
+    /* 导航四件套统一规格：可视框约 ±0.85 h、同一线宽、同样的重心高度。
+     * 上一版的问题不是画错，而是「四个图标的视觉重量不一致」——
+     * 书架是三条竖线（太密）、设置是三条轨加三个滑块（太碎），
+     * 22 px 下都会糊成一片灰，四个摆在一起自然显得糙。 */
     home: function (c, s) {
       var h = s / 2;
-      c.moveTo(-h * 0.85, -h * 0.05); c.lineTo(0, -h * 0.8); c.lineTo(h * 0.85, -h * 0.05);
-      c.moveTo(-h * 0.62, -h * 0.2); c.lineTo(-h * 0.62, h * 0.72); c.lineTo(h * 0.62, h * 0.72);
-      c.lineTo(h * 0.62, -h * 0.2);
+      /* 屋顶与屋身在檐口处分段：连续画会让人字形顶点和墙线糊在一起。 */
+      c.moveTo(-h * 0.88, -h * 0.04);
+      c.lineTo(0, -h * 0.84);
+      c.lineTo(h * 0.88, -h * 0.04);
+      c.moveTo(-h * 0.64, -h * 0.16);
+      c.lineTo(-h * 0.64, h * 0.74);
+      c.lineTo(h * 0.64, h * 0.74);
+      c.lineTo(h * 0.64, -h * 0.16);
     },
     library: function (c, s) {
       var h = s / 2;
-      c.moveTo(-h * 0.7, -h * 0.7); c.lineTo(-h * 0.7, h * 0.55);
-      c.moveTo(-h * 0.2, -h * 0.7); c.lineTo(-h * 0.2, h * 0.55);
-      c.moveTo(h * 0.3, -h * 0.7); c.lineTo(h * 0.55, h * 0.55);
-      c.moveTo(-h * 0.85, h * 0.75); c.lineTo(h * 0.85, h * 0.75);
+      /* 摊开的书：两页用二次曲线画出「书页下垂」的弧，
+       * 直线拼两页会读成立方体（上一版的教训），
+       * 弧线在 24 px 下是唯一还能保住「纸」这个感觉的画法。 */
+      c.moveTo(0, -h * 0.62);
+      c.quadraticCurveTo(-h * 0.45, -h * 0.80, -h * 0.88, -h * 0.58);
+      c.lineTo(-h * 0.88, h * 0.56);
+      c.quadraticCurveTo(-h * 0.45, h * 0.36, 0, h * 0.58);
+      c.moveTo(0, -h * 0.62);
+      c.quadraticCurveTo(h * 0.45, -h * 0.80, h * 0.88, -h * 0.58);
+      c.lineTo(h * 0.88, h * 0.56);
+      c.quadraticCurveTo(h * 0.45, h * 0.36, 0, h * 0.58);
+      /* 书脊 */
+      c.moveTo(0, -h * 0.62);
+      c.lineTo(0, h * 0.58);
     },
     files: function (c, s) {
       var h = s / 2;
-      c.moveTo(-h * 0.8, -h * 0.55); c.lineTo(-h * 0.2, -h * 0.55); c.lineTo(0, -h * 0.3);
-      c.lineTo(h * 0.8, -h * 0.3); c.lineTo(h * 0.8, h * 0.65); c.lineTo(-h * 0.8, h * 0.65);
+      /* 折角文档：外轮廓 + 折角 + 两条内容线。
+       * 折角是「文件」这个词最省笔画的识别符，比文件夹的标签页清楚。 */
+      c.moveTo(-h * 0.56, -h * 0.84);
+      c.lineTo(h * 0.10, -h * 0.84);
+      c.lineTo(h * 0.56, -h * 0.38);
+      c.lineTo(h * 0.56, h * 0.84);
+      c.lineTo(-h * 0.56, h * 0.84);
       c.closePath();
+      c.moveTo(h * 0.10, -h * 0.84);
+      c.lineTo(h * 0.10, -h * 0.38);
+      c.lineTo(h * 0.56, -h * 0.38);
+      c.moveTo(-h * 0.28, h * 0.16);
+      c.lineTo(h * 0.28, h * 0.16);
+      c.moveTo(-h * 0.28, h * 0.50);
+      c.lineTo(h * 0.28, h * 0.50);
     },
     settings: function (c, s) {
       var h = s / 2;
-      c.moveTo(-h * 0.8, -h * 0.5); c.lineTo(h * 0.8, -h * 0.5);
-      c.moveTo(-h * 0.8, 0); c.lineTo(h * 0.8, 0);
-      c.moveTo(-h * 0.8, h * 0.5); c.lineTo(h * 0.8, h * 0.5);
-      c.moveTo(-h * 0.3, -h * 0.72); c.lineTo(-h * 0.3, -h * 0.28);
-      c.moveTo(h * 0.35, -h * 0.22); c.lineTo(h * 0.35, h * 0.22);
-      c.moveTo(-h * 0.1, h * 0.28); c.lineTo(-h * 0.1, h * 0.72);
+      /* 两条轨 + 两个滑块（上一版三条轨三滑块，22 px 下是一团碎线）。
+       * 轨在滑块处断开，滑块是空心圆环而不是实心点：
+       * 与其余三个图标的「线」语汇保持一致，不引入实心块。 */
+      var y1 = -h * 0.30, y2 = h * 0.30, r = h * 0.17;
+      var k1 = -h * 0.22, k2 = h * 0.30;
+      c.moveTo(-h * 0.85, y1); c.lineTo(k1 - r, y1);
+      c.moveTo(k1 + r, y1); c.lineTo(h * 0.85, y1);
+      c.moveTo(k1 + r, y1);
+      c.arc(k1, y1, r, 0, Math.PI * 2);
+      c.moveTo(-h * 0.85, y2); c.lineTo(k2 - r, y2);
+      c.moveTo(k2 + r, y2); c.lineTo(h * 0.85, y2);
+      c.moveTo(k2 + r, y2);
+      c.arc(k2, y2, r, 0, Math.PI * 2);
     },
     toc: function (c, s) {
       var h = s / 2;
@@ -687,16 +742,44 @@
     return true;
   }
   /* 返回键：统一为「圆圈内左向折角」。 */
+  /* 返回键：浅灰圆角方块 + 深灰箭头。
+   * 原来是「2 px 黑圆环 + 黑箭头」——一圈细线在纸白页面上显得单薄，
+   * 又用了纯黑（纯黑只该给文字），和底栏、按钮的灰块语言完全对不上。
+   * 现在与底栏同一套：card 底 + accent 符号，圆角按 size 的 0.3 取。 */
   function drawBackKey(ctx, cx, cy, r, v, lw) {
-    ring(ctx, cx, cy, r, v, lw || 2);
-    icon(ctx, 'chevL', cx, cy, r * 1.1, v, lw || 2);
+    var t = th();
+    var size = Math.round(r * 2.4 / 2) * 2;        // 取整数偶数，避免半像素边
+    var half = size / 2;
+    fillRR(ctx, Math.round(cx - half), Math.round(cy - half), size, size,
+      Math.round(size * 0.31), t.card);
+    icon(ctx, 'chevL', cx, cy, r * 1.1, t.accent, lw || 2);
   }
-  /* 电池：外框 + 正极 + 电量填充。电量是状态栏的固定成员。 */
+  /* 电池：圆角外壳 + 右侧正极 + 内部 5 格（每格 20%）。
+   * 之前是「一条连续填充」，任何电量看起来都像进度条；
+   * 分格之后能一眼数出还剩几格，和网格化的 UI 语言也更配。 */
   function drawBattery(ctx, x, y, w, h, pct, v) {
-    strokeRect(ctx, x, y, w, h, v, 2);
-    fillRect(ctx, x + w, y + Math.round(h * 0.28), 3, Math.round(h * 0.44), v);
-    var inner = Math.max(0, Math.round((w - 6) * Math.max(0, Math.min(100, pct)) / 100));
-    if (inner > 0) { fillRect(ctx, x + 3, y + 3, inner, h - 6, v); }
+    var r = Math.max(3, Math.round(h * 0.24));
+    ctx.strokeStyle = rgb(v);
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    rrPath(ctx, x, y, w, h, r);
+    ctx.stroke();
+
+    /* 正极：外壳右侧的小凸起，圆角与外壳一致地取小值。 */
+    var nubW = Math.max(2, Math.round(h * 0.14));
+    var nubH = Math.round(h * 0.46);
+    ctx.fillStyle = rgb(v);
+    rrPath(ctx, x + w + 1, y + (h - nubH) / 2, nubW, nubH, Math.max(1, nubW / 2));
+    ctx.fill();
+
+    var pad = 3, gap = 2;
+    var segW = (w - pad * 2 - gap * 4) / 5;
+    var segH = h - pad * 2;
+    var filled = Math.round(Math.max(0, Math.min(100, pct)) / 20);
+    for (var i = 0; i < filled && i < 5; i++) {
+      rrPath(ctx, x + pad + i * (segW + gap), y + pad, segW, segH, 1.5);
+      ctx.fill();
+    }
   }
   /* 分页指示：当前页码用黑色实心圆底 + 白色数字；首/末页箭头不可用时弱化。 */
   function drawPager(ctx, cx, y, cur, total, opt) {
@@ -706,7 +789,7 @@
     var canPrev = cur > 1, canNext = cur < total;
     icon(ctx, 'chevL', cx - r - 34, y, 22, canPrev ? t.ink : t.ink4, 2);
     icon(ctx, 'chevR', cx + r + 34, y, 22, canNext ? t.ink : t.ink4, 2);
-    fillCircle(ctx, cx, y, r, t.ink);
+    fillCircle(ctx, cx, y, r, t.accent);
     /* 页码用 meta 16 而不是 22：圆底是「位置标记」，数字只需要读得清，
      * 放大到 22 会让分页器抢掉正文的注意力。 */
     text(ctx, String(cur), cx, y + Math.round(r * 0.34), opt.size || TYPE.meta, t.on,
@@ -722,8 +805,10 @@
     var t = th();
     var rad = opt.radius === undefined ? R_SMALL : opt.radius;
     var fill, ink;
-    if (opt.inverse) { fill = t.ink; ink = t.on; }
-    else if (opt.pressed) { fill = t.ink; ink = t.on; }
+    /* 主按钮用深灰实心（accent），不用纯黑：纯黑实心块在整页里过重，
+     * 且会和标题、正文的黑字抢同一层权重。 */
+    if (opt.inverse) { fill = t.accent; ink = t.on; }
+    else if (opt.pressed) { fill = t.accent; ink = t.on; }
     else if (opt.disabled) { fill = t.card; ink = t.ink3; }
     else { fill = opt.fill === undefined ? t.card : opt.fill; ink = opt.ink === undefined ? t.ink : opt.ink; }
     fillRR(ctx, r.x, r.y, r.w, r.h, rad, fill);
@@ -740,10 +825,10 @@
     opt = opt || {};
     var t = th();
     var on = opt.on, pressed = opt.pressed;
-    var fill = (on || pressed) ? t.ink : t.card;
+    var fill = (on || pressed) ? t.accent : t.card;
     var ink = (on || pressed) ? t.on : t.ink;
     fillCircle(ctx, cx, cy, r, fill);
-    if (opt.focus) { ring(ctx, cx, cy, r + 3, t.ink, 2); }
+    if (opt.focus) { ring(ctx, cx, cy, r + 3, t.accent, 2); }
     icon(ctx, iconName, cx, cy, opt.size || 32, ink, 2);
     if (opt.label) {
       text(ctx, opt.label, cx, cy + r + 26, 16, t.ink2, { align: 'center' });
@@ -752,9 +837,9 @@
   function drawSwitch(ctx, x, y, on) {
     var t = th();
     var w = 72, h = 36;
-    fillPill(ctx, x, y, w, h, on ? t.ink : t.card);
+    fillPill(ctx, x, y, w, h, on ? t.accent : t.card);
     var k = h - 10;
-    fillCircle(ctx, on ? x + w - h / 2 : x + h / 2, y + h / 2, k / 2, on ? t.on : t.ink);
+    fillCircle(ctx, on ? x + w - h / 2 : x + h / 2, y + h / 2, k / 2, on ? t.on : t.ink3);
     return { x: x, y: y, w: w, h: h };
   }
   function drawSlider(ctx, x, y, w, pct) {
@@ -762,22 +847,22 @@
     var h = 8;
     fillPill(ctx, x, y - h / 2, w, h, t.ink4);
     var fw = Math.max(0, Math.min(w, w * pct / 100));
-    if (fw > 0) { fillPill(ctx, x, y - h / 2, Math.max(h, fw), h, t.ink); }
-    fillCircle(ctx, x + fw, y, 14, t.ink);
+    if (fw > 0) { fillPill(ctx, x, y - h / 2, Math.max(h, fw), h, t.accent); }
+    fillCircle(ctx, x + fw, y, 14, t.accent);
     fillCircle(ctx, x + fw, y, 5, t.page);
   }
-  function drawProgress(ctx, x, y, w, pct) {
+  function drawProgress(ctx, x, y, w, pct, opt) {
     var t = th();
-    var h = 8;
+    var h = (opt && opt.h) || 8;
     fillPill(ctx, x, y, w, h, t.ink4);
     var fw = Math.max(0, Math.min(w, w * pct / 100));
-    if (fw > 0) { fillPill(ctx, x, y, Math.max(h, fw), h, t.ink); }
+    if (fw > 0) { fillPill(ctx, x, y, Math.max(h, fw), h, t.accent); }
   }
-  /* 票根进度条：粗黑实线（已读）+ 虚线（未读）。只在票根锁屏里用。 */
+  /* 票根进度条：粗深灰实线（已读）+ 虚线（未读）。只在票根锁屏里用。 */
   function drawTicketProgress(ctx, x, y, w, pct) {
     var t = th();
     var read = Math.max(0, Math.min(w, w * pct / 100));
-    if (read > 0) { fillRect(ctx, x, y - 4, read, 8, t.ink); }
+    if (read > 0) { fillRect(ctx, x, y - 4, read, 8, t.accent); }
     if (read < w) { dashH(ctx, x + read + 6, y, w - read - 6, t.ink, 4, 10, 8); }
   }
   /* 胶囊左右内边距随字号收：条目多时行宽不够，只能让内边距先让一步。
@@ -790,8 +875,12 @@
     var size = opt.size || TYPE.body;
     var w = Math.ceil(measure(ctx, label, size, { weight: opt.on ? 600 : 400 })) + chipPadX(size) * 2;
     var h = opt.h || 48;
-    fillRR(ctx, x, y, w, h, pillR(w, h), opt.on ? t.ink : t.card);
-    text(ctx, label, x + w / 2, y + h / 2 + Math.round(size / 3), size, opt.on ? t.on : t.ink,
+    /* 未激活 chip 从「实心灰胶囊」改成「纸面 + 发丝描边」：一排 7 个灰胶囊
+     * 会把控制行压成一条重带，白底 chip 让控制行退到内容之后，激活态仍然最重。 */
+    fillRR(ctx, x, y, w, h, pillR(w, h), opt.on ? t.accent : (opt.fill || t.paper));
+    if (!opt.on) { strokeRR(ctx, x, y, w, h, pillR(w, h), t.ink4, 1); }
+    text(ctx, label, x + w / 2, y + h / 2 + Math.round(size / 3), size,
+      opt.on ? t.on : (opt.ink || t.ink2),
       { align: 'center', weight: opt.on ? 600 : 400 });
     return { x: x, y: y, w: w, h: h };
   }
@@ -799,9 +888,12 @@
   function drawStatePage(ctx, kind, title, detail) {
     var t = th();
     var cx = W / 2, cy = 420;
-    var c = t.ink;
+    var c = t.accent;      // 图标用深灰；标题文字仍用纯黑（下面单独取 ink）
     var card = { x: 48, y: 200, w: W - 96, h: 420 };
-    fillRR(ctx, card.x, card.y, card.w, card.h, R_MAIN, t.card);
+    /* 状态页是一整块大面积：按「大面积用白」的规则走纸白 + 发丝，
+     * 只有中间的图形和标题用墨色抢眼。 */
+    fillRR(ctx, card.x, card.y, card.w, card.h, R_MAIN, t.paper);
+    strokeRR(ctx, card.x, card.y, card.w, card.h, R_MAIN, t.ink4, 1);
     ctx.strokeStyle = rgb(c); ctx.lineWidth = 3; ctx.lineCap = 'round';
     if (kind === 'empty') {
       ctx.beginPath();
@@ -823,7 +915,7 @@
         fillRR(ctx, cx - 62 + i * 46, cy - 14, 28, 28, 8, i === 1 ? c : t.ink3);
       }
     }
-    text(ctx, title, cx, cy + 124, 28, c, { align: 'center', weight: 600 });
+    text(ctx, title, cx, cy + 124, 28, t.ink, { align: 'center', weight: 600 });
     if (detail) { text(ctx, detail, cx, cy + 164, 18, t.ink2, { align: 'center' }); }
   }
 

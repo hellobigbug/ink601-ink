@@ -1,0 +1,1934 @@
+diff --git a/customer/boards/Kconfig_lcd b/customer/boards/Kconfig_lcd
+index 2c4e2730..5fd67c99 100644
+--- a/customer/boards/Kconfig_lcd
++++ b/customer/boards/Kconfig_lcd
+@@ -398,6 +398,7 @@ if BSP_USING_BUILTIN_LCD
+             bool "6inch EPD OPM060DA 8bit"
+             select LCD_USING_EPD_OPM060DA
+             select BSP_LCDC_USING_DIRECT_EPD
++            select TSC_USING_GT911 if BSP_USING_TOUCHD
+ 
+         if LCD_USING_EPD_8BIT_OPM060DA
+             config EPD_WAVEFORM_USE_BIN
+diff --git a/customer/boards/sf32lb52-lcd_base/Kconfig.board b/customer/boards/sf32lb52-lcd_base/Kconfig.board
+index 7afd7a72..89adeffc 100644
+--- a/customer/boards/sf32lb52-lcd_base/Kconfig.board
++++ b/customer/boards/sf32lb52-lcd_base/Kconfig.board
+@@ -3,7 +3,7 @@ config ASIC
+     default y 
+    
+ config TOUCH_IRQ_PIN
+-    int
++    int "Touch IRQ pin"
+     default 31
+ 
+ config LCD_PWM_BACKLIGHT_INTERFACE_NAME
+diff --git a/customer/boards/sf32lb52-lcd_base/bsp_lcd_tp.c b/customer/boards/sf32lb52-lcd_base/bsp_lcd_tp.c
+index 948fd1c5..e2b61cd5 100644
+--- a/customer/boards/sf32lb52-lcd_base/bsp_lcd_tp.c
++++ b/customer/boards/sf32lb52-lcd_base/bsp_lcd_tp.c
+@@ -2,6 +2,102 @@
+ 
+ 
+ #ifdef BSP_USING_LCD
++
++#ifdef LCD_USING_EPD_OPM060DA
++
++/*************************** EPD LCD ***********************************/
++/* bc_601 hardware (official firmware reverse engineering):
++ *   - EPD driven via LCDC1 8080 8-bit bus: WR/DC/DIO0..DIO7
++ *   - I2C1 (PA10/PA11) is shared by GT6972 touch and FP9931 PMIC
++ *   - touch INT = PA26, touch reset/power via AW9523B (epd_tps.c)
++ *   - 5 auxiliary control pads are GPIO outputs driven low
++ */
++
++#include "epd_tps.h"
++
++extern void BSP_PIN_Touch(void);
++
++static void epd_ctrl_gpio_init(void)
++{
++    static const int pads[] = {PAD_PA09, PAD_PA05, PAD_PA00, PAD_PA01, PAD_PA03};
++    GPIO_InitTypeDef cfg;
++    int i;
++
++    HAL_RCC_EnableModule(RCC_MOD_GPIO1);
++
++    for (i = 0; i < (int)(sizeof(pads) / sizeof(pads[0])); i++)
++    {
++        pin_function gpio_func = (pin_function)(GPIO_A0 + (pads[i] - PAD_PA00));
++        HAL_PIN_Set(pads[i], gpio_func, PIN_NOPULL, 1);
++
++        cfg.Pin   = 1 << (pads[i] - PAD_PA00);
++        cfg.Mode  = GPIO_MODE_OUTPUT;
++        cfg.Pull  = GPIO_PULLDOWN;
++        HAL_GPIO_Init(hwp_gpio1, &cfg);
++        HAL_GPIO_WritePin(hwp_gpio1, cfg.Pin, GPIO_PIN_RESET);
++    }
++}
++
++void BSP_LCD_Reset(uint8_t high1_low0)
++{
++    /* EPD panel has no dedicated reset pin; power sequencing is in epd_tps.c */
++    (void)high1_low0;
++}
++
++void BSP_LCD_PowerDown(void)
++{
++    /* handled by epd_tps.c */
++}
++
++void BSP_LCD_PowerUp(void)
++{
++    /* LCDC1 8080 8-bit bus to the EPD (official bc_601 pads/functions) */
++    HAL_PIN_Set(PAD_PA04, LCDC1_8080_WR,   PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA06, LCDC1_8080_DC,   PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA07, LCDC1_8080_DIO0, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA08, LCDC1_8080_DIO1, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA37, LCDC1_8080_DIO2, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA39, LCDC1_8080_DIO3, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA40, LCDC1_8080_DIO4, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA41, LCDC1_8080_DIO5, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA42, LCDC1_8080_DIO6, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA43, LCDC1_8080_DIO7, PIN_NOPULL, 1);
++
++    /* shared I2C1 for touch + PMIC */
++    HAL_PIN_Set(PAD_PA10, I2C1_SCL, PIN_PULLUP, 1);
++    HAL_PIN_Set(PAD_PA11, I2C1_SDA, PIN_PULLUP, 1);
++
++    epd_ctrl_gpio_init();
++}
++
++void BSP_LCD_GMODE_Set(uint8_t level)
++{
++    /* 8080 EPD has no TCON gate-mode pin */
++    (void)level;
++}
++
++
++/***************************Touch ***********************************/
++/* BSP_PIN_Touch() is implemented in bsp_pinmux.c (EPD variant there) */
++
++void BSP_TP_PowerUp(void)
++{
++    BSP_PIN_Touch();
++    epd_touch_power_on();
++}
++
++void BSP_TP_PowerDown(void)
++{
++    epd_touch_power_off();
++}
++
++void BSP_TP_Reset(uint8_t high1_low0)
++{
++    epd_touch_reset(high1_low0);
++}
++
++#else /* !LCD_USING_EPD_OPM060DA */
++
+ #define LCD_RESET_PIN           (0)         // GPIO_A00
+ #define TP_RESET                (9)         // GPIO_A09
+ 
+@@ -38,6 +134,9 @@ void BSP_LCD_PowerUp(void)
+ 
+ 
+ /***************************Touch ***********************************/
++#ifndef TP_RESET
++#define TP_RESET                (9)         // GPIO_A09
++#endif
+ extern void BSP_PIN_Touch(void);
+ void BSP_TP_PowerUp(void)
+ {
+@@ -56,4 +155,6 @@ void BSP_TP_Reset(uint8_t high1_low0)
+     BSP_GPIO_Set(TP_RESET, high1_low0, 1);
+ }
+ 
+-#endif
++#endif /* LCD_USING_EPD_OPM060DA */
++
++#endif
+\ No newline at end of file
+diff --git a/customer/boards/sf32lb52-lcd_base/bsp_pinmux.c b/customer/boards/sf32lb52-lcd_base/bsp_pinmux.c
+index bf31ba06..16f5b4b2 100644
+--- a/customer/boards/sf32lb52-lcd_base/bsp_pinmux.c
++++ b/customer/boards/sf32lb52-lcd_base/bsp_pinmux.c
+@@ -209,11 +209,18 @@ static void BSP_PIN_Common(void)
+ 
+ void BSP_PIN_Touch(void)
+ {
++#ifdef LCD_USING_EPD_OPM060DA
++    /* bc_601: touch shares I2C1 (PA10/PA11) with FP9931 PMIC; INT = PA26 */
++    HAL_PIN_Set(PAD_PA10, I2C1_SCL, PIN_PULLUP, 1);
++    HAL_PIN_Set(PAD_PA11, I2C1_SDA, PIN_PULLUP, 1);
++    HAL_PIN_Set(PAD_PA26, GPIO_A26, PIN_PULLUP, 1);    // CTP_INT
++#else
+     // Touch
+     HAL_PIN_Set(PAD_PA09, GPIO_A9,  PIN_NOPULL, 1);    // CTP_RESET
+     HAL_PIN_Set(PAD_PA31, GPIO_A31, PIN_NOPULL, 1);    // CTP_INT
+     HAL_PIN_Set(PAD_PA30, I2C1_SCL, PIN_PULLUP, 1);
+     HAL_PIN_Set(PAD_PA33, I2C1_SDA, PIN_PULLUP, 1);
++#endif
+ }
+ 
+ void BSP_PIN_LCD(void)
+@@ -253,6 +260,20 @@ void BSP_PIN_LCD(void)
+ 
+     BSP_PIN_Touch();
+     // A37, 39-43 GPIOs
++#elif defined(LCD_USING_EPD_OPM060DA)
++    /* bc_601: EPD driven over LCDC1 8080 8-bit bus (official firmware map) */
++    HAL_PIN_Set(PAD_PA04, LCDC1_8080_WR, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA06, LCDC1_8080_DC, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA07, LCDC1_8080_DIO0, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA08, LCDC1_8080_DIO1, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA37, LCDC1_8080_DIO2, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA39, LCDC1_8080_DIO3, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA40, LCDC1_8080_DIO4, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA41, LCDC1_8080_DIO5, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA42, LCDC1_8080_DIO6, PIN_NOPULL, 1);
++    HAL_PIN_Set(PAD_PA43, LCDC1_8080_DIO7, PIN_NOPULL, 1);
++
++    BSP_PIN_Touch();
+ #elif defined(BSP_LCDC_USING_SPI_DCX_1DATA)
+     // LCDC1 - SPI
+     HAL_PIN_Set(PAD_PA02, LCDC1_SPI_TE, PIN_NOPULL, 1);
+diff --git a/customer/boards/sf32lb52-lcd_n16r8/Kconfig.board b/customer/boards/sf32lb52-lcd_n16r8/Kconfig.board
+index fb1d10fc..67a9ca39 100644
+--- a/customer/boards/sf32lb52-lcd_n16r8/Kconfig.board
++++ b/customer/boards/sf32lb52-lcd_n16r8/Kconfig.board
+@@ -1,2 +1,12 @@
+ source "$SIFLI_SDK/customer/boards/sf32lb52-lcd_base/Kconfig.board"
+ 
++
++# OBOOK bc_601: 6inch EPD OPM060DA 758x1024 (bcreader firmware)
++configdefault LCD_HOR_RES_MAX
++    default 758 if LCD_USING_EPD_OPM060DA
++
++configdefault LCD_VER_RES_MAX
++    default 1024 if LCD_USING_EPD_OPM060DA
++
++configdefault LCD_DPI
++    default 200 if LCD_USING_EPD_OPM060DA
+diff --git a/customer/peripherals/display/epd_opm060da/epd_opm060da.c b/customer/peripherals/display/epd_opm060da/epd_opm060da.c
+index e05e5836..d4c09555 100644
+--- a/customer/peripherals/display/epd_opm060da/epd_opm060da.c
++++ b/customer/peripherals/display/epd_opm060da/epd_opm060da.c
+@@ -109,7 +109,7 @@ static void LCD_Init(LCDC_HandleTypeDef *hlcdc)
+ 
+     epd_wave_table();
+ 
+-    tps_init(1000); //-1.00V
++    tps_init(1050); //-1.05V (bc_601 panel VCOM, from official firmware)
+ 
+     tps_exit_sleep();
+     tps_enter_sleep();
+diff --git a/customer/peripherals/display/epd_opm060da/epd_tps.c b/customer/peripherals/display/epd_opm060da/epd_tps.c
+index 1c873165..679650ab 100644
+--- a/customer/peripherals/display/epd_opm060da/epd_tps.c
++++ b/customer/peripherals/display/epd_opm060da/epd_tps.c
+@@ -2,6 +2,28 @@
+  * SPDX-FileCopyrightText: 2026 SiFli Technologies(Nanjing) Co., Ltd
+  *
+  * SPDX-License-Identifier: Apache-2.0
++ *
++ * EPD power driver for OBOOK bc_601 (E-Ink PMIC path).
++ *
++ * The bc_601 hardware does NOT use a TPS65185 driven by GPIOs. Instead the
++ * EPD rails are controlled through an AW9523B I2C GPIO expander:
++ *
++ *   - AW9523B @ I2C3 (7-bit addr 0x2C, PA52=SCL / PA34=SDA), 400 kHz
++ *       P0 output reg 0x02 / P1 output reg 0x03 (read-modify-write per pin)
++ *       pin4  : EPD rail enable (held high)
++ *       pin6  : PMIC enable        (EBC_PMIC_Control)
++ *       pin7  : EPD EN/ST          (EBC_EN_ST_Control)
++ *       pin13 : EPD TCON reset pulse (1 -> 10us -> 0 -> 50us -> 1)
++ *
++ *   - FP9931 EPD PMIC @ "i2c1" (7-bit addr 0x18), 400 kHz
++ *       reg0x01 = VCOM  = vcom_mv * 255 / 5000   (clamped to 5000 mV)
++ *       reg0x02 = VPOS/VNEG = 0x28
++ *       reg0x03 = 0x00, reg0x0B = 0x01, reg0x0C = 0x0F (power sequence)
++ *       reg0x00 = thermistor/temperature (read 1 byte)
++ *
++ * All sequences below were reverse-engineered from the official firmware
++ * (bc_601_v10_epd hcpu.axf: fp9931_init / fp9931_enable / fp9931_disable /
++ *  AW9523B_Init / AW9523B_Write_Pin / EBC_*_Control veneers).
+  */
+ 
+ #include <rtthread.h>
+@@ -9,180 +31,298 @@
+ #include <board.h>
+ #include <string.h>
+ #include "rtconfig.h"
++#include "bf0_hal.h"
++#include "epd_tps.h"
+ 
++/* ------------------------------ AW9523B ------------------------------ */
++#define AW9523B_ADDR            0x2C    /* 7-bit address (HAL uses 8-bit 0x59) */
+ 
++#define AW9523B_REG_P0_OUT      0x02
++#define AW9523B_REG_P1_OUT      0x03
++#define AW9523B_REG_GCR         0x11
++#define AW9523B_REG_SWRST       0x7F
+ 
+-#define TI_REG_TMST_VALUE   0x00    //Thermistor value read by ADC
+-#define TI_REG_ENABLE       0x01    //Enable/disable bits for regulators
+-#define TI_REG_VADJ         0x02    //VPOS/VNEG voltage adjustment
+-#define TI_REG_VCOM1        0x03    //Voltage settings for VCOM
+-#define TI_REG_VCOM2        0x04    //Voltage settings for VCOM + control
+-#define TI_REG_INT_EN1      0x05    //Interrupt enable group1
+-#define TI_REG_INT_EN2      0x06    //Interrupt enable group2
+-#define TI_REG_INT1         0x07    //Interrupt group1
+-#define TI_REG_INT2         0x08    //Interrupt group2
+-#define TI_REG_DWNSEQ0      0x0B    //Power-down strobe assignment
+-#define TI_REG_TMST1        0x0D    //Thermistor configuration
+-#define TI_REG_TMST2        0x0E    //Thermistor hot temp set
+-#define TI_REG_PG           0x0F    //Power good status each rails
+-#define TI_REG_REVID        0x10    //Device revision ID information
++#define AW_PIN_V3X              4       /* EPD rail enable, held high      */
++#define AW_PIN_PMIC_EN          6       /* EBC_PMIC_Control                */
++#define AW_PIN_EN_ST            7       /* EBC_EN_ST_Control               */
++#define AW_PIN_TCON_RST         13      /* P1.5: TCON reset pulse          */
+ 
++/* ------------------------------ FP9931 ------------------------------- */
++#define FP9931_ADDR             0x18    /* 7-bit address */
+ 
+-#define I2C_NACK            0
+-#define I2C_M2S_ACK         1
+-#define I2C_S2M_ACK         2
++#define FP_REG_TEMP             0x00
++#define FP_REG_VCOM             0x01
++#define FP_REG_VADJ             0x02
++#define FP_REG_VCOM_CTL         0x03
++#define FP_REG_DWNSEQ0          0x0B
++#define FP_REG_DWNSEQ1          0x0C
+ 
++#define EPD_PWR_I2C_NAME        "i2c3"  /* AW9523B bus */
++#define FP9931_I2C_NAME         "i2c1"  /* FP9931 bus  */
+ 
+-#define TPS65185_ADDR       0x68    //TPS65185 device address
+-#define TI_REG_UPSEQ0       0x09    //Power-up strobe assignment
+-#define TI_REG_UPSEQ1       0x0A    //Power-up sequence delay times
+-#define TI_REG_DWNSEQ1      0x0C    //Power-down sequence delay times
++static struct rt_i2c_bus_device *p_aw_bus    = NULL;
++static struct rt_i2c_bus_device *p_i2c_bus   = NULL;
+ 
++/* ============================ AW9523B ================================ */
+ 
+-#define TI_STROBE1          0
+-#define TI_STROBE2          1
+-#define TI_STROBE3          2
+-#define TI_STROBE4          3
++static rt_err_t aw_i2c_write(uint8_t reg, uint8_t data)
++{
++    struct rt_i2c_msg msgs;
++    uint8_t buf[2] = {reg, data};
+ 
+-#define TI_UPLY3MS          0
+-#define TI_UPLY6MS          1
+-#define TI_UPLY9MS          2
+-#define TI_UPLY12MS         3
++    memset(&msgs, 0, sizeof(msgs));
++    msgs.addr  = AW9523B_ADDR;
++    msgs.flags = RT_I2C_WR;
++    msgs.buf   = buf;
++    msgs.len   = 2;
+ 
+-#define TI_DWNLY6MS         0
+-#define TI_DWNLY12MS        1
+-#define TI_DWNLY24MS        2
+-#define TI_DWNLY48MS        3
++    return (rt_i2c_transfer(p_aw_bus, &msgs, 1) == 1) ? RT_EOK : -RT_ERROR;
++}
+ 
++static rt_err_t aw_i2c_read(uint8_t reg, uint8_t *data)
++{
++    struct rt_i2c_msg msgs[2];
+ 
++    memset(msgs, 0, sizeof(msgs));
++    msgs[0].addr  = AW9523B_ADDR;
++    msgs[0].flags = RT_I2C_WR;
++    msgs[0].buf   = &reg;
++    msgs[0].len   = 1;
+ 
+-static struct rt_i2c_bus_device *p_i2c_bus = NULL;
++    msgs[1].addr  = AW9523B_ADDR;
++    msgs[1].flags = RT_I2C_RD;
++    msgs[1].buf   = data;
++    msgs[1].len   = 1;
+ 
++    return (rt_i2c_transfer(p_aw_bus, msgs, 2) == 2) ? RT_EOK : -RT_ERROR;
++}
+ 
+-static rt_err_t i2c_write(uint8_t reg, rt_uint8_t data)
++static void aw9523b_write_pin(uint8_t pin, uint8_t level)
+ {
+-    rt_int8_t res = 0;
+-    struct rt_i2c_msg msgs;
+-    rt_uint8_t buf[2] = {reg, data};
++    uint8_t reg, bit, val = 0;
+ 
+-    msgs.addr  = TPS65185_ADDR;    /* slave address */
+-    msgs.flags = RT_I2C_WR;        /* write flag */
+-    msgs.buf   = buf;              /* Send data pointer */
+-    msgs.len   = 2;
++    if (!p_aw_bus)
++        return;
+ 
+-    if (rt_i2c_transfer(p_i2c_bus, &msgs, 1) == 1)
++    if (pin <= 7)
+     {
+-        res = RT_EOK;
++        reg = AW9523B_REG_P0_OUT;
++        bit = pin;
+     }
+     else
+     {
+-        res = -RT_ERROR;
++        reg = AW9523B_REG_P1_OUT;
++        bit = pin - 8;
+     }
+-    return res;
+-}
+ 
++    aw_i2c_read(reg, &val);
++    if (level)
++        val |= (1 << bit);
++    else
++        val &= ~(1 << bit);
++    aw_i2c_write(reg, val);
++}
+ 
+-static void tps_power_sequence_set(void)
++static void aw9523b_init(void)
+ {
+-    uint8_t dat;
++    static uint8_t inited = 0;
++    struct rt_i2c_configuration cfg =
++    {
++        .mode    = 0,
++        .addr    = 0,
++        .timeout = 500,
++        .max_hz  = 400000,
++    };
++
++    if (inited)
++        return;
++    inited = 1;
++
++    /* I2C3 pinmux: PA38=SCL, PA20=SDA (official bc_601 AW9523B bus) */
++    HAL_PIN_Set(PAD_PA38, I2C3_SCL, PIN_PULLUP, 1);
++    HAL_PIN_Set(PAD_PA20, I2C3_SDA, PIN_PULLUP, 1);
++
++    p_aw_bus = (struct rt_i2c_bus_device *)rt_device_find(EPD_PWR_I2C_NAME);
++    if (!p_aw_bus)
++    {
++        rt_kprintf("aw9523b: i2c bus %s not found\n", EPD_PWR_I2C_NAME);
++        return;
++    }
++    rt_device_open((rt_device_t)p_aw_bus,
++                   RT_DEVICE_FLAG_RDWR | RT_DEVICE_FLAG_INT_TX | RT_DEVICE_FLAG_INT_RX);
++    rt_i2c_configure(p_aw_bus, &cfg);
++
++    /* Official AW9523B_Init(0x26) sequence */
++    HAL_Delay_us(10);
++    aw_i2c_write(AW9523B_REG_SWRST, 0x00);    /* soft reset */
++    HAL_Delay_us(5);
++    aw_i2c_write(AW9523B_REG_GCR,   0x10);    /* global control */
++    HAL_Delay_us(1);
++    aw_i2c_write(0x04, 0x26);                 /* per official: 38 */
++    aw_i2c_write(0x04, 0x26 | 0x04);          /* per official: 42 */
++    aw_i2c_write(0x06, 0xFB);
++    aw_i2c_write(0x05, 0x00);
++    HAL_Delay_us(1);
++    aw_i2c_write(AW9523B_REG_P0_OUT, 0x00);   /* all outputs low */
++    aw_i2c_write(AW9523B_REG_P1_OUT, 0x00);
++}
+ 
+-    dat = ((TI_STROBE3 << 6) | (TI_STROBE4 << 4) | (TI_STROBE1 << 2) | (TI_STROBE2 << 0)); //set power up assignment VGL->VNEG->VGH->VPOS
+-    i2c_write(TI_REG_UPSEQ0, dat);
++/* ============================= FP9931 ================================ */
+ 
+-    dat = ((TI_UPLY3MS << 6) | (TI_UPLY3MS << 4) | (TI_UPLY3MS << 2) | (TI_UPLY3MS << 0)); //set power up sequence delay times
+-    i2c_write(TI_REG_UPSEQ1, dat);
++static rt_err_t fp_i2c_write(uint8_t reg, uint8_t data)
++{
++    struct rt_i2c_msg msgs;
++    uint8_t buf[2] = {reg, data};
+ 
+-    dat = ((TI_STROBE2 << 6) | (TI_STROBE1 << 4) | (TI_STROBE4 << 2) | (TI_STROBE3 << 0)); //set power down strobe assignment VPOS->VGH->VNEG->VGL
+-    i2c_write(TI_REG_DWNSEQ0, dat);
++    memset(&msgs, 0, sizeof(msgs));
++    msgs.addr  = FP9931_ADDR;
++    msgs.flags = RT_I2C_WR;
++    msgs.buf   = buf;
++    msgs.len   = 2;
+ 
+-    dat = ((TI_DWNLY24MS << 6) | (TI_DWNLY6MS << 4) | (TI_UPLY6MS << 2) | (0 << 1) | 0); //set power-down sequence delay times
+-    i2c_write(TI_REG_DWNSEQ1, dat);
++    return (rt_i2c_transfer(p_i2c_bus, &msgs, 1) == 1) ? RT_EOK : -RT_ERROR;
+ }
+ 
++static rt_err_t fp_i2c_read(uint8_t reg, uint8_t *data, uint8_t len)
++{
++    struct rt_i2c_msg msgs[2];
++
++    memset(msgs, 0, sizeof(msgs));
++    msgs[0].addr  = FP9931_ADDR;
++    msgs[0].flags = RT_I2C_WR;
++    msgs[0].buf   = &reg;
++    msgs[0].len   = 1;
++
++    msgs[1].addr  = FP9931_ADDR;
++    msgs[1].flags = RT_I2C_RD;
++    msgs[1].buf   = data;
++    msgs[1].len   = len;
+ 
+-static void tps_vposvneg_set(void)
++    return (rt_i2c_transfer(p_i2c_bus, msgs, 2) == 2) ? RT_EOK : -RT_ERROR;
++}
++
++static void fp9931_power_sequence_set(void)
+ {
+-    i2c_write(TI_REG_VADJ, 0x03);    //set VPOS and VNEG voltage to 15V
++    fp_i2c_write(FP_REG_VCOM_CTL, 0x00);
++    fp_i2c_write(FP_REG_DWNSEQ0,  0x01);
++    fp_i2c_write(FP_REG_DWNSEQ1,  0x0F);
+ }
+ 
++static void fp9931_vposvneg_set(void)
++{
++    fp_i2c_write(FP_REG_VADJ, 0x28);   /* +-15 V rails */
++}
+ 
+-static void tps_vcom_set(uint16_t vcom)
++static void fp9931_vcom_set(uint16_t vcom_mv)
+ {
+     uint8_t dat;
+ 
+-    dat = ((vcom / 10) & 0x00FF);
+-    i2c_write(TI_REG_VCOM1, dat);    //set voltage for VCOM
++    if (vcom_mv > 5000)
++        vcom_mv = 5000;
++
++    dat = (uint8_t)(((uint32_t)vcom_mv * 255) / 5000);
++    fp_i2c_write(FP_REG_VCOM, dat);
++    rt_kprintf("FP9931 VCOM set: %dmV 0x%02X=0x%02X\n", vcom_mv, FP_REG_VCOM, dat);
++}
++
++/* PMIC enable/disable: AW9523B pin6 (PMIC_EN) then pin7 (EN/ST) */
++static void fp9931_enable(void)
++{
++    aw9523b_write_pin(AW_PIN_PMIC_EN, 1);
++    aw9523b_write_pin(AW_PIN_EN_ST,   1);
++}
++
++static void fp9931_disable(void)
++{
++    aw9523b_write_pin(AW_PIN_PMIC_EN, 0);
++    aw9523b_write_pin(AW_PIN_EN_ST,   0);
++}
++
++int8_t fp9931_read_temperature(void)
++{
++    uint8_t buf = 25;
+ 
+-    dat = (((vcom / 10) >> 8) & 0x01);
+-    i2c_write(TI_REG_VCOM2, dat);    //set voltage VCOM + control
++    if (!p_i2c_bus)
++        return 25;
++    if (fp_i2c_read(FP_REG_TEMP, &buf, 1) != RT_EOK)
++        return 25;
++    return (int8_t)buf;
+ }
+ 
++/* ============================ Public API ============================= */
+ 
+-//init TPS65185
++/* init TPS/FP9931 PMIC (same prototype as generic TPS65185 driver) */
+ void tps_init(uint16_t vcom_voltage)
+ {
+     struct rt_i2c_configuration configuration =
+     {
+-        .mode = 0,
+-        .addr = 0,
++        .mode    = 0,
++        .addr    = 0,
+         .timeout = 500,
+         .max_hz  = 400000,
+     };
+-    p_i2c_bus = (struct rt_i2c_bus_device *)rt_device_find(EPD_TPS_I2C_DEVICE_NAME);
+ 
+-    if (p_i2c_bus)
+-    {
+-        rt_device_open((rt_device_t)p_i2c_bus, RT_DEVICE_FLAG_RDWR | RT_DEVICE_FLAG_INT_TX | RT_DEVICE_FLAG_INT_RX);
+-    }
+-    else
++    /* AW9523B expander first: it gates the FP9931 supply rails */
++    aw9523b_init();
++
++    /* EPD rail init sequence (official fp9931_init) */
++    aw9523b_write_pin(AW_PIN_V3X,      1);
++    aw9523b_write_pin(AW_PIN_TCON_RST, 1);
++    HAL_Delay_us(10);
++    aw9523b_write_pin(AW_PIN_TCON_RST, 0);
++    HAL_Delay_us(50);
++    aw9523b_write_pin(AW_PIN_TCON_RST, 1);
++
++    /* FP9931 on shared RT-Thread "i2c1" bus */
++    p_i2c_bus = (struct rt_i2c_bus_device *)rt_device_find(FP9931_I2C_NAME);
++    if (!p_i2c_bus)
+     {
+-        rt_kprintf("tps_init: i2c bus is not found\n");
++        rt_kprintf("fp9931: i2c bus %s not found\n", FP9931_I2C_NAME);
+         return;
+     }
+-
++    rt_device_open((rt_device_t)p_i2c_bus,
++                   RT_DEVICE_FLAG_RDWR | RT_DEVICE_FLAG_INT_TX | RT_DEVICE_FLAG_INT_RX);
+     rt_i2c_configure(p_i2c_bus, &configuration);
+ 
++    fp9931_disable();
++    HAL_Delay_us(10);
++    fp9931_power_sequence_set();
++    fp9931_vposvneg_set();
++    fp9931_vcom_set(vcom_voltage);
+ 
+-    rt_pin_mode(EPD_TPS_WAKEUP_PIN, PIN_MODE_OUTPUT);
+-    rt_pin_mode(EPD_TPS_PWRCOM_PIN, PIN_MODE_OUTPUT);
+-    rt_pin_mode(EPD_TPS_PWRUP_PIN, PIN_MODE_OUTPUT);
+-#ifdef EPD_TPS_GOOD_PIN
+-    rt_pin_mode(EPD_TPS_GOOD_PIN, PIN_MODE_INPUT_PULLUP);
+-#endif
+-
+-    rt_pin_write(EPD_TPS_WAKEUP_PIN, 0);
+-    rt_pin_write(EPD_TPS_PWRCOM_PIN, 0);
+-    rt_pin_write(EPD_TPS_PWRUP_PIN, 0);
+-    rt_thread_mdelay(10);
+-    rt_pin_write(EPD_TPS_WAKEUP_PIN, 1);
+-    rt_thread_mdelay(10);
+-    tps_power_sequence_set();
+-    tps_vposvneg_set();
+-    tps_vcom_set(vcom_voltage);           // VCOM configuration
+-
+-    rt_kprintf("tps_init: vcom=%dmV, \n", vcom_voltage);
+-#ifdef EPD_TPS_GOOD_PIN
+-    rt_kprintf("tps_good_pin value: %d (1 - good, 0 - bad)\n", rt_pin_read(EPD_TPS_GOOD_PIN));
+-#endif
+-    rt_pin_write(EPD_TPS_PWRCOM_PIN, 0);
+-    rt_pin_write(EPD_TPS_PWRUP_PIN, 0);
++    rt_kprintf("fp9931_init: vcom=%dmV\n", vcom_voltage);
+ }
+ 
+-
+ rt_err_t tps_enter_sleep(void)
+ {
+-    rt_pin_write(EPD_TPS_PWRCOM_PIN, 0);
+-    rt_pin_write(EPD_TPS_PWRUP_PIN, 0);
+-
++    fp9931_disable();
+     return RT_EOK;
+ }
+ 
+ rt_err_t tps_exit_sleep(void)
+ {
+-    rt_pin_write(EPD_TPS_PWRUP_PIN, 1);
+-    rt_thread_mdelay(50);
+-    rt_pin_write(EPD_TPS_PWRCOM_PIN, 1);
+-    rt_thread_mdelay(10);
+-
++    fp9931_enable();
++    rt_thread_mdelay(50);   /* wait for PMIC rails to settle */
+     return RT_EOK;
++}
++
++/* ======================= Touch power (AW9523B) ======================= */
++/* bc_601: touch is powered by AW9523B pin4; its reset is pin13 (P1.5).   */
++
++void epd_touch_power_on(void)
++{
++    aw9523b_init();                        /* idempotent */
++    aw9523b_write_pin(AW_PIN_V3X, 1);      /* pin4: touch / rail enable */
++    aw9523b_write_pin(AW_PIN_TCON_RST, 1); /* pin13: touch reset high */
++}
++
++void epd_touch_power_off(void)
++{
++    aw9523b_write_pin(AW_PIN_TCON_RST, 0);
++    aw9523b_write_pin(AW_PIN_V3X, 0);
++}
++
++void epd_touch_reset(int level)
++{
++    aw9523b_write_pin(AW_PIN_TCON_RST, level ? 1 : 0);
+ }
+\ No newline at end of file
+diff --git a/customer/peripherals/display/epd_opm060da/epd_tps.h b/customer/peripherals/display/epd_opm060da/epd_tps.h
+index 1ca5b2e7..569d2fa1 100644
+--- a/customer/peripherals/display/epd_opm060da/epd_tps.h
++++ b/customer/peripherals/display/epd_opm060da/epd_tps.h
+@@ -14,6 +14,16 @@ extern "C" {
+ void tps_init(uint16_t vcom_voltage);
+ rt_err_t tps_enter_sleep(void);
+ rt_err_t tps_exit_sleep(void);
++
++/* FP9931 temperature sensor (degrees C, 25 on failure) */
++int8_t fp9931_read_temperature(void);
++
++/* AW9523B expander helpers (bc_601):
++ * touch power = pin4, touch reset = pin13 (active low pulse), PMIC en = pin6,
++ * EPD EN/ST = pin7. These wrap the same expander used by tps_init(). */
++void epd_touch_power_on(void);
++void epd_touch_power_off(void);
++void epd_touch_reset(int level);
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/drivers/cmsis/sf32lb52x/Templates/system_bf0_ap.c b/drivers/cmsis/sf32lb52x/Templates/system_bf0_ap.c
+index 155c3d36..41ec3980 100644
+--- a/drivers/cmsis/sf32lb52x/Templates/system_bf0_ap.c
++++ b/drivers/cmsis/sf32lb52x/Templates/system_bf0_ap.c
+@@ -359,6 +359,9 @@ static void system_init_test(void)
+  *----------------------------------------------------------------------------*/
+ void SystemInit(void)
+ {
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[M0]"); }
++#endif
+ #ifdef BL_INIT_TEST
+     system_init_test();
+ #endif
+@@ -366,9 +369,11 @@ void SystemInit(void)
+ #if defined (__VTOR_PRESENT) && (__VTOR_PRESENT == 1U)
+     SCB->VTOR = (uint32_t) &__Vectors;
+ #endif
++    { volatile uint32_t *p = (volatile uint32_t *)0x500cb04cu; *p = 0xBC6000BAu; }  /* M0a: VTOR 已设置 */
+ 
+     /* enable CP0/CP1/CP2 Full Access */
+     SCB->CPACR |= (3U << (0U * 2U)) | (3U << (1U * 2U)) | (3U << (2U * 2U));
++    { volatile uint32_t *p = (volatile uint32_t *)0x500cb04cu; *p = 0xBC6000BBu; }  /* M0b: CPACR 已设置 */
+ 
+ #if defined (__FPU_USED) && (__FPU_USED == 1U)
+     SCB->CPACR |= ((3U << 10U * 2U) |         /* enable CP10 Full Access */
+@@ -383,11 +388,19 @@ void SystemInit(void)
+     TZ_SAU_Setup();
+ #endif
+ 
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[M1]"); }
++#endif
++
+     {
+         hw_preinit0();
+ 
+         mpu_config();
+ 
++#ifdef BC601_EARLY_DEBUG
++        { extern void bc_early_mark(const char *); bc_early_mark("[M2]"); }
++#endif
++
+ #ifdef SOC_BF0_HCPU
+         if (__HAL_SYSCFG_GET_BOOT_MODE() < 1)
+         {
+@@ -397,10 +410,18 @@ void SystemInit(void)
+ 
+         cache_enable();
+ 
++#ifdef BC601_EARLY_DEBUG
++        { extern void bc_early_mark(const char *); bc_early_mark("[M3]"); }
++#endif
++
+     }
+ 
+     SystemPowerOnModeInit();
+ 
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[M4]"); }
++#endif
++
+ #if defined(SOC_BF0_LCPU)&&defined(ROM_ENABLED)
+     rom_scatterload();
+ #endif // SOC_BF0_LCPU
+diff --git a/example/boot_loader/project/butterflmicro/board/boot_flash.c b/example/boot_loader/project/butterflmicro/board/boot_flash.c
+index ffec7623..b571f29a 100644
+--- a/example/boot_loader/project/butterflmicro/board/boot_flash.c
++++ b/example/boot_loader/project/butterflmicro/board/boot_flash.c
+@@ -379,6 +379,9 @@ static uint32_t init_sdemmc()
+ 
+ void dfu_flash_init()
+ {
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[MD]"); }   /* dfu_flash_init 入口 */
++#endif
+ #ifndef  CFG_BOOTROM
+     // set clock to high speed for bootloader
+     HAL_HPAON_EnableXT48();
+@@ -393,6 +396,9 @@ void dfu_flash_init()
+     //HAL_RCC_HCPU_ClockSelect(RCC_CLK_MOD_SYS, RCC_SYSCLK_DLL1);
+     // Reset sysclk used by HAL_Delay_us
+     HAL_Delay_us(0);
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[MA]"); }   /* dfu_flash_init: 时钟配置完成 */
++#endif
+ #endif
+ 
+     switch (board_boot_src)
+@@ -424,6 +430,9 @@ void dfu_flash_init()
+ #endif
+         g_config_addr = init_mpi2(board_boot_src == BOOT_FROM_NOR ? 0 : 1);
+         boot_handle = (FLASH_HandleTypeDef *)&spi_flash_handle[1].handle;
++#ifdef BC601_EARLY_DEBUG
++        { extern void bc_early_mark(const char *); bc_early_mark("[MB]"); }   /* dfu_flash_init: NAND(MPI2) 初始化完成 */
++#endif
+         break;
+     case BOOT_FROM_SD:
+         HAL_RCC_HCPU_EnableDLL2(288000000);
+@@ -459,6 +468,9 @@ void dfu_flash_init()
+                     }
+ 
+                 }
++#ifdef BC601_EARLY_DEBUG
++                { extern void bc_early_mark(const char *); bc_early_mark("[MC]"); }   /* dfu_flash_init: 读到有效分区表 */
++#endif
+                 break;
+             }
+ #ifdef TARMAC
+diff --git a/example/boot_loader/project/butterflmicro/board/main.c b/example/boot_loader/project/butterflmicro/board/main.c
+index 06fbd073..faa8defd 100644
+--- a/example/boot_loader/project/butterflmicro/board/main.c
++++ b/example/boot_loader/project/butterflmicro/board/main.c
+@@ -114,6 +114,9 @@ void dfu_boot_img_in_flash(int flashid)
+     int coreid = DFU_FLASH_IMG_IDX(flashid);
+     struct image_header_enc *img_hdr = &(sec_config_cache.imgs[coreid]);
+     struct sec_configuration *sec_config = &sec_config_cache;
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[MD]"); }   /* 准备搬运镜像到 RAM */
++#endif
+ 
+     if (img_hdr->flags & DFU_FLAG_ENC)
+     {
+@@ -171,7 +174,12 @@ void dfu_boot_img_in_flash(int flashid)
+             if (is_addr_in_nor(dest))
+                 HAL_FLASH_ALIAS_CFG(boot_handle, dest, img_hdr->length, src - dest);
+             else if (src != dest)
++            {
+                 g_flash_read(src, (const int8_t *)dest, img_hdr->length);
++#ifdef BC601_EARLY_DEBUG
++                { extern void bc_early_mark(const char *); bc_early_mark("[ME]"); }   /* 镜像搬运完成，即将跳转 */
++#endif
++            }
+ 
+             run_img(dest);
+         }
+@@ -317,6 +325,9 @@ void boot_images_help()
+ {
+     if (sec_config_cache.magic == SEC_CONFIG_MAGIC)
+     {
++#ifdef BC601_EARLY_DEBUG
++        { extern void bc_early_mark(const char *); bc_early_mark("[MA]"); }   /* 分区表魔数校验通过 */
++#endif
+ #ifdef  CFG_BOOTROM
+         if (sec_config_cache.running_imgs[CORE_BL] != (struct image_header_enc *)FLASH_UNINIT_32)
+         {
+@@ -425,6 +436,9 @@ void boot_images_help()
+         }
+ 
+         select_boot();
++#ifdef BC601_EARLY_DEBUG
++        { extern void bc_early_mark(const char *); bc_early_mark("[MB]"); }   /* 选择启动镜像完成 */
++#endif
+ 
+         if (DFU_DOWNLOAD_REGION_START_ADDR != FLASH_UNINIT_32)
+         {
+@@ -439,6 +453,9 @@ void boot_images_help()
+         {
+             int flash_id = ((uint32_t)sec_config_cache.running_imgs[CORE_HCPU] - g_config_addr - 0x1000) / sizeof(struct image_header_enc) + DFU_FLASH_IMG_LCPU;
+             board_init_psram();
++#ifdef BC601_EARLY_DEBUG
++            { extern void bc_early_mark(const char *); bc_early_mark("[MC]"); }   /* PSRAM 初始化完成 */
++#endif
+             dfu_boot_img_in_flash(flash_id);
+ 
+         }
+@@ -477,6 +494,9 @@ void hw_preinit0(void)
+     int entry(void)
+ #endif
+ {
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[M5]"); }   /* bootloader 主流程入口 */
++#endif
+     HAL_Delay_us(0);
+ 
+     if (__HAL_SYSCFG_GET_REVID() >= HAL_CHIP_REV_ID_A4)
+@@ -486,6 +506,9 @@ void hw_preinit0(void)
+ 
+         // 4. Check boot mode.
+         HAL_MspInit();
++#ifdef BC601_EARLY_DEBUG
++        { extern void bc_early_mark(const char *); bc_early_mark("[M7]"); }   /* HAL_MspInit 完成(看门狗已关) */
++#endif
+ 
+         // 5. Boot images
+ #ifdef CFG_BOOTROM
+@@ -494,10 +517,21 @@ void hw_preinit0(void)
+         {
+             // 6. Read boot options
+             board_boot_src = board_boot_from();
++#ifdef BC601_EARLY_DEBUG
++            { extern void bc_early_mark(const char *); bc_early_mark("[M8]"); }   /* 启动源判定完成 */
++#endif
+ 
+             /* init AES_ACC as normal mode */
++            { volatile uint32_t *p = (volatile uint32_t *)0x500cb04cu; *p = 0xBC6100AAu; }  /* BKP-only: CLEAR_SECURITY 前 */
+             __HAL_SYSCFG_CLEAR_SECURITY();
++            { volatile uint32_t *p = (volatile uint32_t *)0x500cb04cu; *p = 0xBC6100ABu; }  /* BKP-only: CLEAR_SECURITY 后 */
++#ifdef BC601_EARLY_DEBUG
++            { extern void bc_early_mark(const char *); bc_early_mark("[MG]"); }   /* CLEAR_SECURITY 之后(经 UART 版) */
++#endif
+             dfu_flash_init();
++#ifdef BC601_EARLY_DEBUG
++            { extern void bc_early_mark(const char *); bc_early_mark("[M9]"); }   /* flash 驱动初始化完成 */
++#endif
+             boot_images_help();
+         }
+     }
+@@ -511,6 +545,9 @@ void hw_preinit0(void)
+ 
+         // 5. Check boot mode.
+         HAL_MspInit();
++#ifdef BC601_EARLY_DEBUG
++        { extern void bc_early_mark(const char *); bc_early_mark("[M7]"); }
++#endif
+ 
+         // 6. Boot images
+ #ifdef CFG_BOOTROM
+@@ -519,11 +556,20 @@ void hw_preinit0(void)
+         {
+             /* init AES_ACC as normal mode */
+             __HAL_SYSCFG_CLEAR_SECURITY();
++#ifdef BC601_EARLY_DEBUG
++            { extern void bc_early_mark(const char *); bc_early_mark("[MG]"); }
++#endif
+             dfu_flash_init();
++#ifdef BC601_EARLY_DEBUG
++            { extern void bc_early_mark(const char *); bc_early_mark("[M9]"); }
++#endif
+             boot_images_help();
+         }
+     }
+ 
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[MF]"); }   /* 走到这里=没有镜像可跳转 */
++#endif
+     while (1)
+         ;
+ 
+diff --git a/example/get-started/hello_world/rtt/src/main.c b/example/get-started/hello_world/rtt/src/main.c
+index 053628a7..a7d70223 100644
+--- a/example/get-started/hello_world/rtt/src/main.c
++++ b/example/get-started/hello_world/rtt/src/main.c
+@@ -4,6 +4,269 @@
+ #include "stdio.h"
+ #include "string.h"
+ 
++#ifdef BC601_EARLY_DEBUG
++#include <rtdevice.h>
++static void pad_io(int pad, int input)
++{
++    pin_function fn = (pin_function)(GPIO_A0 + (pad - PAD_PA00));
++    GPIO_InitTypeDef c;
++    HAL_PIN_Set(pad, fn, input ? PIN_PULLUP : PIN_NOPULL, 1);
++    c.Pin = (uint16_t)(pad - PAD_PA00);
++    c.Mode = input ? GPIO_MODE_INPUT : GPIO_MODE_OUTPUT;
++    c.Pull = input ? GPIO_PULLUP : GPIO_NOPULL;
++    HAL_RCC_EnableModule(RCC_MOD_GPIO1);
++    HAL_GPIO_Init(hwp_gpio1, &c);
++}
++static void pad_w(int pad, int v) { HAL_GPIO_WritePin(hwp_gpio1, (uint16_t)(pad - PAD_PA00), v ? GPIO_PIN_SET : GPIO_PIN_RESET); }
++static int  pad_r(int pad) { return HAL_GPIO_ReadPin(hwp_gpio1, (uint16_t)(pad - PAD_PA00)); }
++
++/* 软件 I2C 写地址探测一遍；返回 ACK 电平：0=有应答 */
++static int sw_i2c_probe(int scl, int sda, uint8_t addr)
++{
++    int i, ack;
++    pad_io(scl, 0); pad_io(sda, 0);
++    pad_w(scl, 1); HAL_Delay_us(5); pad_w(sda, 1); HAL_Delay_us(5);
++    pad_w(sda, 0); HAL_Delay_us(5); pad_w(scl, 0); HAL_Delay_us(5);      /* START */
++    for (i = 7; i >= 0; i--)
++    {
++        pad_w(sda, (addr >> i) & 1); HAL_Delay_us(2);
++        pad_w(scl, 1); HAL_Delay_us(5);
++        pad_w(scl, 0); HAL_Delay_us(5);
++    }
++    pad_io(sda, 1); HAL_Delay_us(2);
++    pad_w(scl, 1); HAL_Delay_us(5);
++    ack = pad_r(sda);
++    pad_w(scl, 0); HAL_Delay_us(5);
++    pad_io(sda, 0); pad_w(sda, 0); HAL_Delay_us(2);
++    pad_w(scl, 1); HAL_Delay_us(5); pad_w(sda, 1); HAL_Delay_us(5);      /* STOP */
++    return ack;
++}
++
++
++
++
++static int sw_i2c_read_reg(int scl, int sda, uint8_t addr, uint8_t reg, uint8_t *val)
++{
++    int i, ack1, ack2;
++    pad_io(scl, 0); pad_io(sda, 0);
++    pad_w(scl, 1); HAL_Delay_us(5); pad_w(sda, 1); HAL_Delay_us(5);
++    pad_w(sda, 0); HAL_Delay_us(5); pad_w(scl, 0); HAL_Delay_us(5);      /* START */
++    for (i = 7; i >= 0; i--)                                            /* addr+W */
++    {
++        pad_w(sda, (addr >> i) & 1); HAL_Delay_us(2);
++        pad_w(scl, 1); HAL_Delay_us(5); pad_w(scl, 0); HAL_Delay_us(5);
++    }
++    pad_io(sda, 1); HAL_Delay_us(2); pad_w(scl, 1); HAL_Delay_us(5);
++    ack1 = pad_r(sda); pad_w(scl, 0); HAL_Delay_us(5);
++    if (ack1) { goto stop; }
++    for (i = 7; i >= 0; i--)                                            /* reg */
++    {
++        pad_w(sda, (reg >> i) & 1); HAL_Delay_us(2);
++        pad_w(scl, 1); HAL_Delay_us(5); pad_w(scl, 0); HAL_Delay_us(5);
++    }
++    pad_io(sda, 1); HAL_Delay_us(2); pad_w(scl, 1); HAL_Delay_us(5);
++    ack1 = pad_r(sda); pad_w(scl, 0); HAL_Delay_us(5);
++    if (ack1) { goto stop; }
++    /* repeated START */
++    pad_io(sda, 0); pad_w(sda, 1); HAL_Delay_us(2); pad_w(scl, 1); HAL_Delay_us(5);
++    pad_w(sda, 0); HAL_Delay_us(5); pad_w(scl, 0); HAL_Delay_us(5);
++    for (i = 7; i >= 0; i--)                                            /* addr+R */
++    {
++        pad_w(sda, ((addr << 1 | 1) >> i) & 1); HAL_Delay_us(2);
++        pad_w(scl, 1); HAL_Delay_us(5); pad_w(scl, 0); HAL_Delay_us(5);
++    }
++    pad_io(sda, 1); HAL_Delay_us(2); pad_w(scl, 1); HAL_Delay_us(5);
++    ack2 = pad_r(sda);
++    if (ack2) { pad_w(scl, 0); goto stop; }
++    {   uint8_t v = 0;
++        for (i = 7; i >= 0; i--)
++        {
++            pad_w(scl, 1); HAL_Delay_us(5);
++            v = (uint8_t)((v << 1) | pad_r(sda));
++            pad_w(scl, 0); HAL_Delay_us(5);
++        }
++        *val = v;
++    }
++    pad_io(sda, 0); pad_w(sda, 1); HAL_Delay_us(2);                    /* NACK master */
++    pad_w(scl, 1); HAL_Delay_us(5); pad_w(sda, 0); HAL_Delay_us(5); pad_w(scl, 0); HAL_Delay_us(5);
++stop:
++    pad_io(sda, 0); pad_w(sda, 0); HAL_Delay_us(2);
++    pad_w(scl, 0); HAL_Delay_us(2); pad_w(scl, 1); HAL_Delay_us(5); pad_w(sda, 1); HAL_Delay_us(5);
++    return ack1;
++}
++
++
++static void bc_hw_i2c_diag5(void)
++{
++    int a;
++    struct rt_i2c_bus_device *b;
++
++    /* PA34 上拉检测（判断之前 ACK 是否浮空假象） */
++    pad_io(PAD_PA34, 1); HAL_Delay_us(50);
++    rt_kprintf("D5 pull PA34=%d\n", pad_r(PAD_PA34));
++
++    /* 重新把 I2C1 引脚复用回 I2C 功能后再测硬件 I2C */
++    HAL_PIN_Set(PAD_PA10, I2C1_SCL, PIN_PULLUP, 1);
++    HAL_PIN_Set(PAD_PA11, I2C1_SDA, PIN_PULLUP, 1);
++    b = (struct rt_i2c_bus_device *)rt_device_find("i2c1");
++    if (b)
++    {
++        struct rt_i2c_configuration cfg = { .mode = 0, .addr = 0, .timeout = 500, .max_hz = 100000 };
++        struct rt_i2c_msg m; rt_uint8_t d = 0;
++        rt_device_open((rt_device_t)b, RT_DEVICE_FLAG_RDWR);
++        rt_i2c_configure(b, &cfg);
++        rt_memset(&m, 0, sizeof(m));
++        m.addr = 0x5D; m.flags = RT_I2C_WR; m.buf = &d; m.len = 1;
++        a = (rt_i2c_transfer(b, &m, 1) == 1);
++        rt_kprintf("D5 HW i2c1 100k touch: %s\n", a ? "ACK" : "NOACK");
++    }
++    else rt_kprintf("D5 i2c1 nodev\n");
++
++    /* I2C3（PA38=SCL, PA20=SDA 官方跨线配置）复用到 I2C 功能 */
++    HAL_PIN_Set(PAD_PA38, I2C3_SCL, PIN_PULLUP, 1);
++    HAL_PIN_Set(PAD_PA20, I2C3_SDA, PIN_PULLUP, 1);
++    b = (struct rt_i2c_bus_device *)rt_device_find("i2c3");
++    if (b)
++    {
++        struct rt_i2c_configuration cfg = { .mode = 0, .addr = 0, .timeout = 500, .max_hz = 100000 };
++        struct rt_i2c_msg m; rt_uint8_t d = 0;
++        rt_device_open((rt_device_t)b, RT_DEVICE_FLAG_RDWR);
++        rt_i2c_configure(b, &cfg);
++        rt_memset(&m, 0, sizeof(m));
++        m.addr = 0x2C; m.flags = RT_I2C_WR; m.buf = &d; m.len = 1;
++        a = (rt_i2c_transfer(b, &m, 1) == 1);
++        rt_kprintf("D5 HW i2c3 100k aw: %s\n", a ? "ACK" : "NOACK");
++    }
++    else rt_kprintf("D5 i2c3 nodev\n");
++    rt_kprintf("D5 done\n");
++}
++
++static void bc_aw_diag4(void)
++{
++    uint8_t v = 0; int r;
++    r = sw_i2c_read_reg(PAD_PA38, PAD_PA34, 0x2C, 0x02, &v);
++    rt_kprintf("D4 (38,34) aw reg2 ack=%d val=%02X\n", r, v);
++    v = 0;
++    r = sw_i2c_read_reg(PAD_PA34, PAD_PA38, 0x2C, 0x02, &v);
++    rt_kprintf("D4 (34,38) aw reg2 ack=%d val=%02X\n", r, v);
++    v = 0;
++    r = sw_i2c_read_reg(PAD_PA34, PAD_PA20, 0x2C, 0x02, &v);
++    rt_kprintf("D4 (34,20) aw reg2 ack=%d val=%02X\n", r, v);
++    v = 0;
++    r = sw_i2c_read_reg(PAD_PA20, PAD_PA34, 0x2C, 0x02, &v);
++    rt_kprintf("D4 (20,34) aw reg2 ack=%d val=%02X\n", r, v);
++    rt_kprintf("D4 done\n");
++}
++
++static void bc_aw_diag3(void)
++{
++    int a;
++    /* 全电源轨 + 候选使能 GPIO */
++    HAL_PMU_ConfigPeriLdo(PMU_PERI_LDO_1V8, true, true);
++    HAL_PMU_ConfigPeriLdo(PMU_PERI_LDO2_3V3, true, true);
++    HAL_PMU_ConfigPeriLdo(PMU_PERI_LDO3_3V3, true, true);
++    BSP_GPIO_Set(32, 1, 1);
++    BSP_GPIO_Set(33, 1, 1);
++    rt_thread_mdelay(30);
++
++    a = sw_i2c_probe(PAD_PA20, PAD_PA38, 0x2C); rt_kprintf("D3 (20,38) aw 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA38, PAD_PA20, 0x2C); rt_kprintf("D3 (38,20) aw 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA34, PAD_PA38, 0x2C); rt_kprintf("D3 (34,38) aw 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA38, PAD_PA34, 0x2C); rt_kprintf("D3 (38,34) aw 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA34, PAD_PA20, 0x2C); rt_kprintf("D3 (34,20) aw 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA20, PAD_PA34, 0x2C); rt_kprintf("D3 (20,34) aw 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA20, PAD_PA38, 0x58); rt_kprintf("D3 (20,38) aw 0x58 ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA10, PAD_PA11, 0x5D); rt_kprintf("D3 sanity touch ack=%d\n", a);
++    rt_kprintf("D3 done\n");
++}
++
++static void bc_bus_diag2(void)
++{
++    int a;
++    struct rt_i2c_bus_device *b;
++
++    /* 尝试打开 LDO2 3V3 轨（若 AW9523B 由该轨供电） */
++    HAL_PMU_ConfigPeriLdo(PMU_PERI_LDO2_3V3, true, true);
++    rt_thread_mdelay(20);
++
++    /* AW9523B 多地址候选（PA20=SCL,PA38=SDA） */
++    a = sw_i2c_probe(PAD_PA20, PAD_PA38, 0x2C); rt_kprintf("DIAG SW aw 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA20, PAD_PA38, 0x2D); rt_kprintf("DIAG SW aw 0x2D ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA20, PAD_PA38, 0x58); rt_kprintf("DIAG SW aw 0x58 ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA20, PAD_PA38, 0x59); rt_kprintf("DIAG SW aw 0x59 ack=%d\n", a);
++
++    /* 硬件 I2C1 在 100k 下真实传输 */
++    b = (struct rt_i2c_bus_device *)rt_device_find("i2c1");
++    if (b)
++    {
++        struct rt_i2c_configuration cfg = { .mode = 0, .addr = 0, .timeout = 500, .max_hz = 100000 };
++        struct rt_i2c_msg m; rt_uint8_t d = 0;
++        rt_device_open((rt_device_t)b, RT_DEVICE_FLAG_RDWR);
++        rt_i2c_configure(b, &cfg);
++        rt_memset(&m, 0, sizeof(m));
++        m.addr = 0x5D; m.flags = RT_I2C_WR; m.buf = &d; m.len = 1;
++        a = (rt_i2c_transfer(b, &m, 1) == 1);
++        rt_kprintf("DIAG HW i2c1@100k touch 0x5D: %s\n", a ? "ACK" : "NOACK");
++        cfg.max_hz = 400000; rt_i2c_configure(b, &cfg);
++    }
++    else
++    {
++        rt_kprintf("DIAG HW i2c1: nodev\n");
++    }
++
++    /* 硬件 I2C3（AW9523B）在 100k 下的真实传输 */
++    b = (struct rt_i2c_bus_device *)rt_device_find("i2c3");
++    if (b)
++    {
++        struct rt_i2c_configuration cfg = { .mode = 0, .addr = 0, .timeout = 500, .max_hz = 100000 };
++        struct rt_i2c_msg m; rt_uint8_t d = 0;
++        rt_device_open((rt_device_t)b, RT_DEVICE_FLAG_RDWR);
++        rt_i2c_configure(b, &cfg);
++        rt_memset(&m, 0, sizeof(m));
++        m.addr = 0x2C; m.flags = RT_I2C_WR; m.buf = &d; m.len = 1;
++        a = (rt_i2c_transfer(b, &m, 1) == 1);
++        rt_kprintf("DIAG HW i2c3@100k aw 0x2C: %s\n", a ? "ACK" : "NOACK");
++    }
++    else
++    {
++        rt_kprintf("DIAG HW i2c3: nodev\n");
++    }
++    rt_kprintf("DIAG diag2 done\n");
++}
++
++static void bc_bus_diag(void)
++{
++    int a;
++    /* 1) 上拉/供电检测 */
++    pad_io(PAD_PA10, 1); pad_io(PAD_PA11, 1); HAL_Delay_us(50);
++    rt_kprintf("DIAG PULL i2c1(PA10=SCL,PA11=SDA): %d %d\n", pad_r(PAD_PA10), pad_r(PAD_PA11));
++    pad_io(PAD_PA20, 1); pad_io(PAD_PA38, 1); HAL_Delay_us(50);
++    rt_kprintf("DIAG PULL i2c3(PA20=SCL,PA38=SDA): %d %d\n", pad_r(PAD_PA20), pad_r(PAD_PA38));
++
++    /* 2) 软件 I2C 探测 */
++    a = sw_i2c_probe(PAD_PA10, PAD_PA11, 0x5D);
++    rt_kprintf("DIAG SW i2c1 touch 0x5D ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA10, PAD_PA11, 0x18);
++    rt_kprintf("DIAG SW i2c1 fp9931 0x18 ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA20, PAD_PA38, 0x2C);
++    rt_kprintf("DIAG SW i2c3 aw9523 0x2C ack=%d\n", a);
++    a = sw_i2c_probe(PAD_PA38, PAD_PA20, 0x2C);
++    rt_kprintf("DIAG SW i2c3 swap 0x2C ack=%d\n", a);
++
++    /* 3) 硬件 I2C1 寄存器快照（打开总线后） */
++    {
++        struct rt_i2c_bus_device *b = (struct rt_i2c_bus_device *)rt_device_find("i2c1");
++        if (b) { rt_device_open((rt_device_t)b, RT_DEVICE_FLAG_RDWR); }
++        rt_kprintf("DIAG HW I2C1 CR=%08X TCR=%08X SR=%08X DBR=%08X LCR=%08X WCR=%08X RCCR=%08X\n",
++                   (unsigned)hwp_i2c1->CR, (unsigned)hwp_i2c1->TCR, (unsigned)hwp_i2c1->SR,
++                   (unsigned)hwp_i2c1->DBR, (unsigned)hwp_i2c1->LCR, (unsigned)hwp_i2c1->WCR,
++                   (unsigned)hwp_i2c1->RCCR);
++    }
++    rt_kprintf("DIAG bus diag done\n");
++}
++#endif
++
++
+ /**
+  * @brief  Main program
+  * @param  None
+@@ -11,12 +274,27 @@
+  */
+ int main(void)
+ {
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[P0]"); }   /* main() 入口 */
++    bc_bus_diag();
++    bc_bus_diag2();
++    bc_aw_diag3();
++    bc_aw_diag4();
++    bc_hw_i2c_diag5();
++#endif
+     /* Output a message on console using printf function */
+     rt_kprintf("Hello world!\n");
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[P6]"); }   /* 首次 kprintf 返回后 */
++#endif
+ 
+     /* Infinite loop */
+     while (1)
+     {
++#ifdef BC601_EARLY_DEBUG
++        rt_kprintf("alive\n");
++        { extern void bc_early_mark(const char *); bc_early_mark("[P7]"); }   /* 心跳打印后 */
++#endif
+         // Delay for 1000 ms to yield CPU time to other threads
+         rt_thread_mdelay(1000);
+     }
+diff --git a/external/mbedtls_228/ports/src/tls_certificate.c b/external/mbedtls_228/ports/src/tls_certificate.c
+index 6b78d3d8..7f5eb950 100644
+--- a/external/mbedtls_228/ports/src/tls_certificate.c
++++ b/external/mbedtls_228/ports/src/tls_certificate.c
+@@ -40,6 +40,399 @@ const char mbedtls_root_certificate[] =
+ "JDGFoqgCWjBH4d1QB7wCCZAA62RjYJsWvIjJEubSfZGL+T0yjWW06XyxV3bqxbYo\r\n" \
+ "Ob8VZRzI9neWagqNdwvYkQsEjgfbKbYK7p2CNTUQ\r\n" \
+ "-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh\r\n" \
++"MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\r\n" \
++"d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBH\r\n" \
++"MjAeFw0xMzA4MDExMjAwMDBaFw0zODAxMTUxMjAwMDBaMGExCzAJBgNVBAYTAlVT\r\n" \
++"MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j\r\n" \
++"b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IEcyMIIBIjANBgkqhkiG\r\n" \
++"9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzfNNNx7a8myaJCtSnX/RrohCgiN9RlUyfuI\r\n" \
++"2/Ou8jqJkTx65qsGGmvPrC3oXgkkRLpimn7Wo6h+4FR1IAWsULecYxpsMNzaHxmx\r\n" \
++"1x7e/dfgy5SDN67sH0NO3Xss0r0upS/kqbitOtSZpLYl6ZtrAGCSYP9PIUkY92eQ\r\n" \
++"q2EGnI/yuum06ZIya7XzV+hdG82MHauVBJVJ8zUtluNJbd134/tJS7SsVQepj5Wz\r\n" \
++"tCO7TG1F8PapspUwtP1MVYwnSlcUfIKdzXOS0xZKBgyMUNGPHgm+F6HmIcr9g+UQ\r\n" \
++"vIOlCsRnKPZzFBQ9RnbDhxSJITRNrw9FDKZJobq7nMWxM4MphQIDAQABo0IwQDAP\r\n" \
++"BgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUTiJUIBiV\r\n" \
++"5uNu5g/6+rkS7QYXjzkwDQYJKoZIhvcNAQELBQADggEBAGBnKJRvDkhj6zHd6mcY\r\n" \
++"1Yl9PMWLSn/pvtsrF9+wX3N3KjITOYFnQoQj8kVnNeyIv/iPsGEMNKSuIEyExtv4\r\n" \
++"NeF22d+mQrvHRAiGfzZ0JFrabA0UWTW98kndth/Jsw1HKj2ZL7tcu7XUIOGZX1NG\r\n" \
++"Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91\r\n" \
++"8rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe\r\n" \
++"pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl\r\n" \
++"MrY=\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIEPjCCAyagAwIBAgIESlOMKDANBgkqhkiG9w0BAQsFADCBvjELMAkGA1UEBhMC\r\n" \
++"VVMxFjAUBgNVBAoTDUVudHJ1c3QsIEluYy4xKDAmBgNVBAsTH1NlZSB3d3cuZW50\r\n" \
++"cnVzdC5uZXQvbGVnYWwtdGVybXMxOTA3BgNVBAsTMChjKSAyMDA5IEVudHJ1c3Qs\r\n" \
++"IEluYy4gLSBmb3IgYXV0aG9yaXplZCB1c2Ugb25seTEyMDAGA1UEAxMpRW50cnVz\r\n" \
++"dCBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5IC0gRzIwHhcNMDkwNzA3MTcy\r\n" \
++"NTU0WhcNMzAxMjA3MTc1NTU0WjCBvjELMAkGA1UEBhMCVVMxFjAUBgNVBAoTDUVu\r\n" \
++"dHJ1c3QsIEluYy4xKDAmBgNVBAsTH1NlZSB3d3cuZW50cnVzdC5uZXQvbGVnYWwt\r\n" \
++"dGVybXMxOTA3BgNVBAsTMChjKSAyMDA5IEVudHJ1c3QsIEluYy4gLSBmb3IgYXV0\r\n" \
++"aG9yaXplZCB1c2Ugb25seTEyMDAGA1UEAxMpRW50cnVzdCBSb290IENlcnRpZmlj\r\n" \
++"YXRpb24gQXV0aG9yaXR5IC0gRzIwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEK\r\n" \
++"AoIBAQC6hLZy254Ma+KZ6TABp3bqMriVQRrJ2mFOWHLP/vaCeb9zYQYKpSfYs1/T\r\n" \
++"RU4cctZOMvJyig/3gxnQaoCAAEUesMfnmr8SVycco2gvCoe9amsOXmXzHHfV1IWN\r\n" \
++"cCG0szLni6LVhjkCsbjSR87kyUnEO6fe+1R9V77w6G7CebI6C1XiUJgWMhNcL3hW\r\n" \
++"wcKUs/Ja5CeanyTXxuzQmyWC48zCxEXFjJd6BmsqEZ+pCm5IO2/b1BEZQvePB7/1\r\n" \
++"U1+cPvQXLOZprE4yTGJ36rfo5bs0vBmLrpxR57d+tVOxMyLlbc9wPBr64ptntoP0\r\n" \
++"jaWvYkxN4FisZDQSA/i2jZRjJKRxAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAP\r\n" \
++"BgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRqciZ60B7vfec7aVHUbI2fkBJmqzAN\r\n" \
++"BgkqhkiG9w0BAQsFAAOCAQEAeZ8dlsa2eT8ijYfThwMEYGprmi5ZiXMRrEPR9RP/\r\n" \
++"jTkrwPK9T3CMqS/qF8QLVJ7UG5aYMzyorWKiAHarWWluBh1+xLlEjZivEtRh2woZ\r\n" \
++"Rkfz6/djwUAFQKXSt/S1mja/qYh2iARVBCuch38aNzx+LaUa2NSJXsq9rD1s2G2v\r\n" \
++"1fN2D807iDginWyTmsQ9v4IbZT+mD12q/OWyFcq1rca8PdCE6OoGcrBNOTJ4vz4R\r\n" \
++"nAuknZoh8/CbCzB428Hch0P+vGOaysXCHMnHjf87ElgI5rY97HosTvuDls4MPGmH\r\n" \
++"VHOkc8KT/1EQrBVUAdj8BbGJoX90g5pJ19xOe4pIb4tF9g==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIEuTCCA6GgAwIBAgIQQBrEZCGzEyEDDrvkEhrFHTANBgkqhkiG9w0BAQsFADCB\r\n" \
++"vTELMAkGA1UEBhMCVVMxFzAVBgNVBAoTDlZlcmlTaWduLCBJbmMuMR8wHQYDVQQL\r\n" \
++"ExZWZXJpU2lnbiBUcnVzdCBOZXR3b3JrMTowOAYDVQQLEzEoYykgMjAwOCBWZXJp\r\n" \
++"U2lnbiwgSW5jLiAtIEZvciBhdXRob3JpemVkIHVzZSBvbmx5MTgwNgYDVQQDEy9W\r\n" \
++"ZXJpU2lnbiBVbml2ZXJzYWwgUm9vdCBDZXJ0aWZpY2F0aW9uIEF1dGhvcml0eTAe\r\n" \
++"Fw0wODA0MDIwMDAwMDBaFw0zNzEyMDEyMzU5NTlaMIG9MQswCQYDVQQGEwJVUzEX\r\n" \
++"MBUGA1UEChMOVmVyaVNpZ24sIEluYy4xHzAdBgNVBAsTFlZlcmlTaWduIFRydXN0\r\n" \
++"IE5ldHdvcmsxOjA4BgNVBAsTMShjKSAyMDA4IFZlcmlTaWduLCBJbmMuIC0gRm9y\r\n" \
++"IGF1dGhvcml6ZWQgdXNlIG9ubHkxODA2BgNVBAMTL1ZlcmlTaWduIFVuaXZlcnNh\r\n" \
++"bCBSb290IENlcnRpZmljYXRpb24gQXV0aG9yaXR5MIIBIjANBgkqhkiG9w0BAQEF\r\n" \
++"AAOCAQ8AMIIBCgKCAQEAx2E3XrEBNNti1xWb/1hajCMj1mCOkdeQmIN65lgZOIzF\r\n" \
++"9uVkhbSicfvtvbnazU0AtMgtc6XHaXGVHzk8skQHnOgO+k1KxCHfKWGPMiJhgsWH\r\n" \
++"H26MfF8WIFFE0XBPV+rjHOPMee5Y2A7Cs0WTwCznmhcrewA3ekEzeOEz4vMQGn+H\r\n" \
++"LL729fdC4uW/h2KJXwBL38Xd5HVEMkE6HnFuacsLdUYI0crSK5XQz/u5QGtkjFdN\r\n" \
++"/BMReYTtXlT2NJ8IAfMQJQYXStrxHXpma5hgZqTZ79IugvHw7wnqRMkVauIDbjPT\r\n" \
++"rJ9VAMf2CGqUuV/c4DPxhGD5WycRtPwW8rtWaoAljQIDAQABo4GyMIGvMA8GA1Ud\r\n" \
++"EwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMG0GCCsGAQUFBwEMBGEwX6FdoFsw\r\n" \
++"WTBXMFUWCWltYWdlL2dpZjAhMB8wBwYFKw4DAhoEFI/l0xqGrI2Oa8PPgGrUSBgs\r\n" \
++"exkuMCUWI2h0dHA6Ly9sb2dvLnZlcmlzaWduLmNvbS92c2xvZ28uZ2lmMB0GA1Ud\r\n" \
++"DgQWBBS2d/ppSEefUxLVwuoHMnYH0ZcHGTANBgkqhkiG9w0BAQsFAAOCAQEASvj4\r\n" \
++"sAPmLGd75JR3Y8xuTPl9Dg3cyLk1uXBPY/ok+myDjEedO2Pzmvl2MpWRsXe8rJq+\r\n" \
++"seQxIcaBlVZaDrHC1LGmWazxY8u4TB1ZkErvkBYoH1quEPuBUDgMbMzxPcP1Y+Oz\r\n" \
++"4yHJJDnp/RVmRvQbEdBNc6N9Rvk97ahfYtTxP/jgdFcrGJ2BtMQo2pSXpXDrrB2+\r\n" \
++"BxHw1dvd5Yzw1TKwg+ZX4o+/vqGqvz0dtdQ46tewXDpPaj+PwGZsY6rp2aQW9IHR\r\n" \
++"lRQOfc2VNNnSj3BzgXucfr2YYdhFh5iQxeuGMMY1v/D/w1WIg0vvBZIGcfK4mJO3\r\n" \
++"7M2CYfE45k+XmCpajQ==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDVDCCAjygAwIBAgIDAjRWMA0GCSqGSIb3DQEBBQUAMEIxCzAJBgNVBAYTAlVT\r\n" \
++"MRYwFAYDVQQKEw1HZW9UcnVzdCBJbmMuMRswGQYDVQQDExJHZW9UcnVzdCBHbG9i\r\n" \
++"YWwgQ0EwHhcNMDIwNTIxMDQwMDAwWhcNMjIwNTIxMDQwMDAwWjBCMQswCQYDVQQG\r\n" \
++"EwJVUzEWMBQGA1UEChMNR2VvVHJ1c3QgSW5jLjEbMBkGA1UEAxMSR2VvVHJ1c3Qg\r\n" \
++"R2xvYmFsIENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2swYYzD9\r\n" \
++"9BcjGlZ+W988bDjkcbd4kdS8odhM+KhDtgPpTSEHCIjaWC9mOSm9BXiLnTjoBbdq\r\n" \
++"fnGk5sRgprDvgOSJKA+eJdbtg/OtppHHmMlCGDUUna2YRpIuT8rxh0PBFpVXLVDv\r\n" \
++"iS2Aelet8u5fa9IAjbkU+BQVNdnARqN7csiRv8lVK83Qlz6cJmTM386DGXHKTubU\r\n" \
++"1XupGc1V3sjs0l44U+VcT4wt/lAjNvxm5suOpDkZALeVAjmRCw7+OC7RHQWa9k0+\r\n" \
++"bw8HHa8sHo9gOeL6NlMTOdReJivbPagUvTLrGAMoUgRx5aszPeE4uwc2hGKceeoW\r\n" \
++"MPRfwCvocWvk+QIDAQABo1MwUTAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBTA\r\n" \
++"ephojYn7qwVkDBF9qn1luMrMTjAfBgNVHSMEGDAWgBTAephojYn7qwVkDBF9qn1l\r\n" \
++"uMrMTjANBgkqhkiG9w0BAQUFAAOCAQEANeMpauUvXVSOKVCUn5kaFOSPeCpilKIn\r\n" \
++"Z57QzxpeR+nBsqTP3UEaBU6bS+5Kb1VSsyShNwrrZHYqLizz/Tt1kL/6cdjHPTfS\r\n" \
++"tQWVYrmm3ok9Nns4d0iXrKYgjy6myQzCsplFAMfOEVEiIuCl6rYVSAlk6l5PdPcF\r\n" \
++"PseKUgzbFbS9bZvlxrFUaKnjaZC2mqUPuLk/IH2uSrW4nOQdtqvmlKXBx4Ot2/Un\r\n" \
++"hw4EbNX/3aBd7YdStysVAq45pmp06drE57xNNB6pXE0zX5IJL4hmXXeXxx12E6nV\r\n" \
++"5fEWCRE11azbJHFwLJhWC9kXtNHjUStedejV0NxPNO3CBWaAocvmMw==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDrzCCApegAwIBAgIQCDvgVpBCRrGhdWrJWZHHSjANBgkqhkiG9w0BAQUFADBh\r\n" \
++"MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\r\n" \
++"d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBD\r\n" \
++"QTAeFw0wNjExMTAwMDAwMDBaFw0zMTExMTAwMDAwMDBaMGExCzAJBgNVBAYTAlVT\r\n" \
++"MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j\r\n" \
++"b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IENBMIIBIjANBgkqhkiG\r\n" \
++"9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4jvhEXLeqKTTo1eqUKKPC3eQyaKl7hLOllsB\r\n" \
++"CSDMAZOnTjC3U/dDxGkAV53ijSLdhwZAAIEJzs4bg7/fzTtxRuLWZscFs3YnFo97\r\n" \
++"nh6Vfe63SKMI2tavegw5BmV/Sl0fvBf4q77uKNd0f3p4mVmFaG5cIzJLv07A6Fpt\r\n" \
++"43C/dxC//AH2hdmoRBBYMql1GNXRor5H4idq9Joz+EkIYIvUX7Q6hL+hqkpMfT7P\r\n" \
++"T19sdl6gSzeRntwi5m3OFBqOasv+zbMUZBfHWymeMr/y7vrTC0LUq7dBMtoM1O/4\r\n" \
++"gdW7jVg/tRvoSSiicNoxBN33shbyTApOB6jtSj1etX+jkMOvJwIDAQABo2MwYTAO\r\n" \
++"BgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUA95QNVbR\r\n" \
++"TLtm8KPiGxvDl7I90VUwHwYDVR0jBBgwFoAUA95QNVbRTLtm8KPiGxvDl7I90VUw\r\n" \
++"DQYJKoZIhvcNAQEFBQADggEBAMucN6pIExIK+t1EnE9SsPTfrgT1eXkIoyQY/Esr\r\n" \
++"hMAtudXH/vTBH1jLuG2cenTnmCmrEbXjcKChzUyImZOMkXDiqw8cvpOp/2PV5Adg\r\n" \
++"06O/nVsJ8dWO41P0jmP6P6fbtGbfYmbW0W5BjfIttep3Sp+dWOIrWcBAI+0tKIJF\r\n" \
++"PnlUkiaY4IBIqDfv8NZ5YBberOgOzW6sRBc4L0na4UU+Krk2U886UAb3LujEV0ls\r\n" \
++"YSEY1QSteDwsOoBrp+uvFRTp2InBuThs4pFsiv9kuXclVzDAGySj4dzp30d8tbQk\r\n" \
++"CAUw7C29C79Fv1C5qfPrmAESrciIxpg0X40KPMbp1ZWVbd4=\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIEIDCCAwigAwIBAgIQNE7VVyDV7exJ9C/ON9srbTANBgkqhkiG9w0BAQUFADCB\r\n" \
++"qTELMAkGA1UEBhMCVVMxFTATBgNVBAoTDHRoYXd0ZSwgSW5jLjEoMCYGA1UECxMf\r\n" \
++"Q2VydGlmaWNhdGlvbiBTZXJ2aWNlcyBEaXZpc2lvbjE4MDYGA1UECxMvKGMpIDIw\r\n" \
++"MDYgdGhhd3RlLCBJbmMuIC0gRm9yIGF1dGhvcml6ZWQgdXNlIG9ubHkxHzAdBgNV\r\n" \
++"BAMTFnRoYXd0ZSBQcmltYXJ5IFJvb3QgQ0EwHhcNMDYxMTE3MDAwMDAwWhcNMzYw\r\n" \
++"NzE2MjM1OTU5WjCBqTELMAkGA1UEBhMCVVMxFTATBgNVBAoTDHRoYXd0ZSwgSW5j\r\n" \
++"LjEoMCYGA1UECxMfQ2VydGlmaWNhdGlvbiBTZXJ2aWNlcyBEaXZpc2lvbjE4MDYG\r\n" \
++"A1UECxMvKGMpIDIwMDYgdGhhd3RlLCBJbmMuIC0gRm9yIGF1dGhvcml6ZWQgdXNl\r\n" \
++"IG9ubHkxHzAdBgNVBAMTFnRoYXd0ZSBQcmltYXJ5IFJvb3QgQ0EwggEiMA0GCSqG\r\n" \
++"SIb3DQEBAQUAA4IBDwAwggEKAoIBAQCsoPD7gFnUnMekz52hWXMJEEUMDSxuaPFs\r\n" \
++"W0hoSVk3/AszGcJ3f8wQLZU0HObrTQmnHNK4yZc2AreJ1CRfBsDMRJSUjQJib+ta\r\n" \
++"3RGNKJpchJAQeg29dGYvajig4tVUROsdB58Hum/u6f1OCyn1PoSgAfGcq/gcfomk\r\n" \
++"6KHYcWUNo1F77rzSImANuVud37r8UVsLr5iy6S7pBOhih94ryNdOwUxkHt3Ph1i6\r\n" \
++"Sk/KaAcdHJ1KxtUvkcx8cXIcxcBn6zL9yZJclNqFwJu/U30rCfSMnZEfl2pSy94J\r\n" \
++"NqR32HuHUETVPm4pafs5SSYeCaWAe0At6+gnhcn+Yf1+5nyXHdWdAgMBAAGjQjBA\r\n" \
++"MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMB0GA1UdDgQWBBR7W0XP\r\n" \
++"r87Lev0xkhpqtvNG61dIUDANBgkqhkiG9w0BAQUFAAOCAQEAeRHAS7ORtvzw6WfU\r\n" \
++"DW5FvlXok9LOAz/t2iWwHVfLHjp2oEzsUHboZHIMpKnxuIvW1oeEuzLlQRHAd9mz\r\n" \
++"YJ3rG9XRbkREqaYB7FViHXe4XI5ISXycO1cRrK1zN44veFyQaEfZYGDm/Ac9IiAX\r\n" \
++"xPcW6cTYcvnIc3zfFi8VqT79aie2oetaupgf1eNNZAqdE8hhuvU5HIe6uL17In/2\r\n" \
++"/qxAeeWsEG89jxt5dovEN7MhGITlNgDrYyCZuen+MwS7QcjBAvlEYyCegc5C09Y/\r\n" \
++"LHbTY5xZ3Y+m4Q6gLkH3LpVHz7z9M/P2C2F+fpErgUfCJzDupxBdN49cOSvkBPB7\r\n" \
++"jVaMaA==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDdTCCAl2gAwIBAgILBAAAAAABFUtaw5QwDQYJKoZIhvcNAQEFBQAwVzELMAkG\r\n" \
++"A1UEBhMCQkUxGTAXBgNVBAoTEEdsb2JhbFNpZ24gbnYtc2ExEDAOBgNVBAsTB1Jv\r\n" \
++"b3QgQ0ExGzAZBgNVBAMTEkdsb2JhbFNpZ24gUm9vdCBDQTAeFw05ODA5MDExMjAw\r\n" \
++"MDBaFw0yODAxMjgxMjAwMDBaMFcxCzAJBgNVBAYTAkJFMRkwFwYDVQQKExBHbG9i\r\n" \
++"YWxTaWduIG52LXNhMRAwDgYDVQQLEwdSb290IENBMRswGQYDVQQDExJHbG9iYWxT\r\n" \
++"aWduIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDaDuaZ\r\n" \
++"jc6j40+Kfvvxi4Mla+pIH/EqsLmVEQS98GPR4mdmzxzdzxtIK+6NiY6arymAZavp\r\n" \
++"xy0Sy6scTHAHoT0KMM0VjU/43dSMUBUc71DuxC73/OlS8pF94G3VNTCOXkNz8kHp\r\n" \
++"1Wrjsok6Vjk4bwY8iGlbKk3Fp1S4bInMm/k8yuX9ifUSPJJ4ltbcdG6TRGHRjcdG\r\n" \
++"snUOhugZitVtbNV4FpWi6cgKOOvyJBNPc1STE4U6G7weNLWLBYy5d4ux2x8gkasJ\r\n" \
++"U26Qzns3dLlwR5EiUWMWea6xrkEmCMgZK9FGqkjWZCrXgzT/LCrBbBlDSgeF59N8\r\n" \
++"9iFo7+ryUp9/k5DPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8E\r\n" \
++"BTADAQH/MB0GA1UdDgQWBBRge2YaRQ2XyolQL30EzTSo//z9SzANBgkqhkiG9w0B\r\n" \
++"AQUFAAOCAQEA1nPnfE920I2/7LqivjTFKDK1fPxsnCwrvQmeU79rXqoRSLblCKOz\r\n" \
++"yj1hTdNGCbM+w6DjY1Ub8rrvrTnhQ7k4o+YviiY776BQVvnGCv04zcQLcFGUl5gE\r\n" \
++"38NflNUVyRRBnMRddWQVDf9VMOyGj/8N7yy5Y0b2qvzfvGn9LhJIZJrglfCm7ymP\r\n" \
++"AbEVtQwdpf5pLGkkeB6zpxxxYu7KyJesF12KwvhHhm4qxFYxldBniYUr+WymXUad\r\n" \
++"DKqC5JlR3XC321Y9YeRq4VzW9v493kHMB65jUr9TU/Qr6cf9tveCX4XSQRjbgbME\r\n" \
++"HMUfpIBvFSDJ3gyICh3WZlXi/EjJKSZp4A==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIFtTCCBJ2gAwIBAgIRALyv6RiVCeYS+CUrdMA5h5IwDQYJKoZIhvcNAQELBQAw\r\n" \
++"fjELMAkGA1UEBhMCUEwxIjAgBgNVBAoTGVVuaXpldG8gVGVjaG5vbG9naWVzIFMu\r\n" \
++"QS4xJzAlBgNVBAsTHkNlcnR1bSBDZXJ0aWZpY2F0aW9uIEF1dGhvcml0eTEiMCAG\r\n" \
++"A1UEAxMZQ2VydHVtIFRydXN0ZWQgTmV0d29yayBDQTAeFw0yNDAxMDgxMTA1NDFa\r\n" \
++"Fw0yOTAxMDYxMTA1NDFaMD0xCzAJBgNVBAYTAkNOMREwDwYDVQQKDAhVbmlUcnVz\r\n" \
++"dDEbMBkGA1UEAwwSVUNBIEdsb2JhbCBHMiBSb290MIICIjANBgkqhkiG9w0BAQEF\r\n" \
++"AAOCAg8AMIICCgKCAgEAxeYrb3zvJgUno4Ek2m/LAfmZmqkywiKHYUGRO8vDaBsG\r\n" \
++"xUypK8FnFyIdK+35KYmToni9kmugow2ifsqTs6bRjDXVdfkX9s9FxeV67HeToI8j\r\n" \
++"rg4aA3++1NDtLnurRiNb/yzmVHqUwCoV8MmNsHo7JOHXaOIxPAYzRrZUEaalLyJU\r\n" \
++"KlgNAQLx+hVRZ2zA+te2G3/RVogvGjqNO7uCEeBHANBSh6v7hn4PJGtAnTRnvI3H\r\n" \
++"LYZveT6OqTwXS3+wmeOwcWDcC/Vkw85DvG1xudLeJ1uK6NjGruFZfc8oLTW4lVYa\r\n" \
++"8bJYS7cSN8h8s+1LgOGN+jIjtm+3SJUIsUROhYw6AlQgL9+/V087OpAh18EmNVQg\r\n" \
++"7Mc/R+zvWr9LesGtOxdQXGLYD0tK3Cv6brxzks3sx1DoQZbXqX5t2Okdj4q1uViS\r\n" \
++"ukqSKwxW/YDrCPBeKW4bHAyvj5OJrdu9o54hyokZ7N+1wxrrFv54NkzWbtA+FxyQ\r\n" \
++"F2smuvt6L78RHBgOLXMDj6DlNaBa4kx1HXHhOThTeEDMg5PXCp6dW4+K5OXgSORI\r\n" \
++"skfNTip1KnvyIvbJvgmRlld6iIis7nCs+dwp4wwcOxJORNanTrAmyPPZGpeRaOrv\r\n" \
++"jUYG0lZFWJo8DA+DuAUlwznPO6Q0ibd5Ei9Hxeepl2n8pndntd978XplFeRhVmUC\r\n" \
++"AwEAAaOCAW0wggFpMBIGA1UdEwEB/wQIMAYBAf8CAQEwHQYDVR0OBBYEFIHEjMz1\r\n" \
++"5DD/pQwIX4wVZyF0Ad/fMB8GA1UdIwQYMBaAFAh2zcsH/yT2xc3tu5C84oQ3RnX3\r\n" \
++"MA4GA1UdDwEB/wQEAwIBBjAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIw\r\n" \
++"YgYDVR0fBFswWTAroCmgJ4YlaHR0cDovL2NlcnR1bS5jcmwuc2hlY2EuY29tL2N0\r\n" \
++"bmNhLmNybDAqoCigJoYkaHR0cDovL3N1YmNhLmNybC5jZXJ0dW0ucGwvY3RuY2Eu\r\n" \
++"Y3JsMGsGCCsGAQUFBwEBBF8wXTAoBggrBgEFBQcwAYYcaHR0cDovL3N1YmNhLm9j\r\n" \
++"c3AtY2VydHVtLmNvbTAxBggrBgEFBQcwAoYlaHR0cDovL3JlcG9zaXRvcnkuY2Vy\r\n" \
++"dHVtLnBsL2N0bmNhLmNlcjATBgNVHSAEDDAKMAgGBmeBDAECATANBgkqhkiG9w0B\r\n" \
++"AQsFAAOCAQEAJYK4cXe5t8By0PNCgEdGhlK8PIeVqoFwYQvpg7iCABSmB+l/u9TK\r\n" \
++"3zYJpWSsdom5Gzw1UBCLcEnaH9A6iQqwsEg+RLOoUc8/wfnN9Ph+p4UEnrMmtEs0\r\n" \
++"vwSnb/VkUMwKyfrMBNS7Ixjx1bGancwteB7Y+YERhK+SjCTsqP3Zw17VxQbSjmxS\r\n" \
++"9PHYGnFwwHTAWOdpZoEsieMpG4+PKANbCmmxlwyV4KQv3JCvoDlUibmt7gGdB6DG\r\n" \
++"yh7G3lq2+MYfyuZSGwSdYiqg53KOaxoVEoaiaTBLGH/ca6EZfHloedTxplVI3rPW\r\n" \
++"YiVeLUkKXC4Hlduf+Pj+zAPueeMFqH4MfQ==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDQTCCAimgAwIBAgITBmyfz5m/jAo54vB4ikPmljZbyjANBgkqhkiG9w0BAQsF\r\n" \
++"ADA5MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6\r\n" \
++"b24gUm9vdCBDQSAxMB4XDTE1MDUyNjAwMDAwMFoXDTM4MDExNzAwMDAwMFowOTEL\r\n" \
++"MAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv\r\n" \
++"b3QgQ0EgMTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALJ4gHHKeNXj\r\n" \
++"ca9HgFB0fW7Y14h29Jlo91ghYPl0hAEvrAIthtOgQ3pOsqTQNroBvo3bSMgHFzZM\r\n" \
++"9O6II8c+6zf1tRn4SWiw3te5djgdYZ6k/oI2peVKVuRF4fn9tBb6dNqcmzU5L/qw\r\n" \
++"IFAGbHrQgLKm+a/sRxmPUDgH3KKHOVj4utWp+UhnMJbulHheb4mjUcAwhmahRWa6\r\n" \
++"VOujw5H5SNz/0egwLX0tdHA114gk957EWW67c4cX8jJGKLhD+rcdqsq08p8kDi1L\r\n" \
++"93FcXmn/6pUCyziKrlA4b9v7LWIbxcceVOF34GfID5yHI9Y/QCB/IIDEgEw+OyQm\r\n" \
++"jgSubJrIqg0CAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMC\r\n" \
++"AYYwHQYDVR0OBBYEFIQYzIU07LwMlJQuCFmcx7IQTgoIMA0GCSqGSIb3DQEBCwUA\r\n" \
++"A4IBAQCY8jdaQZChGsV2USggNiMOruYou6r4lK5IpDB/G/wkjUu0yKGX9rbxenDI\r\n" \
++"U5PMCCjjmCXPI6T53iHTfIUJrU6adTrCC2qJeHZERxhlbI1Bjjt/msv0tadQ1wUs\r\n" \
++"N+gDS63pYaACbvXy8MWy7Vu33PqUXHeeE6V/Uq2V8viTO96LXFvKWlJbYK8U90vv\r\n" \
++"o/ufQJVtMVT8QtPHRh8jrdkPSHCa2XV4cdFyQzR1bldZwgJcJmApzyMZFo6IQ6XU\r\n" \
++"5MsI+yMRQ+hDKXJioaldXgjUkK642M4UwtBV8ob2xJNDd2ZhwLnoQdeXeGADbkpy\r\n" \
++"rqXRfboQnoZsG4q5WTP468SQvvG5\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDDDCCAfSgAwIBAgIDAQAgMA0GCSqGSIb3DQEBBQUAMD4xCzAJBgNVBAYTAlBM\r\n" \
++"MRswGQYDVQQKExJVbml6ZXRvIFNwLiB6IG8uby4xEjAQBgNVBAMTCUNlcnR1bSBD\r\n" \
++"QTAeFw0wMjA2MTExMDQ2MzlaFw0yNzA2MTExMDQ2MzlaMD4xCzAJBgNVBAYTAlBM\r\n" \
++"MRswGQYDVQQKExJVbml6ZXRvIFNwLiB6IG8uby4xEjAQBgNVBAMTCUNlcnR1bSBD\r\n" \
++"QTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAM6xwS7TT3zNJc4YPk/E\r\n" \
++"jG+AanPIW1H4m9LcuwBcsaD8dQPugfCI7iNS6eYVM42sLQnFdvkrOYCJ5JdLkKWo\r\n" \
++"ePhzQ3ukYbDYWMzhbGZ+nPMJXlVjhNWo7/OxLjBos8Q82KxujZlakE403Daaj4GI\r\n" \
++"ULdtlkIJ89eVgw1BS7Bqa/j8D35in2fE7SZfECYPCE/wpFcozo+47UX2bu4lXapu\r\n" \
++"Ob7kky/ZR6By6/qmW6/KUz/iDsaWVhFu9+lmqSbYf5VT7QqFiLpPKaVCjF62/IUg\r\n" \
++"AKpoC6EahQGcxEZjgoi2IrHu/qpGWX7PNSzVttpd90gzFFS269lvzs2I1qsb2pY7\r\n" \
++"HVkCAwEAAaMTMBEwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQUFAAOCAQEA\r\n" \
++"uI3O7+cUus/usESSbLQ5PqKEbq24IXfS1HeCh+YgQYHu4vgRt2PRFze+GXYkHAQa\r\n" \
++"TOs9qmdvLdTN/mUxcMUbpgIKumB7bVjCmkn+YzILa+M6wKyrO7Do0wlRjBCDxjTg\r\n" \
++"xSvgGrZgFCdsMneMvLJymM/NzD+5yCRCFNZX/OYmQ6kd5YCQzgNUKD73P9P4Te1q\r\n" \
++"CjqTE5s7FCMTY5w/0YcneeVMUeMBrYVdGjux1XMQpNPyvG5k9VpWkKjHDkx0Dy5x\r\n" \
++"O/fIR/RpbxXyEV6DHpx8Uq79AtoSqFlnGNu8cN2bsWntgM6JQEhqDjXKKWYVIZQs\r\n" \
++"6GAqm4VKQPNriiTsBhYscw==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDxTCCAq2gAwIBAgIBADANBgkqhkiG9w0BAQsFADCBgzELMAkGA1UEBhMCVVMx\r\n" \
++"EDAOBgNVBAgTB0FyaXpvbmExEzARBgNVBAcTClNjb3R0c2RhbGUxGjAYBgNVBAoT\r\n" \
++"EUdvRGFkZHkuY29tLCBJbmMuMTEwLwYDVQQDEyhHbyBEYWRkeSBSb290IENlcnRp\r\n" \
++"ZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTA5MDkwMTAwMDAwMFoXDTM3MTIzMTIz\r\n" \
++"NTk1OVowgYMxCzAJBgNVBAYTAlVTMRAwDgYDVQQIEwdBcml6b25hMRMwEQYDVQQH\r\n" \
++"EwpTY290dHNkYWxlMRowGAYDVQQKExFHb0RhZGR5LmNvbSwgSW5jLjExMC8GA1UE\r\n" \
++"AxMoR28gRGFkZHkgUm9vdCBDZXJ0aWZpY2F0ZSBBdXRob3JpdHkgLSBHMjCCASIw\r\n" \
++"DQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAL9xYgjx+lk09xvJGKP3gElY6SKD\r\n" \
++"E6bFIEMBO4Tx5oVJnyfq9oQbTqC023CYxzIBsQU+B07u9PpPL1kwIuerGVZr4oAH\r\n" \
++"/PMWdYA5UXvl+TW2dE6pjYIT5LY/qQOD+qK+ihVqf94Lw7YZFAXK6sOoBJQ7Rnwy\r\n" \
++"DfMAZiLIjWltNowRGLfTshxgtDj6AozO091GB94KPutdfMh8+7ArU6SSYmlRJQVh\r\n" \
++"GkSBjCypQ5Yj36w6gZoOKcUcqeldHraenjAKOc7xiID7S13MMuyFYkMlNAJWJwGR\r\n" \
++"tDtwKj9useiciAF9n9T521NtYJ2/LOdYq7hfRvzOxBsDPAnrSTFcaUaz4EcCAwEA\r\n" \
++"AaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYE\r\n" \
++"FDqahQcQZyi27/a9BUFuIMGU2g/eMA0GCSqGSIb3DQEBCwUAA4IBAQCZ21151fmX\r\n" \
++"WWcDYfF+OwYxdS2hII5PZYe096acvNjpL9DbWu7PdIxztDhC2gV7+AJ1uP2lsdeu\r\n" \
++"9tfeE8tTEH6KRtGX+rcuKxGrkLAngPnon1rpN5+r5N9ss4UXnT3ZJE95kTXWXwTr\r\n" \
++"gIOrmgIttRD02JDHBHNA7XIloKmf7J6raBKZV8aPEjoJpL1E/QYVN8Gb5DKj7Tjo\r\n" \
++"2GTzLH4U/ALqn83/B2gX2yKQOC16jdFU8WnjXzPKej17CuPKf1855eJ1usV2GDPO\r\n" \
++"LPAvTK33sefOT6jEm0pUBsV/fdUID+Ic/n4XuKxe9tQWskMJDE32p2u0mYRlynqI\r\n" \
++"4uJEvlz36hz1\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIE0zCCA7ugAwIBAgIQGNrRniZ96LtKIVjNzGs7SjANBgkqhkiG9w0BAQUFADCB\r\n" \
++"yjELMAkGA1UEBhMCVVMxFzAVBgNVBAoTDlZlcmlTaWduLCBJbmMuMR8wHQYDVQQL\r\n" \
++"ExZWZXJpU2lnbiBUcnVzdCBOZXR3b3JrMTowOAYDVQQLEzEoYykgMjAwNiBWZXJp\r\n" \
++"U2lnbiwgSW5jLiAtIEZvciBhdXRob3JpemVkIHVzZSBvbmx5MUUwQwYDVQQDEzxW\r\n" \
++"ZXJpU2lnbiBDbGFzcyAzIFB1YmxpYyBQcmltYXJ5IENlcnRpZmljYXRpb24gQXV0\r\n" \
++"aG9yaXR5IC0gRzUwHhcNMDYxMTA4MDAwMDAwWhcNMzYwNzE2MjM1OTU5WjCByjEL\r\n" \
++"MAkGA1UEBhMCVVMxFzAVBgNVBAoTDlZlcmlTaWduLCBJbmMuMR8wHQYDVQQLExZW\r\n" \
++"ZXJpU2lnbiBUcnVzdCBOZXR3b3JrMTowOAYDVQQLEzEoYykgMjAwNiBWZXJpU2ln\r\n" \
++"biwgSW5jLiAtIEZvciBhdXRob3JpemVkIHVzZSBvbmx5MUUwQwYDVQQDEzxWZXJp\r\n" \
++"U2lnbiBDbGFzcyAzIFB1YmxpYyBQcmltYXJ5IENlcnRpZmljYXRpb24gQXV0aG9y\r\n" \
++"aXR5IC0gRzUwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCvJAgIKXo1\r\n" \
++"nmAMqudLO07cfLw8RRy7K+D+KQL5VwijZIUVJ/XxrcgxiV0i6CqqpkKzj/i5Vbex\r\n" \
++"t0uz/o9+B1fs70PbZmIVYc9gDaTY3vjgw2IIPVQT60nKWVSFJuUrjxuf6/WhkcIz\r\n" \
++"SdhDY2pSS9KP6HBRTdGJaXvHcPaz3BJ023tdS1bTlr8Vd6Gw9KIl8q8ckmcY5fQG\r\n" \
++"BO+QueQA5N06tRn/Arr0PO7gi+s3i+z016zy9vA9r911kTMZHRxAy3QkGSGT2RT+\r\n" \
++"rCpSx4/VBEnkjWNHiDxpg8v+R70rfk/Fla4OndTRQ8Bnc+MUCH7lP59zuDMKz10/\r\n" \
++"NIeWiu5T6CUVAgMBAAGjgbIwga8wDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8E\r\n" \
++"BAMCAQYwbQYIKwYBBQUHAQwEYTBfoV2gWzBZMFcwVRYJaW1hZ2UvZ2lmMCEwHzAH\r\n" \
++"BgUrDgMCGgQUj+XTGoasjY5rw8+AatRIGCx7GS4wJRYjaHR0cDovL2xvZ28udmVy\r\n" \
++"aXNpZ24uY29tL3ZzbG9nby5naWYwHQYDVR0OBBYEFH/TZafC3ey78DAJ80M5+gKv\r\n" \
++"MzEzMA0GCSqGSIb3DQEBBQUAA4IBAQCTJEowX2LP2BqYLz3q3JktvXf2pXkiOOzE\r\n" \
++"p6B4Eq1iDkVwZMXnl2YtmAl+X6/WzChl8gGqCBpH3vn5fJJaCGkgDdk+bW48DW7Y\r\n" \
++"5gaRQBi5+MHt39tBquCWIMnNZBU4gcmU7qKEKQsTb47bDN0lAtukixlE0kF6BWlK\r\n" \
++"WE9gyn6CagsCqiUXObXbf+eEZSqVir2G3l6BFoMtEMze/aiCKm0oHw0LxOXnGiYZ\r\n" \
++"4fQRbxC1lfznQgUy286dUV4otp6F01vvpX1FQHKOtw5rDgb7MzVIcbidJ4vEZV8N\r\n" \
++"hnacRHr2lVz2XTIIM6RUthg/aFzyQkqFOFSDX9HoLPKsEdao7WNq\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDSjCCAjKgAwIBAgIQRK+wgNajJ7qJMDmGLvhAazANBgkqhkiG9w0BAQUFADA/\r\n" \
++"MSQwIgYDVQQKExtEaWdpdGFsIFNpZ25hdHVyZSBUcnVzdCBDby4xFzAVBgNVBAMT\r\n" \
++"DkRTVCBSb290IENBIFgzMB4XDTAwMDkzMDIxMTIxOVoXDTIxMDkzMDE0MDExNVow\r\n" \
++"PzEkMCIGA1UEChMbRGlnaXRhbCBTaWduYXR1cmUgVHJ1c3QgQ28uMRcwFQYDVQQD\r\n" \
++"Ew5EU1QgUm9vdCBDQSBYMzCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEB\r\n" \
++"AN+v6ZdQCINXtMxiZfaQguzH0yxrMMpb7NnDfcdAwRgUi+DoM3ZJKuM/IUmTrE4O\r\n" \
++"rz5Iy2Xu/NMhD2XSKtkyj4zl93ewEnu1lcCJo6m67XMuegwGMoOifooUMM0RoOEq\r\n" \
++"OLl5CjH9UL2AZd+3UWODyOKIYepLYYHsUmu5ouJLGiifSKOeDNoJjj4XLh7dIN9b\r\n" \
++"xiqKqy69cK3FCxolkHRyxXtqqzTWMIn/5WgTe1QLyNau7Fqckh49ZLOMxt+/yUFw\r\n" \
++"7BZy1SbsOFU5Q9D8/RhcQPGX69Wam40dutolucbY38EVAjqr2m7xPi71XAicPNaD\r\n" \
++"aeQQmxkqtilX4+U9m5/wAl0CAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNV\r\n" \
++"HQ8BAf8EBAMCAQYwHQYDVR0OBBYEFMSnsaR7LHH62+FLkHX/xBVghYkQMA0GCSqG\r\n" \
++"SIb3DQEBBQUAA4IBAQCjGiybFwBcqR7uKGY3Or+Dxz9LwwmglSBd49lZRNI+DT69\r\n" \
++"ikugdB/OEIKcdBodfpga3csTS7MgROSR6cz8faXbauX+5v3gTt23ADq1cEmv8uXr\r\n" \
++"AvHRAosZy5Q6XkjEGB5YGV8eAlrwDPGxrancWYaLbumR9YbK+rlmM6pZW87ipxZz\r\n" \
++"R8srzJmwN0jP41ZL9c8PDHIyh8bwRLtTcm1D9SZImlJnt1ir/md2cXjbDaJWFBM5\r\n" \
++"JDGFoqgCWjBH4d1QB7wCCZAA62RjYJsWvIjJEubSfZGL+T0yjWW06XyxV3bqxbYo\r\n" \
++"Ob8VZRzI9neWagqNdwvYkQsEjgfbKbYK7p2CNTUQ\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIF2DCCA8CgAwIBAgIQTKr5yttjb+Af907YWwOGnTANBgkqhkiG9w0BAQwFADCB\r\n" \
++"hTELMAkGA1UEBhMCR0IxGzAZBgNVBAgTEkdyZWF0ZXIgTWFuY2hlc3RlcjEQMA4G\r\n" \
++"A1UEBxMHU2FsZm9yZDEaMBgGA1UEChMRQ09NT0RPIENBIExpbWl0ZWQxKzApBgNV\r\n" \
++"BAMTIkNPTU9ETyBSU0EgQ2VydGlmaWNhdGlvbiBBdXRob3JpdHkwHhcNMTAwMTE5\r\n" \
++"MDAwMDAwWhcNMzgwMTE4MjM1OTU5WjCBhTELMAkGA1UEBhMCR0IxGzAZBgNVBAgT\r\n" \
++"EkdyZWF0ZXIgTWFuY2hlc3RlcjEQMA4GA1UEBxMHU2FsZm9yZDEaMBgGA1UEChMR\r\n" \
++"Q09NT0RPIENBIExpbWl0ZWQxKzApBgNVBAMTIkNPTU9ETyBSU0EgQ2VydGlmaWNh\r\n" \
++"dGlvbiBBdXRob3JpdHkwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQCR\r\n" \
++"6FSS0gpWsawNJN3Fz0RndJkrN6N9I3AAcbxT38T6KhKPS38QVr2fcHK3YX/JSw8X\r\n" \
++"pz3jsARh7v8Rl8f0hj4K+j5c+ZPmNHrZFGvnnLOFoIJ6dq9xkNfs/Q36nGz637CC\r\n" \
++"9BR++b7Epi9Pf5l/tfxnQ3K9DADWietrLNPtj5gcFKt+5eNu/Nio5JIk2kNrYrhV\r\n" \
++"/erBvGy2i/MOjZrkm2xpmfh4SDBF1a3hDTxFYPwyllEnvGfDyi62a+pGx8cgoLEf\r\n" \
++"Zd5ICLqkTqnyg0Y3hOvozIFIQ2dOciqbXL1MGyiKXCJ7tKuY2e7gUYPDCUZObT6Z\r\n" \
++"+pUX2nwzV0E8jVHtC7ZcryxjGt9XyD+86V3Em69FmeKjWiS0uqlWPc9vqv9JWL7w\r\n" \
++"qP/0uK3pN/u6uPQLOvnoQ0IeidiEyxPx2bvhiWC4jChWrBQdnArncevPDt09qZah\r\n" \
++"SL0896+1DSJMwBGB7FY79tOi4lu3sgQiUpWAk2nojkxl8ZEDLXB0AuqLZxUpaVIC\r\n" \
++"u9ffUGpVRr+goyhhf3DQw6KqLCGqR84onAZFdr+CGCe01a60y1Dma/RMhnEw6abf\r\n" \
++"Fobg2P9A3fvQQoh/ozM6LlweQRGBY84YcWsr7KaKtzFcOmpH4MN5WdYgGq/yapiq\r\n" \
++"crxXStJLnbsQ/LBMQeXtHT1eKJ2czL+zUdqnR+WEUwIDAQABo0IwQDAdBgNVHQ4E\r\n" \
++"FgQUu69+Aj36pvE8hI6t7jiY7NkyMtQwDgYDVR0PAQH/BAQDAgEGMA8GA1UdEwEB\r\n" \
++"/wQFMAMBAf8wDQYJKoZIhvcNAQEMBQADggIBAArx1UaEt65Ru2yyTUEUAJNMnMvl\r\n" \
++"wFTPoCWOAvn9sKIN9SCYPBMtrFaisNZ+EZLpLrqeLppysb0ZRGxhNaKatBYSaVqM\r\n" \
++"4dc+pBroLwP0rmEdEBsqpIt6xf4FpuHA1sj+nq6PK7o9mfjYcwlYRm6mnPTXJ9OV\r\n" \
++"2jeDchzTc+CiR5kDOF3VSXkAKRzH7JsgHAckaVd4sjn8OoSgtZx8jb8uk2Intzna\r\n" \
++"FxiuvTwJaP+EmzzV1gsD41eeFPfR60/IvYcjt7ZJQ3mFXLrrkguhxuhoqEwWsRqZ\r\n" \
++"CuhTLJK7oQkYdQxlqHvLI7cawiiFwxv/0Cti76R7CZGYZ4wUAc1oBmpjIXUDgIiK\r\n" \
++"boHGhfKppC3n9KUkEEeDys30jXlYsQab5xoq2Z0B15R97QNKyvDb6KkBPvVWmcke\r\n" \
++"jkk9u+UJueBPSZI9FoJAzMxZxuY67RIuaTxslbH9qh17f4a+Hg4yRvv7E491f0yL\r\n" \
++"S0Zj/gA0QHDBw7mh3aZw4gSzQbzpgJHqZJx64SIDqZxubw5lT2yHh17zbqD5daWb\r\n" \
++"QOhTsiedSrnAdyGN/4fy3ryM7xfft0kL0fJuMAsaDk527RH89elWsn2/x20Kk4yl\r\n" \
++"0MC2Hb46TpSi125sC8KKfPog88Tk5c0NqMuRkrF8hey1FGlmDoLnzc7ILaZRfyHB\r\n" \
++"NVOFBkpdn627G190\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIDrzCCApegAwIBAgIQCDvgVpBCRrGhdWrJWZHHSjANBgkqhkiG9w0BAQUFADBh\r\n" \
++"MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\r\n" \
++"d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBD\r\n" \
++"QTAeFw0wNjExMTAwMDAwMDBaFw0zMTExMTAwMDAwMDBaMGExCzAJBgNVBAYTAlVT\r\n" \
++"MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j\r\n" \
++"b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IENBMIIBIjANBgkqhkiG\r\n" \
++"9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4jvhEXLeqKTTo1eqUKKPC3eQyaKl7hLOllsB\r\n" \
++"CSDMAZOnTjC3U/dDxGkAV53ijSLdhwZAAIEJzs4bg7/fzTtxRuLWZscFs3YnFo97\r\n" \
++"nh6Vfe63SKMI2tavegw5BmV/Sl0fvBf4q77uKNd0f3p4mVmFaG5cIzJLv07A6Fpt\r\n" \
++"43C/dxC//AH2hdmoRBBYMql1GNXRor5H4idq9Joz+EkIYIvUX7Q6hL+hqkpMfT7P\r\n" \
++"T19sdl6gSzeRntwi5m3OFBqOasv+zbMUZBfHWymeMr/y7vrTC0LUq7dBMtoM1O/4\r\n" \
++"gdW7jVg/tRvoSSiicNoxBN33shbyTApOB6jtSj1etX+jkMOvJwIDAQABo2MwYTAO\r\n" \
++"BgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUA95QNVbR\r\n" \
++"TLtm8KPiGxvDl7I90VUwHwYDVR0jBBgwFoAUA95QNVbRTLtm8KPiGxvDl7I90VUw\r\n" \
++"DQYJKoZIhvcNAQEFBQADggEBAMucN6pIExIK+t1EnE9SsPTfrgT1eXkIoyQY/Esr\r\n" \
++"hMAtudXH/vTBH1jLuG2cenTnmCmrEbXjcKChzUyImZOMkXDiqw8cvpOp/2PV5Adg\r\n" \
++"06O/nVsJ8dWO41P0jmP6P6fbtGbfYmbW0W5BjfIttep3Sp+dWOIrWcBAI+0tKIJF\r\n" \
++"PnlUkiaY4IBIqDfv8NZ5YBberOgOzW6sRBc4L0na4UU+Krk2U886UAb3LujEV0ls\r\n" \
++"YSEY1QSteDwsOoBrp+uvFRTp2InBuThs4pFsiv9kuXclVzDAGySj4dzp30d8tbQk\r\n" \
++"CAUw7C29C79Fv1C5qfPrmAESrciIxpg0X40KPMbp1ZWVbd4=\r\n" \
++"-----END CERTIFICATE-----\r\n" \
++"-----BEGIN CERTIFICATE-----\r\n" \
++"MIIFRjCCAy6gAwIBAgIQXd+x2lqj7V2+WmUgZQOQ7zANBgkqhkiG9w0BAQsFADA9\r\n" \
++"MQswCQYDVQQGEwJDTjERMA8GA1UECgwIVW5pVHJ1c3QxGzAZBgNVBAMMElVDQSBH\r\n" \
++"bG9iYWwgRzIgUm9vdDAeFw0xNjAzMTEwMDAwMDBaFw00MDEyMzEwMDAwMDBaMD0x\r\n" \
++"CzAJBgNVBAYTAkNOMREwDwYDVQQKDAhVbmlUcnVzdDEbMBkGA1UEAwwSVUNBIEds\r\n" \
++"b2JhbCBHMiBSb290MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAxeYr\r\n" \
++"b3zvJgUno4Ek2m/LAfmZmqkywiKHYUGRO8vDaBsGxUypK8FnFyIdK+35KYmToni9\r\n" \
++"kmugow2ifsqTs6bRjDXVdfkX9s9FxeV67HeToI8jrg4aA3++1NDtLnurRiNb/yzm\r\n" \
++"VHqUwCoV8MmNsHo7JOHXaOIxPAYzRrZUEaalLyJUKlgNAQLx+hVRZ2zA+te2G3/R\r\n" \
++"VogvGjqNO7uCEeBHANBSh6v7hn4PJGtAnTRnvI3HLYZveT6OqTwXS3+wmeOwcWDc\r\n" \
++"C/Vkw85DvG1xudLeJ1uK6NjGruFZfc8oLTW4lVYa8bJYS7cSN8h8s+1LgOGN+jIj\r\n" \
++"tm+3SJUIsUROhYw6AlQgL9+/V087OpAh18EmNVQg7Mc/R+zvWr9LesGtOxdQXGLY\r\n" \
++"D0tK3Cv6brxzks3sx1DoQZbXqX5t2Okdj4q1uViSukqSKwxW/YDrCPBeKW4bHAyv\r\n" \
++"j5OJrdu9o54hyokZ7N+1wxrrFv54NkzWbtA+FxyQF2smuvt6L78RHBgOLXMDj6Dl\r\n" \
++"NaBa4kx1HXHhOThTeEDMg5PXCp6dW4+K5OXgSORIskfNTip1KnvyIvbJvgmRlld6\r\n" \
++"iIis7nCs+dwp4wwcOxJORNanTrAmyPPZGpeRaOrvjUYG0lZFWJo8DA+DuAUlwznP\r\n" \
++"O6Q0ibd5Ei9Hxeepl2n8pndntd978XplFeRhVmUCAwEAAaNCMEAwDgYDVR0PAQH/\r\n" \
++"BAQDAgEGMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFIHEjMz15DD/pQwIX4wV\r\n" \
++"ZyF0Ad/fMA0GCSqGSIb3DQEBCwUAA4ICAQATZSL1jiutROTL/7lo5sOASD0Ee/oj\r\n" \
++"L3rtNtqyzm325p7lX1iPyzcyochltq44PTUbPrw7tgTQvPlJ9Zv3hcU2tsu8+Mg5\r\n" \
++"1eRfB70VVJd0ysrtT7q6ZHafgbiERUlMjW+i67HM0cOU2kTC5uLqGOiiHycFutfl\r\n" \
++"1qnN3e92mI0ADs0b+gO3joBYDic/UvuUospeZcnWhNq5NXHzJsBPd+aBJ9J3O5oU\r\n" \
++"b3n09tDh05S60FdRvScFDcH9yBIw7m+NESsIndTUv4BFFJqIRNow6rSn4+7vW4LV\r\n" \
++"PtateJLbXDzz2K36uGt/xDYotgIVilQsnLAXc47QN6MUPJiVAAwpBVueSUmxX8fj\r\n" \
++"y88nZY41F7dXyDDZQVu5FLbowg+UMaeUmMxq67XhJ/UQqAHojhJi6IjMtX9Gl8Cb\r\n" \
++"EGY4GjZGXyJoPd/JxhMnq1MGrKI8hgZlb7F+sSlEmqO6SWkoaY/X5V+tBIZkbxqg\r\n" \
++"DMUIYs6Ao9Dz7GjevjPHF1t/gMRMTLGmhIrDO7gJzRSBuhjjVFc2/tsvfEehOjPI\r\n" \
++"+Vg7RE+xygKJBJYoaMVLuCaJu9YzL1DV/pqJuhgyklTGW+Cd+V7lDSKb9triyCGy\r\n" \
++"YiGqhkCyLmTTX8jjfhFnRR8F/uOi77Oos/N9j/gMHyIfLXC0uAE0djAA5SN4p1bX\r\n" \
++"UB+K+wb1whnw0A==\r\n" \
++"-----END CERTIFICATE-----\r\n" \
+ 
+ ;
+ 
+diff --git a/middleware/bluetooth b/middleware/bluetooth
+index 5da62946..9dac34e4 160000
+--- a/middleware/bluetooth
++++ b/middleware/bluetooth
+@@ -1 +1 @@
+-Subproject commit 5da629469eabe6ddb90ecfa11d6b244630bdcc20
++Subproject commit 9dac34e4e78de4323cb50fb61110b0d28bb0c037
+diff --git a/middleware/lvgl/lv_conf_sifli.h b/middleware/lvgl/lv_conf_sifli.h
+index a6c8cf17..3266f8d9 100644
+--- a/middleware/lvgl/lv_conf_sifli.h
++++ b/middleware/lvgl/lv_conf_sifli.h
+@@ -95,7 +95,9 @@
+     #elif (defined(SF32LB55X)||defined(SF32LB56X)||defined(SF32LB58X))
+         #define FT_BPP    4
+     #else
+-        #define FT_BPP    2
++        /* BC601: SF32LB52X 面板支持 16 灰阶(A4)，把默认从 A2(4 级) 提升到 A4(16 级)，
++         * 解决字体边缘锯齿。A4 与 16 灰波形完美匹配，不浪费带宽。 */
++        #define FT_BPP    4
+     #endif
+ 
+     #ifdef LVGL_V9
+diff --git a/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c b/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c
+index 77b82a7a..b197ec0e 100644
+--- a/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c
++++ b/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c
+@@ -1078,6 +1078,121 @@ int dhara_devs_init(void)
+     return 0;
+ }
+ INIT_COMPONENT_EXPORT(dhara_devs_init);
++
++/* ---- USB MSC block view of the elm-dhara volume ----
++ * raw NAND 上是 dhara 日志而非 FAT，MSC 直接读 raw 盘必然失败；
++ * 这里用与 elm FAT 同一个 dhara map 实例导出 512e 块设备（Windows 兼容），
++ * 页内偏移用 bounce 缓冲翻译。USB 存储模式期间 elm 已卸载，无并发。 */
++static rt_err_t _elmblk_control(rt_device_t dev, int cmd, void *args)
++{
++    dhara_dev_t *d = &dhara_devs[0];
++    (void)dev;
++    if (!d->initialized) return -RT_ERROR;
++    if (cmd == RT_DEVICE_CTRL_BLK_GETGEOME)
++    {
++        struct rt_device_blk_geometry *g = (struct rt_device_blk_geometry *)args;
++        rt_uint32_t ss = (1u << d->nand.log2_page_size);
++        g->bytes_per_sector = 512;
++        g->sector_count = dhara_map_capacity(&d->map) * (ss / 512);
++        g->block_size = 512;
++        return RT_EOK;
++    }
++    if (cmd == RT_DEVICE_CTRL_BLK_SYNC)
++    {
++        dhara_error_t err = DHARA_E_NONE;
++        return dhara_map_sync(&d->map, &err) ? -RT_EIO : RT_EOK;
++    }
++    return -RT_EINVAL;
++}
++
++/* P0-1 修：MSC 反弹缓冲必须独立于 dhara 内部 scratch（page_buffer）。
++ * dhara_map_write→push_meta 每次写后覆盖 page_buffer，若复用做数据缓冲，
++ * 同页多扇区写会把元数据垃圾 prog 回 NAND，静默损坏 FAT。 */
++static uint8_t *_elmblk_bounce;
++static rt_uint32_t _elmblk_bounce_size;
++static uint8_t *_elmblk_buf(rt_uint32_t ss)
++{
++    if (_elmblk_bounce && _elmblk_bounce_size == ss) return _elmblk_bounce;
++    if (_elmblk_bounce) rt_free(_elmblk_bounce);
++    _elmblk_bounce = (uint8_t *)rt_malloc(ss);
++    _elmblk_bounce_size = _elmblk_bounce ? ss : 0;
++    return _elmblk_bounce;
++}
++
++static rt_size_t _elmblk_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_size_t count)
++{
++    dhara_dev_t *d = &dhara_devs[0];
++    rt_size_t i;
++    rt_uint32_t ss, spp;
++    long cached = -1;
++    dhara_error_t err;
++    uint8_t *pb;
++    (void)dev;
++    if (!d->initialized) return 0;
++    ss = (1u << d->nand.log2_page_size);
++    pb = _elmblk_buf(ss);
++    if (!pb) return 0;
++    spp = ss / 512;
++    for (i = 0; i < count; i++)
++    {
++        rt_off_t lba = pos + (rt_off_t)i;
++        long page = (long)(lba / spp);
++        rt_uint32_t off = (rt_uint32_t)(lba % spp) * 512;
++        if (page != cached)
++        {
++            if (dhara_map_read(&d->map, (dhara_sector_t)page, pb, &err))
++                break;
++            cached = page;
++        }
++        rt_memcpy((uint8_t *)buffer + i * 512, pb + off, 512);
++    }
++    return i;
++}
++
++static rt_size_t _elmblk_write(rt_device_t dev, rt_off_t pos, const void *buffer, rt_size_t count)
++{
++    dhara_dev_t *d = &dhara_devs[0];
++    rt_size_t i;
++    rt_uint32_t ss, spp;
++    long cached = -1;
++    dhara_error_t err;
++    uint8_t *pb;
++    (void)dev;
++    if (!d->initialized) return 0;
++    ss = (1u << d->nand.log2_page_size);
++    pb = _elmblk_buf(ss);
++    if (!pb) return 0;
++    spp = ss / 512;
++    for (i = 0; i < count; i++)
++    {
++        rt_off_t lba = pos + (rt_off_t)i;
++        long page = (long)(lba / spp);
++        rt_uint32_t off = (rt_uint32_t)(lba % spp) * 512;
++        if (page != cached)
++        {
++            if (dhara_map_read(&d->map, (dhara_sector_t)page, pb, &err))
++                break;
++            cached = page;
++        }
++        rt_memcpy(pb + off, (const uint8_t *)buffer + i * 512, 512);
++        if (dhara_map_write(&d->map, (dhara_sector_t)page, pb, &err))
++            break;
++    }
++    return i;
++}
++
++static struct rt_device _elmblk_dev;
++static int dfs_elm_dhara_blk_register(void)
++{
++    rt_memset(&_elmblk_dev, 0, sizeof(_elmblk_dev));
++    _elmblk_dev.type = RT_Device_Class_Block;
++    _elmblk_dev.read = _elmblk_read;
++    _elmblk_dev.write = _elmblk_write;
++    _elmblk_dev.control = _elmblk_control;
++    return rt_device_register(&_elmblk_dev, "elmblk0",
++                              RT_DEVICE_FLAG_RDWR | RT_DEVICE_FLAG_REMOVABLE);
++}
++INIT_COMPONENT_EXPORT(dfs_elm_dhara_blk_register);
+ static struct rt_device h_dhara[FF_VOLUMES];
+ #ifdef USING_FAT_CHECK
+     int cmd_fsck(int argc, char **argv);
+diff --git a/rtos/rtthread/src/components.c b/rtos/rtthread/src/components.c
+index 1bfdb358..1a555cec 100644
+--- a/rtos/rtthread/src/components.c
++++ b/rtos/rtthread/src/components.c
+@@ -141,13 +141,24 @@ __ROM_USED void rt_components_init(void)
+     }
+ #else
+     const init_fn_t *fn_ptr;
++#ifdef BC601_EARLY_DEBUG
++    int bc_idx = 0;
++#endif
+ 
+     for (fn_ptr = &__rt_init_rti_board_end; fn_ptr < &__rt_init_rti_end; fn_ptr ++)
+     {
++#ifdef BC601_EARLY_DEBUG
++        { volatile uint32_t *p = (volatile uint32_t *)0x500cb04cu; *p = 0xBC600400u | (bc_idx & 0xFF);
++          { volatile uint32_t *q = (volatile uint32_t *)0x500cb050u; *q = (uint32_t)*fn_ptr; } }
++#endif
+         if (*fn_ptr)
+         {
+             (*fn_ptr)();
+         }
++#ifdef BC601_EARLY_DEBUG
++        { volatile uint32_t *p = (volatile uint32_t *)0x500cb04cu; *p = 0xBC600500u | (bc_idx & 0xFF); }
++        bc_idx++;
++#endif
+     }
+ #endif
+ }
+@@ -329,6 +340,9 @@ __ROM_USED void main_thread_entry(void *parameter)
+ {
+     extern int main(void);
+     extern int $Super$$main(void);
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[C4]"); }   /* main 线程已运行 */
++#endif
+ #ifdef SOC_BF0_LCPU // No need switch priority
+     uint8_t read_priority = RT_THREAD_PRIORITY_HIGH - 1;
+     uint8_t ori_pri = rt_thread_self()->current_priority;
+@@ -336,6 +350,9 @@ __ROM_USED void main_thread_entry(void *parameter)
+ #endif
+     /* RT-Thread components initialization */
+     rt_components_init();
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[C5]"); }   /* 组件初始化完成 */
++#endif
+ #ifdef SOC_BF0_LCPU // No need switch priority
+     rt_thread_control(rt_thread_self(), RT_THREAD_CTRL_CHANGE_PRIORITY, &ori_pri);
+ #endif
+@@ -346,6 +363,9 @@ __ROM_USED void main_thread_entry(void *parameter)
+ #elif defined(__ICCARM__) || defined(__GNUC__)
+     main();
+ #endif
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[C6]"); }   /* main() 返回后 */
++#endif
+ }
+ 
+ __ROM_USED void rt_application_init(void)
+@@ -383,6 +403,9 @@ __ROM_USED int rtthread_startup(void)
+ #endif // RT_USING_PM
+ 
+     rt_hw_board_init();
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[B9]"); }
++#endif
+ #ifdef RT_USING_PM
+     if (SystemPowerOnModeGet() == 0)
+ #endif // RT_USING_PM
+@@ -390,12 +413,18 @@ __ROM_USED int rtthread_startup(void)
+         /* show RT-Thread version */
+         rt_show_version();
+     }
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[BA]"); }
++#endif
+ 
+     /* timer system initialization */
+     rt_system_timer_init();
+ 
+     /* scheduler system initialization */
+     rt_system_scheduler_init();
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[BB]"); }
++#endif
+ 
+ #ifdef RT_USING_SIGNALS
+     /* signal system initialization */
+@@ -404,14 +433,26 @@ __ROM_USED int rtthread_startup(void)
+ 
+     /* create init_thread */
+     rt_application_init();
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[BC]"); }
++#endif
+ 
+     /* timer thread initialization */
+     rt_system_timer_thread_init();
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[BD]"); }
++#endif
+ 
+     /* idle thread initialization */
+     rt_thread_idle_init();
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[BE]"); }
++#endif
+ 
+     /* start scheduler */
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[BF]"); }
++#endif
+     rt_system_scheduler_start();
+ 
+     /* never reach here */
+diff --git a/rtos/rtthread/src/scheduler.c b/rtos/rtthread/src/scheduler.c
+index 2f8bf634..411b1f3d 100644
+--- a/rtos/rtthread/src/scheduler.c
++++ b/rtos/rtthread/src/scheduler.c
+@@ -171,6 +171,9 @@ __ROM_USED void rt_system_scheduler_start(void)
+     register struct rt_thread *to_thread;
+     register rt_ubase_t highest_ready_priority;
+ 
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[C0]"); }   /* 调度器启动入口 */
++#endif
+ #if RT_THREAD_PRIORITY_MAX > 32
+     register rt_ubase_t number;
+ 
+@@ -179,6 +182,9 @@ __ROM_USED void rt_system_scheduler_start(void)
+ #else
+     highest_ready_priority = __rt_ffs(rt_thread_ready_priority_group) - 1;
+ #endif
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[C1]"); }   /* 最高优先级已选出 */
++#endif
+ 
+     /* get switch to thread */
+     to_thread = rt_list_entry(rt_thread_priority_table[highest_ready_priority].next,
+@@ -186,9 +192,15 @@ __ROM_USED void rt_system_scheduler_start(void)
+                               tlist);
+ 
+     rt_current_thread = to_thread;
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[C2]"); }   /* 目标线程已确定 */
++#endif
+ 
+     /* switch to new thread */
+     rt_hw_context_switch_to((rt_uint32_t)&to_thread->sp);
++#ifdef BC601_EARLY_DEBUG
++    { extern void bc_early_mark(const char *); bc_early_mark("[C3]"); }   /* 不可能到达：上下文切换应不返回 */
++#endif
+ 
+     /* never come back */
+ }

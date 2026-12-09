@@ -23,14 +23,17 @@
   var STATUS_H = 48;                 // 状态栏高度
   var HEAD_Y = 52, HEAD_H = 52;      // 题头行（状态栏之下）
   /* 竖直节奏（所有页面共用，不要再逐场景写死数字）：
-   *   48 ─ 状态栏 │ 48..104 题头 │ 116..168 控制行 │ 184..928 正文 │ 952..1008 底栏
+   *   48 ─ 状态栏 │ 48..104 题头 │ 116..168 控制行 │ 184..920 正文 │ 944..1008 底栏
    * 控制行 = 书架胶囊行 / 设置分段控件；正文上沿 184 = 168 + ROW_GAP。 */
   var CTRL_Y = 120, CTRL_H = 52;
   var ROW_GAP = 16;
   var CONTENT_TOP = CTRL_Y + CTRL_H + ROW_GAP;   // 188
   var CONTENT_TOP_TIGHT = 120;                   // 无控制行的页面（目录）正文起点
-  var NAV_Y = H - 72, NAV_H = 56;    // 底栏胶囊：高度取触控目标下限
-  var CONTENT_BOTTOM = NAV_Y - 24;               // 928
+  /* 底栏与「开始升级」这类主按钮对齐：按钮高 60、圆角 20，
+   * 底栏做 72 高（内留 6 px 呼吸），选中项 60 高、圆角 20 —— 同一套尺寸语言。 */
+  var NAV_Y = H - 84, NAV_H = 72;    // 上沿 940，下沿 1008
+  var CONTENT_BOTTOM = NAV_Y - 24;               // 916
+  var NAV_R = 20;                                // 与 R_MD 一致（主按钮圆角）
   var ROW_H = 88;                    // 列表行高：目录 / 设置 / 书签共用（≈11 mm，够点又不空）
   var READER_TOP = 104;              // 阅读正文起点 = 状态栏 + 题头
   var READER_BOTTOM = 76;            // 阅读分页栏
@@ -119,36 +122,47 @@
   }
 
 var NAV_KEYS = ['home', 'library', 'files', 'settings'];
+  /* 底栏用汉字而不是图标：四个 24 px 线性图标在墨水屏上边框细、间距密，
+   * 读起来是一排抽象符号；「首页 / 书架 / 文件 / 设置」四个词没有歧义，
+   * 也不需要用户先学会图标的含义。 */
+  var NAV_LABELS = ['首页', '书架', '文件', '设置'];
   var NAV_OF = { library: 'library', files: 'files', settings: 'settings' };
   /* 当前项胶囊：与设置页分段按钮（显示 / 阅读 / 电源 / 关于）同尺寸——同一个槽宽表达式、
    * 同样留 8 px 缝、同样高 CTRL_H。单圆直径 44 在 173 px 的槽位里只占 25%，与两侧留白
    * 不成比例；改成与分段按钮等宽后，两处的「当前项」重量一致，不再一个胖一个瘦。
    * 取整到整数像素：165.5 的右缘会留下 G=134 的半覆盖列，不是 16 级灰的合法值
    * （合法值 0/17/…/255），真机上会被量化成硬边，与相邻灰阶打架。 */
-  var NAV_PILL_W = Math.round((W - 2 * MARGIN) / 4 - 8), NAV_PILL_H = CTRL_H;
+  /* 选中项与「开始升级」按钮同高（60）、同圆角（20），不再是整条胶囊。 */
+  var NAV_PILL_W = Math.round((W - 2 * MARGIN) / 4 - 8), NAV_PILL_H = 60;
   /* 底栏 = 胶囊容器 + 4 个线性图标；当前页用「黑色实心胶囊 + 白色图标」表示，不用横条。
    * hint 是给评审看的操作提示，落在胶囊上方一行；本文件自己的场景不传 hint。 */
   function bottomBar(ctx, S, hint, opt) {
     var t = Ink.th();
     opt = opt || {};
-    if (hint) { Ink.text(ctx, hint, MARGIN, H - 84, 16, t.ink3); }
+    if (hint) { Ink.text(ctx, hint, MARGIN, NAV_Y - 16, 16, t.ink3); }
     if (opt.nav === false) { S.navRects = null; return null; }
     var x = MARGIN, y = NAV_Y, w = W - 2 * MARGIN, h = NAV_H;
-    Ink.fillPill(ctx, x, y, w, h, t.paper);
+    /* 底栏本身用浅灰：它是一块「导航区」，不是内容，用底色先和正文分开；
+     * 当前项再用深灰实心压上去，两级灰就够表达「这里是导航 / 我在这」。
+     * 圆角 20（不是整条胶囊）：与主按钮的圆角语言一致。 */
+    Ink.fillRR(ctx, x, y, w, h, NAV_R, t.card);
     zone('soft', { x: x, y: y, w: w, h: h });
     var active = opt.active || NAV_OF[S.scene] || 'home';
     var slot = w / 4, rects = [];
     for (var i = 0; i < 4; i++) {
       var cx = x + slot * i + slot / 2, cy = y + h / 2;
 var on = NAV_KEYS[i] === active;
-      /* 当前项 = 黑色实心胶囊 + 反白图标。底栏不做「按下态」：
-       * 墨水屏上一次按下反馈就是一次局部刷新，为了 100 ms 的视觉反馈多闪一次不划算，
-       * 场景切换本身就是最明确的反馈（ADR-25 微交互原则）。 */
+      /* 当前项 = 黑色实心圆角块 + 反白图标，尺寸与「开始升级」按钮一致（60 高 / 20 圆角）。
+       * 底栏不做「按下态」：墨水屏上一次按下反馈就是一次局部刷新，
+       * 为了 100 ms 的视觉反馈多闪一次不划算（ADR-25 微交互原则）。 */
       if (on) {
-        Ink.fillPill(ctx, Math.round(cx - NAV_PILL_W / 2), Math.round(cy - NAV_PILL_H / 2),
-          NAV_PILL_W, NAV_PILL_H, t.ink);
+        Ink.fillRR(ctx, Math.round(cx - NAV_PILL_W / 2), Math.round(cy - NAV_PILL_H / 2),
+          NAV_PILL_W, NAV_PILL_H, NAV_R, t.accent);
       }
-      Ink.icon(ctx, NAV_KEYS[i], cx, cy, 22, on ? t.on : t.ink, 2);
+      /* 文字标签：选中项用 600 字重 + 反白，未选中 400 + ink2。
+       * 底栏没有图标后，字重差就是唯一的「当前在哪」提示，所以两者必须拉开。 */
+      Ink.text(ctx, NAV_LABELS[i], cx, cy + 7, TY.body,
+        on ? t.on : t.ink2, { align: 'center', weight: on ? 600 : 400 });
       rects.push({ x: x + slot * i, y: y, w: slot, h: h, k: NAV_KEYS[i] });
     }
     S.navRects = rects;
@@ -214,41 +228,71 @@ var on = NAV_KEYS[i] === active;
     if (w >= 100 && opt.spine !== false) {
       Ink.vline(ctx, x + 7, y + 10, h - 20, nv(night, Ink.g(11)), 1);
     }
-    var mode = (idx | 0) % 4;
+    /* 图案由书名哈希决定，而不是下标：
+     * 按下标取模时，「最近在读」里第 1 本和第 3 本常撞同一套图案（idx 0/2/4 同余），
+     * 一排封面看起来像复制粘贴。哈希让同一本书在任何位置都是同一张封面。 */
+    var seed = (idx | 0);
+    if (book && book.t) {
+      var hh = 0;
+      for (var ci = 0; ci < book.t.length; ci++) { hh = (hh * 31 + book.t.charCodeAt(ci)) >>> 0; }
+      seed = hh;
+    }
+    var mode = seed % 4;
+    var variant = Math.floor(seed / 4) % 3;   // 每种图案三档变化，避免同套图案撞车
     var cx = x + w / 2, cy = y + h / 2;
     var u = Math.min(w, h) / 100;
     if (mode === 0) {
-      for (var i = 0; i < 5; i++) {
-        Ink.fillRect(ctx, x + w * 0.12, y + h * 0.12 + i * h * 0.075, w * 0.76,
+      /* 横线版式：行数 4/5/6 由 variant 决定，行距随之收敛。 */
+      var lines = 4 + variant;
+      var step = 0.30 / lines;
+      for (var i = 0; i < lines; i++) {
+        Ink.fillRect(ctx, x + w * 0.12, y + h * 0.12 + i * h * step, w * 0.76,
           Math.max(2, Math.round(h * 0.028)), nv(night, Ink.g(2 + i * 2)));
       }
     } else if (mode === 1) {
-      Ink.fillRect(ctx, x + w * 0.16, y + h * 0.10, w * 0.68, h * 0.22, nv(night, Ink.g(6)));
-      Ink.fillRect(ctx, x + w * 0.16, y + h * 0.36, w * 0.68, Math.max(2, Math.round(h * 0.03)), ink);
-      Ink.fillRect(ctx, cx - Math.max(1, w * 0.02), y + h * 0.39,
-        Math.max(2, Math.round(w * 0.04)), h * 0.22, ink);
+      /* 顶块 + 竖线：块高与竖线起点随 variant 移动。 */
+      var bh = 0.18 + variant * 0.04;
+      Ink.fillRect(ctx, x + w * 0.16, y + h * 0.10, w * 0.68, h * bh, nv(night, Ink.g(6)));
+      Ink.fillRect(ctx, x + w * 0.16, y + h * (0.10 + bh + 0.04), w * 0.68,
+        Math.max(2, Math.round(h * 0.03)), ink);
+      Ink.fillRect(ctx, cx - Math.max(1, w * 0.02), y + h * (0.10 + bh + 0.07),
+        Math.max(2, Math.round(w * 0.04)), h * (0.30 - bh), ink);
     } else if (mode === 2) {
+      /* 同心圆：圈数 3/4/5，圆心随 variant 轻微偏移。 */
       ctx.strokeStyle = Ink.rgb(ink); ctx.lineWidth = 2;
-      for (var r = u * 10; r < u * 46; r += u * 10) {
-        ctx.beginPath(); ctx.arc(cx, cy - h * 0.06, r, 0, Math.PI * 2); ctx.stroke();
+      var rings = 3 + variant;
+      var oy = cy - h * (0.04 + variant * 0.02);
+      for (var rr = 0; rr < rings; rr++) {
+        ctx.beginPath(); ctx.arc(cx, oy, u * (10 + rr * 9), 0, Math.PI * 2); ctx.stroke();
       }
     } else {
-      Ink.fillRect(ctx, x + w * 0.10, y + h * 0.08, w * 0.80, h * 0.46, nv(night, Ink.g(12)));
+      /* 图文块：灰度块的分栏比例随 variant 变化。 */
+      var split = 0.34 + variant * 0.10;
+      Ink.fillRect(ctx, x + w * 0.10, y + h * 0.08, w * 0.80, h * (0.28 + variant * 0.09),
+        nv(night, Ink.g(12)));
       Ink.fillRect(ctx, x + w * 0.18, y + h * 0.14, w * 0.64, h * 0.11, nv(night, Ink.g(4)));
-      Ink.fillRect(ctx, x + w * 0.18, y + h * 0.32, w * 0.40, h * 0.05, nv(night, Ink.g(8)));
+      Ink.fillRect(ctx, x + w * 0.18, y + h * split, w * 0.40, h * 0.05, nv(night, Ink.g(8)));
     }
-    var ts = Math.max(TY.micro, Math.min(TY.subhead, Math.round(w / 8.5)));
-    var as = Math.max(TY.micro, ts - 4);
-    var aBase = y + h - 22, tBase = aBase - as * 1.15;
-    Ink.text(ctx, Ink.fitText(ctx, book.t, w - 16, ts, 'sans', 600), cx, tBase, ts, ink,
-      { align: 'center', weight: 600 });
-    Ink.text(ctx, Ink.fitText(ctx, book.a, w - 16, as, 'sans'), cx, aBase, as, ink2,
-      { align: 'center' });
-    if (book.prog > 0) {
-      Ink.drawProgress(ctx, x + 8, y + h - 10, w - 16, Math.round(book.prog * 100));
+    /* 封面字号收一档：书名最大到 body（18），不再挤到 subhead——
+     * 封面是「一幅图」，字比图抢眼就会显得像目录条目。
+     * 进度条降到 5 px 细条：8 px 粗条在封面底部像一条黑杠。 */
+    /* plain：只画几何图案，不画书名/作者/进度。
+     * 首页的 hero 与书架把文字放在封面**外面**，封面里再写一遍就是同一条信息说两次，
+     * 且缩略图上小字会糊。书架那种需要「整册感」的，才用默认（带字）。 */
+    if (!opt.plain) {
+      var ts = Math.max(TY.micro, Math.min(TY.body, Math.round(w / 10.5)));
+      var as = Math.max(TY.micro, ts - 4);
+      var aBase = y + h - 22, tBase = aBase - as * 1.15;
+      Ink.text(ctx, Ink.fitText(ctx, book.t, w - 16, ts, 'sans', 600), cx, tBase, ts, ink,
+        { align: 'center', weight: 600 });
+      Ink.text(ctx, Ink.fitText(ctx, book.a, w - 16, as, 'sans'), cx, aBase, as, ink2,
+        { align: 'center' });
+      if (book.prog > 0) {
+        Ink.drawProgress(ctx, x + 8, y + h - 11, w - 16, Math.round(book.prog * 100), { h: 5 });
+      }
     }
     /* 收藏角标：收藏 = 整本书，与书内书签是两套语义，角标只表达前者。 */
-    if (book.fav) {
+    if (book.fav && !opt.noBadge) {
       /* 先冲一圈纸色再压墨色圆：封面顶部有装饰带，直接叠黑圆会读成「一块脏」。
        * 墨水屏没有阴影可用，用「白环隔开」是最省刷新、也最不容易糊的做法。 */
       Ink.fillCircle(ctx, x + w - 18, y + 18, 17, base);
@@ -276,8 +320,12 @@ var on = NAV_KEYS[i] === active;
   }
 
   /* ---------- 书架（ADR-18） ---------- */
-  var SHELF_STYLES = ['glass', 'acrylic', 'rail', 'list'];
-  var SHELF_NAMES = { glass: '玻璃', acrylic: '亚克力', rail: '书轨', list: '列表' };
+  /* 外观只留两种：网格 / 列表。
+   * 之前的玻璃 / 亚克力 / 书轨是三种「材质」模拟，在 16 级灰上彼此差别很小，
+   * 切换时看不出换了什么，反而每次都要多画五条带子把版面搞乱。
+   * 现在网格用一条 1 px 书脊线，列表一行一本，干净到只剩封面本身。 */
+  var SHELF_STYLES = ['plain', 'list'];
+  var SHELF_NAMES = { plain: '网格', list: '列表' };
   var SRC_NAMES = { all: '全部', sd: 'SD 卡', builtin: '内置' };
   var SORT_NAMES = { recent: '最近', title: '标题', author: '作者' };
   /* 书架面板与其它卡片同宽同高：x = MARGIN、上下沿 = CONTENT_TOP / CONTENT_BOTTOM。
@@ -288,11 +336,11 @@ var on = NAV_KEYS[i] === active;
               gap: ROW_GAP, listGap: ROW_GAP };
 
   function shelfStyleOf(S) {
-    var s = sv(S, 'shelfStyle', 'glass');
-    return SHELF_STYLES.indexOf(s) >= 0 ? s : 'glass';
+    var s = sv(S, 'shelfStyle', 'plain');
+    return SHELF_STYLES.indexOf(s) >= 0 ? s : 'plain';
   }
   /* 每页本数：三种材质都是 3×3 = 9 本；列表样式一行一本 = 4 本。 */
-  function perPageOf(S) { return shelfStyleOf(S) === 'list' ? 4 : 9; }
+  function perPageOf(S) { return shelfStyleOf(S) === 'list' ? 4 : 12; }
 
   /* 勾选下标指向 S.books（而不是当前筛选后的列表）：跨页、跨外观切换都要保住勾选，
    * 只有「来源 / 排序 / 搜索 / 重新扫描」才让它作废。 */
@@ -365,82 +413,43 @@ var on = NAV_KEYS[i] === active;
                coverH: ch, coverW: Math.round(ch / 1.42), x0: px, y0: top,
                colW: pw, panelW: pw };
     }
-    var rowH2 = Math.floor((avail - 2 * ROW_GAP) / 3);
-    var boardH = 8;
-    var coverH = rowH2 - boardH - 6;
-    return { style: st, cols: 3, rows: 3, gap: ROW_GAP, rowH: rowH2, boardH: boardH,
-             coverH: coverH, coverW: Math.round(coverH / 1.42), x0: px, y0: top,
-             colW: Math.floor(pw / 3), panelW: pw };
+    /* 4×3 = 12 本，网格等分整个面板，封面在单元格内**居中**：
+     * 不再有隔板线，也不再按行留出「架子」的高度，整片封面均匀铺满灰底框。 */
+    var cols = 4, rows = 3;
+    var colW = pw / cols, rowH = avail / rows;
+    var padX = 14, padY = 12;
+    var coverW = Math.min(colW - padX * 2, Math.round((rowH - padY * 2) / 1.42));
+    var coverH = Math.round(coverW * 1.42);
+    return { style: st, cols: cols, rows: rows, gap: 0, rowH: rowH, boardH: 0,
+             coverH: coverH, coverW: coverW, x0: px, y0: top,
+             colW: colW, panelW: pw };
   }
 
   /* 书架面板：同一套版式只换隔板 / 底板的材质表现（ADR-18）。 */
+  /* 面板是浅灰底框，封面用白面浮在上面 —— 灰底托住整片封面，
+   * 网格读起来是「一格格的封面」而不是「漂在白纸上的白块」。 */
   function shelfPanel(ctx, r, style, night) {
-    var base = style === 'rail' ? G[3] : (style === 'acrylic' ? G[10] :
-      (style === 'list' ? TK.paper : TK.card));
-    base = nv(night, base);
+    /* G13 比主题 card（G14）再深一级：白封面压在 G14 上几乎看不出框，
+     * 深一级之后「灰底 + 白封面」的棋盘关系才立得住。 */
+    var base = Ink.th().frame;
     Ink.fillRR(ctx, r.x, r.y, r.w, r.h, R_MAIN, base);
-    var clipped = clipRound(ctx, r.x, r.y, r.w, r.h, R_MAIN);
-    if (style === 'glass') {
-      /* 液态玻璃：高光与投影用「相邻灰阶的窄带」表达，**不用抖动**。
-       * 只有 2 级灰差却在 8 px 格子上抖，会摊成肉眼可见的棋盘格 ——
-       * 本意是「半透明」，看起来却是「脏」。窄带在局刷下同样稳，且更安静。 */
-      Ink.fillRect(ctx, r.x + 8, r.y + 8, r.w - 16, r.h - 16, nv(night, G[14]));
-      Ink.fillRect(ctx, r.x + 8, r.y + r.h - 20, r.w - 16, 12, nv(night, G[12]));
-      Ink.hline(ctx, r.x + 24, r.y + 3, r.w - 48, nv(night, TK.paper), 1);
-    } else if (style === 'acrylic') {
-      /* 亚克力：更实的中度灰 + 磨砂感靠「窄带 + 极轻颗粒」表达。
-       * 大剂量 mottle 会在整块面板上摊成高频噪点，像屏幕脏了 ——
-       * 磨砂是「均匀的哑光」，不是「有颗粒」。 */
-      Ink.fillRect(ctx, r.x + 8, r.y + 8, r.w - 16, r.h - 16, nv(night, G[11]));
-      Ink.fillRect(ctx, r.x + 8, r.y + r.h - 22, r.w - 16, 14, nv(night, G[10]));
-      Ink.hline(ctx, r.x + 24, r.y + 3, r.w - 48, nv(night, G[12]), 1);
-    }
-    if (clipped) { ctx.restore(); }
     return base;
   }
 
-  /* 隔板：材质区一律按强整理处理（Ink.W_STRONG），所以投影 / 模糊只在这里出现。 */
+  /* 隔板只剩一条 1 px 浅灰细线：书是摆在架子上，不是摆在有厚度的格子里。
+   * 需要「架」的实感时，封面自己的投影已经足够。 */
   function drawBoard(ctx, x, y, w, h, style, night) {
-    if (style === 'rail') {
-      /* 深色书轨：隔板退化成一条极细纯黑实线，完全扁平，没有投影。 */
-      Ink.fillRect(ctx, x, y + Math.round(h / 2) - 1, w, 2, nv(night, TK.ink));
-      return;
-    }
-    if (style === 'glass') {
-      /* 隔板同理：12 px 投影带用实色 G12，不用 ditherRect ——
-       * 抖动只保留给真正需要「介于两级之间」的大面积（如锁屏背景），
-       * 隔板这种细长区域抖出来就是一条毛边。 */
-      Ink.fillRect(ctx, x, y, w, h, nv(night, G[12]));
-      Ink.fillRect(ctx, x, y + h, w, 6, nv(night, G[12]));
-      Ink.hline(ctx, x, y, w, nv(night, TK.paper), 1);
-      Ink.hline(ctx, x, y + h - 1, w, nv(night, G[10]), 1);
-      return;
-    }
-    /* acrylic：实色隔板 + 上下各一条窄带做厚度，不用 mottle。
-     * 隔板是横贯整行的长条，任何颗粒都会被读成「整屏都脏」。 */
-    Ink.fillRect(ctx, x, y + h, w, 6, nv(night, G[10]));
-    Ink.fillRect(ctx, x, y, w, h, nv(night, G[9]));
-    Ink.hline(ctx, x, y, w, nv(night, G[12]), 1);
-    Ink.hline(ctx, x, y + h - 1, w, nv(night, G[7]), 1);
+    Ink.hline(ctx, x, y + Math.round(h / 2), w, nv(night, G[12]), 1);
   }
 
+  /* 封面统一「1 px 发丝 + 不投影」：
+   * 投影在白面板上会形成一圈灰晕，一屏九本书就是九圈灰晕，比封面本身还抢眼。
+   * 发丝足够表达边界，也更省刷新。 */
   function coverOpt(S, book, st) {
-    var night = !!S.night;
-    var o = { night: night, multi: !!S.libMulti, sel: selHas(S, book) };
-    if (st === 'glass') {
-      o.shadow = true; o.shadowBase = G[12]; o.shadowV = G[9]; o.spread = 8; o.steps = 3;
-      /* 有投影就不再描边：投影已经表达了「书是浮在隔板上的」，
-       * 两个都上会变成一圈粗边 + 一圈灰边，反而是粗糙感的来源。 */
-      o.edge = null;
-    } else if (st === 'acrylic') {
-      o.shadow = true; o.shadowBase = G[10]; o.shadowV = G[8]; o.spread = 6; o.steps = 2;
-      o.edge = null;
-    } else if (st === 'rail') {
-      o.edge = TK.ink; o.edgeW = 1;
-    } else {
-      o.edge = TK.ink4; o.edgeW = 1;
-    }
-    return o;
+    return {
+      night: !!S.night, multi: !!S.libMulti, sel: selHas(S, book),
+      edge: S.night ? G[11] : TK.ink4, edgeW: 1
+    };
   }
 
   function libChips(S) {
@@ -607,16 +616,12 @@ var on = NAV_KEYS[i] === active;
       var start = S.libPage * per;
       var shown = Math.min(per, list.length - start);
       if (st !== 'list') {
-        var rowsUsed = Math.ceil(shown / g.cols);
-        for (var r = 0; r < rowsUsed; r++) {
-          drawBoard(ctx, g.x0, g.y0 + r * (g.rowH + g.gap) + g.coverH + 3, g.colW * 3,
-            g.boardH, st, S.night);
-        }
         for (var k = 0; k < shown; k++) {
           var b = list[start + k];
           var col = k % g.cols, row = Math.floor(k / g.cols);
+          /* 两个方向都居中对齐单元格：只对水平居中会让最后一行贴顶空半行。 */
           var cx = g.x0 + col * g.colW + Math.round((g.colW - g.coverW) / 2);
-          var cy = g.y0 + row * (g.rowH + g.gap);
+          var cy = g.y0 + row * g.rowH + Math.round((g.rowH - g.coverH) / 2);
           drawCover(ctx, cx, cy, g.coverW, g.coverH, b, S.books.indexOf(b), coverOpt(S, b, st));
           zone('strong', { x: cx, y: cy, w: g.coverW, h: g.coverH });
           S.libCells.push({ x: cx, y: cy, w: g.coverW, h: g.coverH, b: b });
@@ -627,7 +632,10 @@ var on = NAV_KEYS[i] === active;
           var ry = g.y0 + k2 * (g.rowH + g.gap);
           var rowR = { x: g.x0, y: ry, w: g.panelW, h: g.rowH };
           var cxx = rowR.x + 20, cyy = ry + Math.round((g.rowH - g.coverH) / 2);
-          drawCover(ctx, cxx, cyy, g.coverW, g.coverH, b2, S.books.indexOf(b2), coverOpt(S, b2, st));
+          /* 列表缩略图只有 ~90 px 宽，封面内再写书名会溢出并把图糊掉：
+           * 文字由右侧的书名行承担，缩略图只画图案。 */
+          var lo = coverOpt(S, b2, st); lo.plain = true;
+          drawCover(ctx, cxx, cyy, g.coverW, g.coverH, b2, S.books.indexOf(b2), lo);
           zone('strong', { x: cxx, y: cyy, w: g.coverW, h: g.coverH });
           var tx = cxx + g.coverW + 28;
           Ink.text(ctx, Ink.fitText(ctx, b2.t, rowR.w - g.coverW - 130, TY.subhead, 'sans', 600),
@@ -676,15 +684,34 @@ var on = NAV_KEYS[i] === active;
   /* ---------- 阅读 ---------- */
   function readerStyle(S) {
     var top = READER_TOP, bottom = READER_BOTTOM;
+    /* 首行缩进按「字符数 × 字号」换算成像素：
+     * 排版引擎只认 indentPx，字符数才是用户能理解和复用的单位。 */
+    var ind = sv(S, 'indentChars', 2);
     return {
       family: S.family, fontSize: S.fontSize, lineHeight: S.lineHeight,
       marginX: S.margin, marginY: 8,
+      /* 字重进 style：排版用不到它（advance 与字重无关），
+       * 但绘制每一行时要用，放在 style 里比逐行传参省事。 */
+      weight: sv(S, 'fontWeight', 400),
+      /* 段距是行距的百分比，0 表示段与段之间不留额外空隙。 */
+      paraPct: sv(S, 'paraPct', 0),
+      indentChars: ind,
+      indentPx: Math.round(ind * S.fontSize),
       contentW: W - 2 * S.margin,
       contentH: H - top - bottom - 16,
       justify: S.justify, tolerance: 20
     };
   }
-  function drawLine(ctx, lay, line, x0, y, style) {
+  /* 章节名行：段落首行且以「第 X 章」开头（示例书与压力测试共用这个约定）。
+   * 排版引擎不改行高（页码稳定），只给这一行加 600 字重 —— 成本最低的层级。 */
+  function lineIsHeading(lay, line) {
+    if (!line.paraStart) { return false; }
+    var s = '';
+    for (var i = line.start; i < line.end && i < line.start + 12; i++) { s += lay.chars[i]; }
+    return /^第[一二三四五六七八九十百0-9]+章/.test(s);
+  }
+
+  function drawLine(ctx, lay, line, x0, y, style, weight) {
     var chars = lay.chars;
     var extra = 0;
     var cnt = line.end - line.start;
@@ -692,7 +719,8 @@ var on = NAV_KEYS[i] === active;
       extra = (style.contentW - line.width) / (cnt - 1);
     }
     var x = x0;
-    ctx.font = '400 ' + style.fontSize + 'px ' + Ink.FONT_STACK(style.family);
+    ctx.font = (weight || style.weight || 400) + ' ' + style.fontSize + 'px ' +
+      Ink.FONT_STACK(style.family);
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.fillStyle = Ink.rgb(style.fg);
@@ -704,8 +732,79 @@ var on = NAV_KEYS[i] === active;
     }
   }
 
-  var READER_TOOLS = [['toc', '目录'], ['bookmark', '书签'], ['bars', '书签列表'],
-                       ['settings', '设置'], ['target', '夜间']];
+  /* 书签只留一个入口：点进去是书签列表，列表顶部有「添加当前页」。
+   * 之前「书签」和「书签列表」并列，两条入口做的是同一件事，
+   * 用户要先猜哪个是「加」哪个是「看」。「设置」也改成「排版」，
+   * 明确它不是系统设置。 */
+  var READER_TOOLS = [['toc', '目录'], ['bars', '书签'], ['settings', '排版'], ['target', '夜间']];
+
+  /* ---------- 阅读排版设置（阅读页内联面板） ----------
+   * 之前菜单里的「设置」直接 S.go('settings') 跳到系统设置（刷新方式 / 前光 / 语言），
+   * 而用户点它的时候想调的是「这段字怎么排」。现在就地弹出参数面板，
+   * 改完立刻按新参数重排，读完直接关掉继续看。 */
+  /* 400 是正文字重的默认值，不能再叫「细」——那会让用户以为现在已经是细体。 */
+  var WEIGHTS = [['常规', 400], ['中黑', 500], ['粗黑', 600]];
+  var PREF_DEF = { fontSize: 24, lineHeight: 38, margin: 32, fontWeight: 400,
+                   justify: true, paraPct: 0, indentChars: 2 };
+
+  function drawReaderPrefs(ctx, S) {
+    var t = Ink.th();
+    var pr = { x: MARGIN, y: H - 556 - 76, w: W - 2 * MARGIN, h: 556 };
+    Ink.fillRR(ctx, pr.x, pr.y, pr.w, pr.h, R_MAIN, t.page);
+    Ink.strokeRR(ctx, pr.x, pr.y, pr.w, pr.h, R_MAIN, t.accent, 2);
+    zone('soft', pr);
+
+    Ink.text(ctx, '阅读排版', pr.x + 32, pr.y + 46, TY.subhead, t.ink, { weight: 600 });
+    S.prefReset = { x: pr.x + pr.w - 128, y: pr.y + 22, w: 104, h: 40 };
+    Ink.text(ctx, '恢复默认', S.prefReset.x + S.prefReset.w, pr.y + 48, TY.meta, t.ink3,
+      { align: 'right' });
+
+    var cx0 = pr.x + 128, cw = pr.w - 128 - 96, vx = pr.x + pr.w - 28;
+    /* 五项连续量：字号 / 行距 / 段距 / 边距 / 首行缩进。 */
+    var rows = [
+      { k: 'fontSize', t: '字号', v: sv(S, 'fontSize', 24), min: 16, max: 40, unit: ' px' },
+      { k: 'lineHeight', t: '行距', v: sv(S, 'lineHeight', 38), min: 28, max: 56, unit: ' px' },
+      { k: 'paraPct', t: '段距', v: sv(S, 'paraPct', 0), min: 0, max: 100, unit: '%' },
+      { k: 'margin', t: '边距', v: sv(S, 'margin', 32), min: 20, max: 56, unit: ' px' },
+      { k: 'indentChars', t: '首行缩进', v: sv(S, 'indentChars', 2), min: 0, max: 4, unit: ' 字' }
+    ];
+    S.prefRows = [];
+    var ROW0 = pr.y + 76, STEP = 56;
+    for (var i = 0; i < rows.length; i++) {
+      var ry = ROW0 + i * STEP, o = rows[i];
+      Ink.text(ctx, o.t, pr.x + 32, ry + 22, TY.body, t.ink, { weight: 500 });
+      Ink.drawSlider(ctx, cx0, ry + 30, cw, (o.v - o.min) / (o.max - o.min) * 100);
+      Ink.text(ctx, o.v + o.unit, vx, ry + 26, TY.meta, t.ink, { align: 'right', weight: 600 });
+      S.prefRows.push({ k: o.k, x: cx0, y: ry + 30, w: cw, min: o.min, max: o.max });
+    }
+
+    /* 字重：三档，当前档反白。 */
+    var wy = ROW0 + 5 * STEP;
+    Ink.text(ctx, '字重', pr.x + 32, wy + 24, TY.body, t.ink, { weight: 500 });
+    var curW = sv(S, 'fontWeight', 400);
+    S.prefWeight = [];
+    var sw = (pr.w - 128 - 28 - 16) / 3;
+    for (var w = 0; w < WEIGHTS.length; w++) {
+      var wr = { x: cx0 + w * (sw + 8), y: wy + 4, w: sw, h: 40 };
+      Ink.drawButton(ctx, wr, WEIGHTS[w][0], { size: TY.body, inverse: curW === WEIGHTS[w][1] });
+      S.prefWeight.push(wr);
+    }
+
+    /* 对齐：两端 / 左齐。 */
+    var ay = ROW0 + 6 * STEP;
+    Ink.text(ctx, '对齐', pr.x + 32, ay + 24, TY.body, t.ink, { weight: 500 });
+    var al = [['两端对齐', true], ['左对齐', false]];
+    S.prefAlign = [];
+    var aw = (pr.w - 128 - 28 - 8) / 2;
+    for (var a = 0; a < al.length; a++) {
+      var ar = { x: cx0 + a * (aw + 8), y: ay + 4, w: aw, h: 40 };
+      Ink.drawButton(ctx, ar, al[a][0], { size: TY.body, inverse: !!sv(S, 'justify', true) === al[a][1] });
+      S.prefAlign.push(ar);
+    }
+
+    S.prefDone = { x: pr.x + 24, y: pr.y + pr.h - 56, w: pr.w - 48, h: 44 };
+    Ink.drawButton(ctx, S.prefDone, '完成', { size: TY.body, inverse: true, weight: 600 });
+  }
   var Reader = {
     title: '阅读', fullOnEnter: true,
     draw: function (ctx, S) {
@@ -737,7 +836,9 @@ var on = NAV_KEYS[i] === active;
       for (var i = 0; i < pg.count; i++) {
         var line = lay.lines[pg.first + i];
         var y = READER_TOP + 16 + (i + 1) * st.lineHeight - st.lineHeight * 0.28;
-        drawLine(ctx, lay, line, st.marginX, y, st);
+        /* 章节名比正文再重 200：权重跟正文一起走，但始终压正文一头。 */
+        drawLine(ctx, lay, line, st.marginX, y, st,
+          lineIsHeading(lay, line) ? Math.max(600, st.weight) : st.weight);
       }
 
       var pct = lay.pages.length ? Math.round((S.page + 1) / lay.pages.length * 100) : 0;
@@ -751,7 +852,9 @@ var on = NAV_KEYS[i] === active;
         Ink.text(ctx, pct + '%', W - MARGIN, H - 34, TY.meta, t.ink3, { align: 'right' });
       }
 
-      if (S.readerMenu) {
+      if (S.readerMenu && S.readerSettings) {
+        drawReaderPrefs(ctx, S);
+      } else if (S.readerMenu) {
         /* 悬浮工具栏：浮层用纸色 + 2 px 描边（接管态），内含进度条与 5 个线性图标。 */
         /* 工具栏上移让出底部：分页指示必须始终可见，且与工具栏之间留 ROW_GAP ——
         * 上一版 py 只让出 56 px，菜单底沿（968）正好压到页码圆（967）上，
@@ -768,28 +871,56 @@ var on = NAV_KEYS[i] === active;
           Math.round(S.page / (lay.pages.length - 1) * 100) : 0);
         S.progressRect = sl;
         var tb = { x: pr.x + 24, y: py + 136, w: pr.w - 48, h: 104 };
-        Ink.fillPill(ctx, tb.x, tb.y, tb.w, tb.h, t.card);
+        /* 圆角 20（R_MD）而不是整条胶囊：与底栏、按钮、分段控件同一套转角语言。 */
+        Ink.fillRR(ctx, tb.x, tb.y, tb.w, tb.h, R_MD, t.card);
         S.menuRects = [];
         for (var b = 0; b < READER_TOOLS.length; b++) {
           var sw = tb.w / READER_TOOLS.length;
           var cx = tb.x + sw * b + sw / 2;
-          var on = (b === 4 && S.night);
-          if (on) { Ink.fillCircle(ctx, cx, tb.y + 40, 26, t.ink); }
-          Ink.icon(ctx, READER_TOOLS[b][0], cx, tb.y + 40, 24, on ? t.on : t.ink, 2);
+          var on = (READER_TOOLS[b][0] === 'target' && S.night);
+          if (on) { Ink.fillCircle(ctx, cx, tb.y + 40, 26, t.accent); }
+          Ink.icon(ctx, READER_TOOLS[b][0], cx, tb.y + 40, 24, on ? t.on : t.ink2, 2);
           Ink.text(ctx, READER_TOOLS[b][1], cx, tb.y + 88, 14, t.ink2, { align: 'center' });
           S.menuRects.push({ x: tb.x + sw * b, y: tb.y, w: sw, h: tb.h, i: b });
         }
       }
     },
     tap: function (x, y, S) {
+      /* 排版面板优先：它是一层覆盖在工具栏之上的「表单」，命中它就不该再落到工具栏。 */
+      if (S.readerMenu && S.readerSettings) {
+        if (inRect(x, y, S.prefDone)) { S.readerSettings = false; return true; }
+        if (inRect(x, y, S.prefReset)) {
+          for (var pk in PREF_DEF) { S[pk] = PREF_DEF[pk]; }
+          return true;
+        }
+        var pv = S.prefRows || [];
+        for (var pi = 0; pi < pv.length; pi++) {
+          var pr2 = pv[pi];
+          if (y >= pr2.y - 20 && y < pr2.y + 28) {
+            var k2 = (x - pr2.x) / pr2.w;
+            var val = pr2.min + Math.max(0, Math.min(1, k2)) * (pr2.max - pr2.min);
+            S[pr2.k] = Math.round(val);
+            return true;
+          }
+        }
+        var pw = S.prefWeight || [];
+        for (var wi = 0; wi < pw.length; wi++) {
+          if (inRect(x, y, pw[wi])) { S.fontWeight = WEIGHTS[wi][1]; return true; }
+        }
+        var pa = S.prefAlign || [];
+        for (var ai2 = 0; ai2 < pa.length; ai2++) {
+          if (inRect(x, y, pa[ai2])) { S.justify = ai2 === 0; return true; }
+        }
+        return true;   // 面板吞掉所有点击，避免误翻页
+      }
       if (S.readerMenu) {
         var rs = S.menuRects || [];
         for (var i = 0; i < rs.length; i++) {
           if (!inRect(x, y, rs[i])) { continue; }
-          if (i === 0) { S.go('toc'); }
-          else if (i === 1) { S.toggleBookmark(); }
-          else if (i === 2) { S.go('bookmarks'); }
-          else if (i === 3) { S.go('settings'); }
+          var tool = READER_TOOLS[i] && READER_TOOLS[i][0];
+          if (tool === 'toc') { S.go('toc'); }
+          else if (tool === 'bars') { S.go('bookmarks'); }
+          else if (tool === 'settings') { S.readerSettings = true; }
           else { S.night = !S.night; S.forceFull = true; }
           return true;
         }
@@ -800,6 +931,7 @@ var on = NAV_KEYS[i] === active;
           return true;
         }
         S.readerMenu = false;
+        S.readerSettings = false;   // 收起菜单时一并退出排版面板，下次呼出回到工具栏
         return true;
       }
       if (inRect(x, y, S.favRect)) { (S.book || BOOKS[0]).fav = !(S.book || BOOKS[0]).fav; return true; }
@@ -807,10 +939,11 @@ var on = NAV_KEYS[i] === active;
       if (pg && inRect(x, y, pg.prev)) { S.prevPage(); return true; }
       if (pg && inRect(x, y, pg.next)) { S.nextPage(); return true; }
       /* 三区点击：左 1/3 上一页，右 1/3 下一页，中间与顶部呼出菜单 */
-      if (y < H * 0.2) { S.readerMenu = true; return true; }
+      if (y < H * 0.2) { S.readerMenu = true; S.readerSettings = false; return true; }
       if (x < W / 3) { S.prevPage(); return true; }
       if (x > W * 2 / 3) { S.nextPage(); return true; }
       S.readerMenu = true;
+      S.readerSettings = false;
       return true;
     },
     dirty: function () { return null; }
@@ -822,29 +955,67 @@ var on = NAV_KEYS[i] === active;
     draw: function (ctx, S) {
       var t = Ink.th();
       statusBar(ctx, S, sv(S, 'clock', '20:41'), '');
-      headerRow(ctx, S, '目录', (S.book || BOOKS[0]).t);
-      var ch = T.chapters();
+      headerRow(ctx, S, '目录', (S.book || BOOKS[0]).t, { reserve: 210 });
+
+      /* 压力模式下用 40 章的目录，短篇 6 章时 ±10 跳不动、看不出效果。 */
+      var ch = S.longText ? T.stressChapters() : T.chapters();
+      var ROWS = Math.floor((CONTENT_BOTTOM - CONTENT_TOP_TIGHT) / ROW_H);   // 9
+      var maxOff = Math.max(0, ch.length - ROWS);
+      var off = Math.max(0, Math.min(maxOff, sv(S, 'tocOffset', 0) | 0));
+      /* 只在「当前章变了」时自动把它滚进视野 —— 否则翻到第 40 章再进目录会看不到自己在哪。
+       * 但用户点「后 10」翻页时当前章没变，不能被这个规则立刻弹回去。 */
+      if (S._tocChapter !== S.chapter) {
+        S._tocChapter = S.chapter;
+        if (S.chapter < off || S.chapter >= off + ROWS) {
+          off = Math.max(0, Math.min(maxOff, S.chapter - Math.floor(ROWS / 2)));
+        }
+      }
+      S.tocOffset = off;
+
+      /* 每次跳 10 章：长书里一页页翻目录比翻正文还慢。 */
+      var jump = { x: W - MARGIN - 176, y: 56, w: 80, h: 40 };
+      var jump2 = { x: W - MARGIN - 88, y: 56, w: 80, h: 40 };
+      S.tocJump = [jump, jump2];
+      var canUp = off > 0, canDn = off < maxOff;
+      Ink.drawButton(ctx, jump, '前 10', { size: TY.meta, disabled: !canUp, radius: R_MD });
+      Ink.drawButton(ctx, jump2, '后 10', { size: TY.meta, disabled: !canDn, radius: R_MD });
+
       S.tocRects = [];
-      for (var i = 0; i < ch.length; i++) {
-        var r = { x: MARGIN, y: CONTENT_TOP_TIGHT + i * ROW_H, w: W - 2 * MARGIN, h: ROW_H - ROW_GAP };
+      for (var r0 = 0; r0 < ROWS; r0++) {
+        var i = off + r0;
+        if (i >= ch.length) { break; }
+        var r = { x: MARGIN, y: CONTENT_TOP_TIGHT + r0 * ROW_H, w: W - 2 * MARGIN, h: ROW_H - ROW_GAP };
         var cur = (i === S.chapter);
-        /* 当前章 = 反白（黑底白字）：这是墨水屏上最省刷新、也最不靠描边的选中态。 */
-        Ink.fillRR(ctx, r.x, r.y, r.w, r.h, R_MD, cur ? t.ink : t.card);
+        /* 当前章 = 深灰底白字：这是墨水屏上最省刷新、也最不靠描边的选中态。 */
+        Ink.fillRR(ctx, r.x, r.y, r.w, r.h, R_MD, cur ? t.accent : t.card);
         Ink.text(ctx, Ink.fitText(ctx, ch[i].title, r.w - 160, 24, 'sans', cur ? 600 : 400),
           r.x + 28, r.y + 50, 24, cur ? t.on : t.ink, { weight: cur ? 600 : 400 });
         Ink.text(ctx, '第 ' + (i + 1) + ' 章', r.x + r.w - 28, r.y + 46, TY.meta,
           cur ? t.on : t.ink3, { align: 'right' });
-        S.tocRects.push(r);
+        S.tocRects.push({ x: r.x, y: r.y, w: r.w, h: r.h, i: i });
       }
       bottomBar(ctx, S, '');
     },
     tap: function (x, y, S) {
       if (inRect(x, y, S.backRect) || y < STATUS_H) { S.go('reader'); return true; }
+      var jp = S.tocJump || [];
+      var chAll = S.longText ? T.stressChapters() : T.chapters();
+      if (jp.length === 2) {
+        var chN = chAll.length;
+        var ROWS2 = Math.floor((CONTENT_BOTTOM - CONTENT_TOP_TIGHT) / ROW_H);
+        var maxOff2 = Math.max(0, chN - ROWS2);
+        if (inRect(x, y, jp[0])) {
+          S.tocOffset = Math.max(0, (S.tocOffset | 0) - 10); return true;
+        }
+        if (inRect(x, y, jp[1])) {
+          S.tocOffset = Math.min(maxOff2, (S.tocOffset | 0) + 10); return true;
+        }
+      }
       var rs = S.tocRects || [];
       for (var i = 0; i < rs.length; i++) {
         if (inRect(x, y, rs[i])) {
-          S.chapter = i;
-          S.page = Math.round((S.lay ? S.lay.pages.length : 1) * i / rs.length);
+          S.chapter = rs[i].i;
+          S.page = Math.round((S.lay ? S.lay.pages.length : 1) * rs[i].i / chAll.length);
           S.go('reader');
           return true;
         }
@@ -863,15 +1034,25 @@ var on = NAV_KEYS[i] === active;
       statusBar(ctx, S, sv(S, 'clock', '20:41'), '');
       /* 书签 = 书内某个位置；这里明说，避免和「收藏 = 整本书」混淆。 */
       headerRow(ctx, S, '书签', S.bookmarks.length + ' 条 · 书签只标记书内位置');
+
+      /* 工具栏里只留一个「书签」入口，加书签的动作收到这一页顶部：
+       * 看一眼列表 → 顺手加一条，比在工具栏里猜两个书签图标哪个是「加」更直接。 */
+      var here = (S.page | 0);
+      var has = S.bookmarks.some(function (b) { return b.page === here; });
+      S.markAdd = { x: MARGIN, y: CONTENT_TOP_TIGHT, w: W - 2 * MARGIN, h: 64 };
+      Ink.drawButton(ctx, S.markAdd, has ? '移除本页书签（第 ' + (here + 1) + ' 页）'
+        : '＋ 收藏本页（第 ' + (here + 1) + ' 页）',
+        { size: TY.body, radius: R_MD, ghost: true });
+
       if (!S.bookmarks.length) {
-        Ink.drawStatePage(ctx, 'empty', '还没有书签', '阅读时点菜单里的「书签」添加');
+        Ink.drawStatePage(ctx, 'empty', '还没有书签', '点上方按钮收藏当前页');
         bottomBar(ctx, S, '');
         return;
       }
       S.markRects = [];
       for (var i = 0; i < S.bookmarks.length; i++) {
         var bm = S.bookmarks[i];
-        var r = { x: MARGIN, y: CONTENT_TOP_TIGHT + i * ROW_H, w: W - 2 * MARGIN, h: ROW_H - ROW_GAP };
+        var r = { x: MARGIN, y: CONTENT_TOP_TIGHT + 88 + i * ROW_H, w: W - 2 * MARGIN, h: ROW_H - ROW_GAP };
         Ink.fillRR(ctx, r.x, r.y, r.w, r.h, R_MD, t.card);
         Ink.text(ctx, '第 ' + (bm.page + 1) + ' 页', r.x + 28, r.y + 30, TY.body, t.ink, { weight: 600 });
         Ink.text(ctx, bm.time, r.x + r.w - 28, r.y + 30, TY.meta, t.ink3, { align: 'right' });
@@ -882,6 +1063,7 @@ var on = NAV_KEYS[i] === active;
     },
     tap: function (x, y, S) {
       if (inRect(x, y, S.backRect) || y < STATUS_H) { S.go('reader'); return true; }
+      if (inRect(x, y, S.markAdd)) { S.toggleBookmark(); return true; }
       var rs = S.markRects || [];
       for (var i = 0; i < rs.length; i++) {
         if (inRect(x, y, rs[i])) { S.page = S.bookmarks[i].page; S.go('reader'); return true; }
@@ -894,7 +1076,7 @@ var on = NAV_KEYS[i] === active;
 
   /* ---------- 设置 ---------- */
   var SETTINGS = [
-    { k: 'display', title: '显示', sub: '刷新与前光', items: ['刷新方式', '前光亮度', '色温', '待机壁纸', '语言'],
+    { k: 'display', title: '显示', sub: '刷新与前光', items: ['刷新方式', '冷光', '暖光', '待机壁纸', '语言'],
       note: ['分区残影预算按像素灰度差决定刷法，纯文字页多数只做局刷。',
              '前光是冷 / 暖双通道，色温只能偏向一侧，不能真正混色。',
              '待机壁纸与锁屏共用一套版式，长按可循环切换。'] },
@@ -950,8 +1132,12 @@ var on = NAV_KEYS[i] === active;
       S.tabRects = [];
       for (var i = 0; i < 4; i++) {
         var on = (i === S.setTab);
-        var r = { x: MARGIN + i * tabW, y: CTRL_Y, w: tabW - 8, h: CTRL_H };
-        Ink.drawButton(ctx, r, SETTINGS[i].title, { size: TY.body, inverse: on, radius: Ink.pillR(r.w, r.h) });
+        /* 分段控件：未选中段 = 纸面 + 发丝描边，选中段 = 实心墨。
+         * 上一版四段全是灰实心，控制行重得像一条吸墨条；
+         * 白底段之间 12 px 透出页底，分段感靠留白而不是靠挤。 */
+        var r = { x: MARGIN + i * tabW + 4, y: CTRL_Y, w: tabW - 12, h: CTRL_H };
+        Ink.drawButton(ctx, r, SETTINGS[i].title, { size: TY.body, inverse: on,
+          radius: Ink.pillR(r.w, r.h), fill: on ? undefined : t.paper, ghost: !on });
         S.tabRects.push(r);
       }
       var items = SETTINGS[S.setTab].items;
@@ -976,11 +1162,14 @@ var on = NAV_KEYS[i] === active;
         if (name === '触摸唤醒') {
           Ink.drawSwitch(ctx, vx - 72, midY - 18, !!S.touchWake);
           Ink.text(ctx, S.touchWake ? '开（更耗电）' : '关', vx - 88, vy, TY.meta, t.ink2, { align: 'right' });
-        } else if (name === '前光亮度' || name === '色温') {
-          var v = name === '前光亮度' ? S.blBright : S.blCt;
-          rr.sx = vx - 268; rr.sw = 176;
+        } else if (name === '冷光' || name === '暖光') {
+          /* 滑条尽量长：从标签右侧一直拉到数值左边，比原来 176 px 长了约 2.4 倍，
+           * 拖到 30% / 70% 这种中间值才能真的落准。 */
+          var v = name === '冷光' ? sv(S, 'blCold', 0) : sv(S, 'blWarm', 0);
+          rr.sx = rr.x + 132;
+          rr.sw = (vx - 64) - rr.sx;
           Ink.drawSlider(ctx, rr.sx, midY, rr.sw, v);
-          Ink.text(ctx, String(v), vx, vy, TY.meta, t.ink, { align: 'right', weight: 600 });
+          Ink.text(ctx, v + '%', vx, vy, TY.meta, t.ink, { align: 'right', weight: 600 });
         } else {
           Ink.text(ctx, settingValue(S, name), vx, vy, TY.meta,
             name === '恢复出厂' ? t.ink3 : t.ink2, { align: 'right' });
@@ -995,6 +1184,7 @@ var on = NAV_KEYS[i] === active;
       var noteLines = SETTINGS[S.setTab].note || [];
       if (noteLines.length && noteR.h >= 120) {
         Ink.fillRR(ctx, noteR.x, noteR.y, noteR.w, noteR.h, R_MD, t.paper);
+        Ink.strokeRR(ctx, noteR.x, noteR.y, noteR.w, noteR.h, R_MD, t.ink4, 1);
         /* 文本块在卡内竖直居中：卡片高度由版面决定（不是由行数决定），
          * 固定顶部对齐会在条目少时留下一条明显的空底边。
          * blockH 按「视觉高」算（标题帽高 20 + 间 26 + 行距 + 降部 14），
@@ -1025,8 +1215,8 @@ var on = NAV_KEYS[i] === active;
         if (!inRect(x, y, rs[k])) { continue; }
         var nm = items[k];
         if (nm === '触摸唤醒') { S.touchWake = !S.touchWake; }
-        else if (nm === '前光亮度') { S.blBright = clampPct((x - rs[k].sx) / rs[k].sw * 100); }
-        else if (nm === '色温') { S.blCt = clampPct((x - rs[k].sx) / rs[k].sw * 100); }
+        else if (nm === '冷光') { S.blCold = clampPct((x - rs[k].sx) / rs[k].sw * 100); }
+        else if (nm === '暖光') { S.blWarm = clampPct((x - rs[k].sx) / rs[k].sw * 100); }
         else if (nm === '待机壁纸') {
           S.lockStyle = LOCK_STYLES[(LOCK_STYLES.indexOf(lockStyleOf(S)) + 1) % LOCK_STYLES.length];
         }
@@ -1041,56 +1231,67 @@ var on = NAV_KEYS[i] === active;
   };
 
   /* ---------- 前光 ---------- */
-  function blMap(bright, ct, gammaTenths) {
-    var lvl = Math.pow(bright / 100, gammaTenths / 10);
-    var cold = Math.round(255 * lvl * ct / 100);
-    var warm = Math.round(255 * lvl * (100 - ct) / 100);
-    return { cold: Math.min(255, cold), warm: Math.min(255, warm), lvl: lvl };
+  /* 冷 / 暖两个通道各自一条滑条，直接映射到各自 PWM 占空比，互不换算。
+   * 上一版是「亮度 × 色温」的耦合公式：调色温会同时改亮度，用户要动两次才能
+   * 得到「只加一点暖光」的效果。现在两个通道可以各自单独加。 */
+  function blMap(cold, warm, gammaTenths) {
+    var g = (gammaTenths || 10) / 10;
+    var c = Math.round(255 * Math.pow(Math.max(0, cold) / 100, g));
+    var w = Math.round(255 * Math.pow(Math.max(0, warm) / 100, g));
+    return { cold: Math.min(255, c), warm: Math.min(255, w),
+             lvl: (Math.max(0, cold) + Math.max(0, warm)) / 200 };
   }
   var Light = {
     title: '前光', fullOnEnter: false,
     draw: function (ctx, S) {
       var t = Ink.th();
-      var m = blMap(S.blBright, S.blCt, 6);
+      var cold = sv(S, 'blCold', 0), warm = sv(S, 'blWarm', 0);
+      var m = blMap(cold, warm, 6);
       statusBar(ctx, S, sv(S, 'clock', '20:41'), '');
-      headerRow(ctx, S, '前光', 'LM3630A · 冷暖独立');
-      /* 预览：亮度改变纸色明度，色温改变冷暖倾向（灰度表达不了色相，
-         这里只演示亮度；色温的物理效果需要真机确认）。灰度必须量化回 16 级。 */
-      var pv = Ink.quant(Math.round(255 - (255 - 235) * m.lvl));
-      var card = { x: MARGIN, y: CONTENT_TOP_TIGHT, w: W - 2 * MARGIN, h: 296 };
+      headerRow(ctx, S, '前光', 'LM3630A · 冷暖双通道');
+
+      /* 预览只表达「合成功率」：灰度屏显示不了色相，
+       * 原来那两条公式和通道数值对用户没有意义，删掉后整页只剩「看效果 + 调两下」。 */
+      /* 预览的灰度范围放宽到 200：原来只到 232，量化回 16 级后低亮度时
+       * 全部落回纯白，看不出任何变化。 */
+      var pv = Ink.quant(Math.round(255 - (255 - 200) * m.lvl));
+      if (S.night) { pv = Ink.invert(pv); }
+      var card = { x: MARGIN, y: CONTENT_TOP_TIGHT, w: W - 2 * MARGIN, h: 300 };
       Ink.fillRR(ctx, card.x, card.y, card.w, card.h, R_MAIN, pv);
+      Ink.strokeRR(ctx, card.x, card.y, card.w, card.h, R_MAIN, t.ink4, 1);
       zone('strong', card);
-      Ink.text(ctx, '前光预览（仅亮度，色温需真机）', W / 2, card.y + 160, TY.body, t.ink, { align: 'center' });
+      Ink.text(ctx, '冷 ' + cold + '%   暖 ' + warm + '%', W / 2, card.y + 136, TY.title, t.ink,
+        { align: 'center', weight: 600 });
+      Ink.text(ctx, '两路独立，合成功率 ' + Math.round((cold + warm) / 2) + '%',
+        W / 2, card.y + 178, TY.meta, t.ink2, { align: 'center' });
+      Ink.text(ctx, '灰度屏只演示明暗，冷暖混合的实际观感需真机确认',
+        W / 2, card.y + 226, TY.micro, t.ink3, { align: 'center' });
 
-      var info = { x: MARGIN, y: card.y + card.h + ROW_GAP, w: W - 2 * MARGIN, h: 320 };
-      Ink.fillRR(ctx, info.x, info.y, info.w, info.h, R_MAIN, t.card);
-      Ink.text(ctx, 'cold = 255 × (B/100)^0.6 × CT/100', info.x + 32, info.y + 60, 18, t.ink2);
-      Ink.text(ctx, 'warm = 255 × (B/100)^0.6 × (100−CT)/100', info.x + 32, info.y + 92, 18, t.ink2);
-      Ink.text(ctx, '冷通道 ch0 = ' + m.cold, info.x + 32, info.y + 148, TY.subhead, t.ink, { weight: 600 });
-      Ink.text(ctx, '暖通道 ch1 = ' + m.warm, info.x + 32, info.y + 190, TY.subhead, t.ink, { weight: 600 });
-      Ink.text(ctx, '亮度 B = ' + S.blBright + ' · 色温 CT = ' + S.blCt + ' · γ = 0.6',
-        info.x + 32, info.y + 234, 18, t.ink2);
-      Ink.text(ctx, '前光只影响观感，不改变帧缓冲灰度；锁屏可配合低亮度前光。',
-        info.x + 32, info.y + 270, 16, t.ink3);
+      /* 两条滑条都拉满内容宽度：滑条越短，中间值越难落准。 */
+      var r1 = { x: MARGIN, y: 452, w: W - 2 * MARGIN, h: 60 };
+      var r2 = { x: MARGIN, y: 560, w: W - 2 * MARGIN, h: 60 };
+      Ink.text(ctx, '冷光', r1.x, r1.y, TY.body, t.ink, { weight: 600 });
+      Ink.text(ctx, cold + '%', r1.x + r1.w, r1.y, TY.body, t.ink, { align: 'right', weight: 600 });
+      Ink.drawSlider(ctx, r1.x, r1.y + 32, r1.w, cold);
 
-      var r1 = { x: MARGIN, y: info.y + info.h + 40, w: W - 2 * MARGIN, h: 40 };
-      var r2 = { x: MARGIN, y: r1.y + 60, w: W - 2 * MARGIN, h: 40 };
-      Ink.text(ctx, '亮度', r1.x, r1.y - 4, 18, t.ink2);
-      Ink.drawSlider(ctx, r1.x, r1.y + 20, r1.w, S.blBright);
-      Ink.text(ctx, '色温（0 全暖 / 100 全冷）', r2.x, r2.y - 4, 18, t.ink2);
-      Ink.drawSlider(ctx, r2.x, r2.y + 20, r2.w, S.blCt);
+      Ink.text(ctx, '暖光', r2.x, r2.y, TY.body, t.ink, { weight: 600 });
+      Ink.text(ctx, warm + '%', r2.x + r2.w, r2.y, TY.body, t.ink, { align: 'right', weight: 600 });
+      Ink.drawSlider(ctx, r2.x, r2.y + 32, r2.w, warm);
+
+      Ink.text(ctx, '两路互不影响：只加暖光不会让画面变亮，只加冷光也不会。',
+        MARGIN, 660, TY.meta, t.ink3);
       S.lightRects = [r1, r2];
       bottomBar(ctx, S, '');
     },
     tap: function (x, y, S) {
       if (inRect(x, y, S.backRect) || y < STATUS_H) { S.go('settings'); return true; }
       var r = S.lightRects;
-      if (r && y >= r[0].y - 16 && y < r[0].y + 56) {
-        S.blBright = clampPct((x - r[0].x) / r[0].w * 100);
+      if (r && y >= r[0].y - 16 && y < r[0].y + 60) {
+        S.blCold = clampPct((x - r[0].x) / r[0].w * 100);
         return true;
       }
-      if (r && y >= r[1].y - 16 && y < r[1].y + 56) {
-        S.blCt = clampPct((x - r[1].x) / r[1].w * 100);
+      if (r && y >= r[1].y - 16 && y < r[1].y + 60) {
+        S.blWarm = clampPct((x - r[1].x) / r[1].w * 100);
         return true;
       }
       if (navTap(x, y, S)) { return true; }
@@ -1167,31 +1368,35 @@ var on = NAV_KEYS[i] === active;
       Ink.fillRR(ctx, W * sb[0], H * sb[1], W * sb[2], H * sb[3], R_MAIN,
         nv(S.night, G[12]));
     }
-    var x = 64, y = 72, w = W - 128, h = 800;
+    /* 票根是细长条：宽 430（原来 630），比例接近真实电影票 / 书签。
+     * 上一版几乎顶满屏宽，读起来是一张「海报」而不是「票」。 */
+    /* 高度按「票面内容」反推：封面 + 分割线 + 书名/作者/进度/页码 + 时钟 + 日期，
+     * 末行离齿孔留 30 px，不让文字压到打孔边上。 */
+    var w = 430, x = Math.round((W - w) / 2), y = 76, h = 830;
     ticketPath(ctx, x, y, w, h, R_MAIN, 12, 30);
     Ink.setGray(ctx, t.paper);
     ctx.fill();
-    /* 上部大图 ≈ 1:1.5 */
-    var imgW = 280, imgH = 420, imgX = Math.round((W - imgW) / 2), imgY = y + 32;
+    /* 上部大图：宽 328 / 高 470（≈1:1.43），票面左右各留 51 px */
+    var imgW = 328, imgH = 470, imgX = x + Math.round((w - imgW) / 2), imgY = y + 34;
     drawCover(ctx, imgX, imgY, imgW, imgH, book, S.books.indexOf(book),
       { night: S.night, edge: TK.ink4, edgeW: 1 });
     zone('strong', { x: imgX, y: imgY, w: imgW, h: imgH });
     /* 中部虚线分割 */
-    var dy = imgY + imgH + 28;
+    var dy = imgY + imgH + 24;
     Ink.dashH(ctx, x + 32, dy, w - 64, t.ink, 2, 10, 8);
     /* 下部文本 */
-    var ty = dy + 44;
+    var ty = dy + 42;
     Ink.text(ctx, Ink.fitText(ctx, book.t, w - 64, TY.title, 'sans', 600), W / 2, ty, TY.title, t.ink,
       { align: 'center', weight: 600, track: TR.title });
     Ink.text(ctx, book.a + ' · ' + book.f, W / 2, ty + 34, TY.meta, t.ink3, { align: 'center' });
     /* 进度条：粗黑实线（已读）+ 虚线（未读）对比 */
-    Ink.drawTicketProgress(ctx, x + 64, ty + 78, w - 128, pct);
-    Ink.text(ctx, '已读 ' + pct + '%', x + 64, ty + 112, TY.meta, t.ink2);
-    Ink.text(ctx, '第 ' + ((S.chapter | 0) + 1) + ' 章', x + w - 64, ty + 112, TY.meta, t.ink2,
+    Ink.drawTicketProgress(ctx, x + 40, ty + 74, w - 80, pct);
+    Ink.text(ctx, '已读 ' + pct + '%', x + 40, ty + 108, TY.meta, t.ink2);
+    Ink.text(ctx, '第 ' + ((S.chapter | 0) + 1) + ' 章', x + w - 40, ty + 108, TY.meta, t.ink2,
       { align: 'right' });
-    Ink.text(ctx, sv(S, 'clock', '20:41'), W / 2, ty + 178, TY.display, t.ink,
+    Ink.text(ctx, sv(S, 'clock', '20:41'), W / 2, ty + 172, TY.display, t.ink,
       { align: 'center', weight: 300, track: TR.display });
-    Ink.text(ctx, '12 月 8 日 星期二 · 电量 ' + sv(S, 'batteryPct', 76) + '%', W / 2, ty + 216, TY.body,
+    Ink.text(ctx, '12 月 8 日 星期二 · 电量 ' + sv(S, 'batteryPct', 76) + '%', W / 2, ty + 210, TY.body,
       t.ink2, { align: 'center' });
   }
 
@@ -1381,6 +1586,7 @@ var on = NAV_KEYS[i] === active;
 
   global.InkScenes = {
     BOOKS: BOOKS, statusBar: statusBar, bottomBar: bottomBar, drawCover: drawCover,
+    headerRow: headerRow,   // 二级页面统一题头：返回键 + 32 px 标题 + 副标题
     readerStyle: readerStyle, blMap: blMap,
     library: Lib, reader: Reader, toc: Toc, bookmarks: Marks,
     settings: Settings, frontlight: Light, standby: Standby,

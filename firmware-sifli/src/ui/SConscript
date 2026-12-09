@@ -1,0 +1,11 @@
+import os
+from building import *
+
+cwd = GetCurrentDir()
+
+src = Glob('*.c') + Glob('*.cpp')
+CPPPATH = [cwd]
+
+objs = DefineGroup('src_ui', src, depend = [''], CPPPATH = CPPPATH)
+
+Return('objs')

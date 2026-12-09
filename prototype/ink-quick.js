@@ -19,16 +19,20 @@
   var W = Ink.W;
   var TY = Ink.TYPE, R_MAIN = Ink.R_MAIN, MARGIN = Ink.MARGIN;
 
-  /* 圆钮：直径 96 px。TOUCH_MIN=56 是下限，96 更接近 kiikoread 实机观感。 */
-  var R_BTN = 48;
-  var BTN_GAP = 32;
+  /* 圆钮：直径 92 px。TOUCH_MIN=56 是下限，92 在「够大 ≠ 笨重」之间。 */
+  var R_BTN = 46;
+  var BTN_GAP = 108;
   var N = 4;
   var KEYS = ['ble', 'full', 'lock', 'light'];
   var ICONS = ['bluetooth', 'refresh', 'lock', 'light'];
 
-  var PANEL_X = MARGIN, PANEL_Y = 64;
-  var PANEL_W = W - 2 * MARGIN, PANEL_H = 288;
-  var ROW_CY = PANEL_Y + 168;
+  /* 下拉抽屉：从屏幕顶边垂下来，只有下方两角是圆的。
+   * 上一版是一个悬浮圆角卡片（四边圆角 + 2 px 黑描边），
+   * 读起来像「弹窗」而不是「拉下来的一块板子」——
+   * 形状本身要说明它是从上边缘拉出来的。 */
+  var SHEET_H = 404;
+  var SHEET_R = 32;
+  var ROW_CY = 214;
 
   var BTNS = [];
   (function layout() {
@@ -43,13 +47,23 @@
     }
   })();
 
-  var CLOSE = { x: PANEL_X + PANEL_W - 16 - 56, y: PANEL_Y + 16, w: 56, h: 56 };
-  var INFO = { x: PANEL_X, y: PANEL_Y + PANEL_H + 16, w: PANEL_W, h: 332 };
-
+  var CLOSE = { x: W - 32 - 48, y: 52, w: 48, h: 48 };
   var PANEL = {
-    x: PANEL_X, y: PANEL_Y, w: PANEL_W, h: PANEL_H, radius: R_MAIN,
-    buttons: BTNS, close: CLOSE, info: INFO, rowCy: ROW_CY
+    x: 0, y: 0, w: W, h: SHEET_H, radius: SHEET_R,
+    buttons: BTNS, close: CLOSE, rowCy: ROW_CY
   };
+
+  /* 只有下方两角圆角的路径：模拟「从顶边拉下来的一块板」。 */
+  function sheetPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.closePath();
+  }
 
   /* ---------- 小工具 ---------- */
   function sv(S, k, d) { var v = S[k]; return (v === undefined || v === null) ? d : v; }
@@ -153,10 +167,14 @@
       S.prevScene = S.scene === 'quick' ? sv(S, 'prevScene', 'home') : S.scene;
       S.go('standby');
     } else {
-      var seq = [0, 30, 60, 100];
-      var at = seq.indexOf(+sv(S, 'blBright', 0));
-      S.blBright = seq[(at + 1) % seq.length];
-      q.hint = '前光 ' + S.blBright + '%';
+      /* 快捷档位同时给冷、暖两路：单按一次是「整体加减」，细调去前光页。 */
+      var seq = [[0, 0], [25, 15], [55, 40], [100, 85]];
+      var cur = +sv(S, 'blCold', 0) + '|' + (+sv(S, 'blWarm', 0));
+      var at = -1;
+      for (var si = 0; si < seq.length; si++) { if (seq[si][0] + '|' + seq[si][1] === cur) { at = si; } }
+      var next = seq[(at + 1) % seq.length];
+      S.blCold = next[0]; S.blWarm = next[1];
+      q.hint = '前光 冷 ' + next[0] + '% · 暖 ' + next[1] + '%';
     }
   }
 
@@ -189,46 +207,65 @@
     if (i === 0) { return '蓝牙 ' + (sv(S, 'bleConnected', false) ? '开' : '关'); }
     if (i === 1) { return '全刷'; }
     if (i === 2) { return '锁屏'; }
-    return '前光 ' + (sv(S, 'blBright', 0) | 0) + '%';
+    return '前光 ' + Math.round(((sv(S, 'blCold', 0) | 0) + (sv(S, 'blWarm', 0) | 0)) / 2) + '%';
   }
 
   function drawPanel(ctx, S, q) {
     var t = Ink.th();
     var P = PANEL;
-    Ink.fillRR(ctx, P.x, P.y, P.w, P.h, R_MAIN, t.paper);
-    Ink.strokeRR(ctx, P.x, P.y, P.w, P.h, R_MAIN, t.ink, 2);
+    var G = Ink.GRAY;
+
+    /* 板面用主题的 raised 层：日间 = 纸白，夜间 = G2（比页底 G0 亮一级）。
+     * 上一版固定用 paper，夜间纸白值是 G1，与 G0 页底只差一级，板子直接 disappeared。 */
+    var night = (t.raised !== t.paper);
+    if (!night) {
+      /* 日间的投影带：墨水瓶没有 alpha，「浮层」只能用相邻灰阶的窄带表达
+       * （同书架隔板、首页卡片那套做法）。夜间页底已是 G0，画深色带无意义。 */
+      Ink.fillRect(ctx, 0, P.h, W, 8, G[12]);
+    }
+    sheetPath(ctx, P.x, P.y, P.w, P.h, P.radius);
+    ctx.fillStyle = Ink.rgb(t.raised);
+    ctx.fill();
     Ink.zone('soft', { x: P.x, y: P.y, w: P.w, h: P.h });
 
-    Ink.text(ctx, '快捷面板', P.x + 32, P.y + 54, 24, t.ink, { weight: 600 });
-    Ink.text(ctx, q.hint || '按下先反馈，松手才执行', P.x + 32, P.y + 84, TY.meta, t.ink3);
+    /* 拖手柄：一条 64×6 的胶囊，是「可下拉」的唯一视觉提示。 */
+    Ink.fillPill(ctx, W / 2 - 32, 18, 64, 6, G[11]);
+
+    Ink.text(ctx, '快捷面板', 32, 92, TY.subhead, t.ink, { weight: 600 });
+    Ink.text(ctx, q.hint || '按下先反馈，松手才执行', 32, 122, TY.meta, t.ink3);
 
     var C = P.close;
-    Ink.ring(ctx, C.x + C.w / 2, C.y + C.h / 2, C.w / 2 - 1, t.ink3, 2);
-    Ink.icon(ctx, 'chevU', C.x + C.w / 2, C.y + C.h / 2, 24, t.ink, 2);
+    Ink.ring(ctx, C.x + C.w / 2, C.y + C.h / 2, C.w / 2 - 1, t.ink4, 1);
+    Ink.icon(ctx, 'chevU', C.x + C.w / 2, C.y + C.h / 2, 22, t.ink2, 2);
 
     for (var i = 0; i < P.buttons.length; i++) {
       var b = P.buttons[i];
+      var on = (i === 0 && !!sv(S, 'bleConnected', false)) || q.pressed === i;
+      /* 与导航栏、设置分段同一套状态语汇：
+       * 实心墨 = 已开启/按下，白面 + 发丝 = 可点但未激活。
+       * 上一版未激活是灰色实心圆，四个并排是一排沉甸甸的灰饼。 */
+      if (on) {
+        Ink.fillCircle(ctx, b.cx, b.cy, b.r, t.accent);
+      } else {
+        Ink.fillCircle(ctx, b.cx, b.cy, b.r, t.paper);
+        Ink.ring(ctx, b.cx, b.cy, b.r, t.ink4, 1);
+      }
       /* 圆钮半径恒定：按下只换填充色，不改变直径（不是缩放动画）。 */
-      Ink.drawRoundButton(ctx, b.cx, b.cy, b.r, ICONS[i], {
-        on: i === 0 && !!sv(S, 'bleConnected', false),
-        pressed: q.pressed === i,
-        size: 40,
-        label: labelOf(i, S)
-      });
+      Ink.icon(ctx, ICONS[i], b.cx, b.cy, 38, on ? t.on : t.ink2, 2);
+      Ink.text(ctx, labelOf(i, S), b.cx, b.cy + b.r + 30, TY.micro,
+        on ? t.ink : t.ink2, { align: 'center', weight: on ? 600 : 400 });
       Ink.zone('soft', b);
       if (q.done === i && q.pressed < 0) {
-        Ink.ring(ctx, b.cx, b.cy, b.r + 4, t.ink3, 2);
+        Ink.ring(ctx, b.cx, b.cy, b.r + 5, t.ink3, 1);
       }
     }
   }
 
-  function drawInfo(ctx, S, q) {
+  /* 刷新分区统计：上一版是单独一张 332 px 的说明卡，占掉半屏、压过四个按钮。
+   * 现在收成板底两行注记——信息还在，但不再和操作抢注意力。
+   * 数字仍然来自当前帧登记的分区表（与真实绘制同源，不另编一套）。 */
+  function drawMeta(ctx, S, q) {
     var t = Ink.th();
-    var R = PANEL.info;
-    Ink.fillRR(ctx, R.x, R.y, R.w, R.h, R_MAIN, t.paper);
-    Ink.zone('soft', R);
-
-    /* 直接用当前帧登记的分区表生成计划：强弱统计与真实绘制同源，不是另编一套数字。 */
     var zs = Ink.zones ? Ink.zones() : [];
     var strong = [], soft = [];
     for (var i = 0; i < zs.length; i++) {
@@ -243,30 +280,21 @@
       uni = unionRect(uni, plan[p].rect);
     }
 
-    Ink.text(ctx, '本轮刷新分区 · ADR-21', R.x + 32, R.y + 40, 18, t.ink2);
+    Ink.hline(ctx, 32, 318, W - 64, t.ink4, 1);
 
-    Ink.fillRR(ctx, R.x + 32, R.y + 62, 16, 16, 4, t.ink);
-    Ink.text(ctx, '强整理区', R.x + 60, R.y + 76, 18, t.ink);
-    Ink.text(ctx, nStrong + ' 块', R.x + R.w - 32, R.y + 76, 18, t.ink, { align: 'right' });
+    /* 色标 + 数字排成一行，比上一版的两块色标列表省一半高度。 */
+    Ink.fillRR(ctx, 32, 340, 12, 12, 4, t.accent);
+    Ink.text(ctx, '强 ' + nStrong, 52, 351, TY.micro, t.ink2);
+    Ink.fillRR(ctx, 132, 340, 12, 12, 4, t.ink4);
+    Ink.text(ctx, '柔 ' + nSoft, 152, 351, TY.micro, t.ink2);
+    Ink.text(ctx, '1 次送显' + (uni ? ' · 并集 ' + uni.w + '×' + uni.h : ''),
+      W - 32, 351, TY.micro, t.ink3, { align: 'right' });
 
-    Ink.fillRR(ctx, R.x + 32, R.y + 102, 16, 16, 4, t.ink4);
-    Ink.text(ctx, '柔和区', R.x + 60, R.y + 116, 18, t.ink);
-    Ink.text(ctx, nSoft + ' 块', R.x + R.w - 32, R.y + 116, 18, t.ink, { align: 'right' });
-
-    Ink.hline(ctx, R.x + 32, R.y + 148, R.w - 64, t.ink4, 1);
-
-    Ink.text(ctx, '提交次数 1 · 强弱区同轮扫描同步呈现', R.x + 32, R.y + 186, 18, t.ink);
-    Ink.text(ctx, '并集 ' + (uni ? uni.w + '×' + uni.h + ' px' : '—') + ' 一次送显，不拆多次',
-      R.x + 32, R.y + 216, TY.micro, t.ink3);
-
-    /* 这一行刻意不随 pressed/done 变化：面板下方的说明区若跟着状态改字，
-     * 就自己破坏了「按下只脏一个圆钮」——评审时也会误判成整块重绘。 */
+    /* 这一行刻意不随 pressed/done 变化：说明区若跟着状态改字，
+     * 就破坏了「按下只脏一个圆钮」这条演示前提。 */
     var b0 = BTNS[0];
-    Ink.text(ctx, '单圆钮脏区 ' + (b0.r * 2) + '×' + (b0.r * 2) + ' px · ' + blocksOf(b0) +
-      ' 块，不整屏重绘', R.x + 32, R.y + 254, 16, t.ink2);
-    Ink.text(ctx, '强：封面/材质/图片/正文　柔：状态栏/题头/分页栏/列表',
-      R.x + 32, R.y + 288, TY.micro, t.ink4);
-    Ink.text(ctx, '手动全刷不重排：直接对当前帧缓冲全刷', R.x + 32, R.y + 314, TY.micro, t.ink4);
+    Ink.text(ctx, '单钮脏区 ' + (b0.r * 2) + '×' + (b0.r * 2) + ' px · ' + blocksOf(b0) +
+      ' 块，不整屏重绘', 32, 380, TY.micro, t.ink3);
   }
 
   function close(S) {
@@ -290,7 +318,7 @@
         return true;
       }
     }
-    var inPanel = inRect(x, y, PANEL) || inRect(x, y, PANEL.info);
+    var inPanel = inRect(x, y, PANEL);
     if (!inPanel) { close(S); return true; }
     return false;
   }
@@ -306,7 +334,7 @@
       /* 关闭态就是「没有面板」：不在页面残留任何提示字，否则会污染下层画面的像素。 */
       if (!q.open) { return; }
       drawPanel(ctx, S, q);
-      drawInfo(ctx, S, q);
+      drawMeta(ctx, S, q);
     },
     tap: tap,
     press: press,

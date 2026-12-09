@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2594" height="1240" viewBox="0 0 2594 1240">
+  <!--
+    bc_601 阅读器 UI 视觉稿 v3 — 精致 · 优雅 · 高级质感
+    参考：Apple（克制/单动作色/留白）+ Stripe（细体300大标题·负字距·表格数字·深墨非纯黑）
+          + The Verge（细体大写宽字距眉题·衬线印刷腔·极细发丝线）
+    EPD 转译：无彩色/无阴影/无灰底块；层次=细体字阶+留白+发丝线；阅读页暖纸调+衬线+首字下沉。
+  -->
+  <style>
+    text { font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif; fill:#16181d; }
+    .light   { font-family:"Microsoft YaHei Light","Microsoft YaHei","PingFang SC","Segoe UI Light",sans-serif; font-weight:300; }
+    .display { font-size:46px; letter-spacing:-1.2px; }
+    .eyebrow { font-size:13px; font-weight:400; letter-spacing:3px; fill:#9a9aa2; }
+    .title   { font-size:27px; font-weight:600; letter-spacing:-0.3px; }
+    .lead    { font-size:22px; font-weight:400; }
+    .body    { font-size:20px; font-weight:400; }
+    .body-s  { font-size:18px; font-weight:400; }
+    .medium  { font-weight:500; }
+    .strong  { font-weight:600; }
+    .caption { font-size:15px; font-weight:400; fill:#8a8a92; }
+    .num     { font-feature-settings:"tnum"; font-variant-numeric:tabular-nums; }
+    .hair    { stroke:#e7e7eb; stroke-width:1; }
+    .hair-d  { stroke:#c9c9cf; stroke-width:1; }
+    .pill    { fill:#16181d; }
+    .pill-t  { fill:#fff; font-size:18px; font-weight:500; letter-spacing:0.3px; }
+    .ghost   { fill:none; stroke:#dcdce1; stroke-width:1.25; }
+    .flabel  { font-size:18px; font-weight:400; letter-spacing:2px; fill:#6e6e76; }
+    .note    { font-size:14px; fill:#8a8a92; }
+    .serif   { font-family:"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif; }
+  </style>
+
+  <rect width="2594" height="1240" fill="#f4f4f6"/>
+
+  <!-- ============================ 屏幕 1 · 书架 ============================ -->
+  <g transform="translate(80,104)">
+    <text x="379" y="-32" text-anchor="middle" class="flabel">书 架</text>
+    <rect x="0" y="0" width="758" height="1024" rx="14" fill="#fff" stroke="#e6e6ea"/>
+
+    <!-- 状态栏 -->
+    <text x="30" y="32" class="light num" style="font-size:20px; letter-spacing:0.5px;">09:41</text>
+    <g>
+      <path d="M666 15 L666 32 M666 15 L672 20 L661 27 M666 32 L672 27 L661 20" fill="none" stroke="#16181d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="686" y="15" width="40" height="18" rx="4.5" fill="none" stroke="#16181d" stroke-width="1.5"/>
+      <rect x="689" y="18" width="28" height="12" rx="2" fill="#16181d"/>
+      <rect x="728" y="20" width="3" height="8" rx="1.5" fill="#16181d"/>
+    </g>
+    <line x1="0" y1="48" x2="758" y2="48" class="hair"/>
+
+    <!-- 刊头：眉题 + 细体大标题 + 细线 -->
+    <text x="30" y="96" class="eyebrow">LIBRARY · 12 本</text>
+    <text x="28" y="150" class="light display">书架</text>
+    <g>
+      <rect x="540" y="104" width="88" height="44" rx="22" class="ghost"/>
+      <text x="584" y="132" text-anchor="middle" class="body-s">排序</text>
+      <rect x="640" y="104" width="88" height="44" rx="22" class="ghost"/>
+      <text x="684" y="132" text-anchor="middle" class="body-s">管理</text>
+    </g>
+    <line x1="30" y1="176" x2="728" y2="176" class="hair-d"/>
+
+    <!-- 继续阅读 hero -->
+    <text x="30" y="216" class="eyebrow">继续阅读</text>
+    <rect x="30" y="232" width="698" height="176" rx="18" class="ghost"/>
+    <rect x="54" y="256" width="98" height="128" rx="6" fill="#16181d"/>
+    <rect x="54" y="256" width="7" height="128" rx="3" fill="#3a3d45"/>
+    <line x1="76" y1="288" x2="138" y2="288" stroke="#fff" stroke-width="2.5"/>
+    <line x1="76" y1="304" x2="126" y2="304" stroke="#7a7d85" stroke-width="2"/>
+    <line x1="76" y1="317" x2="132" y2="317" stroke="#7a7d85" stroke-width="2"/>
+    <text x="178" y="288" class="serif title">红楼梦</text>
+    <text x="178" y="318" class="caption">第十二回 · 王熙凤毒设相思局</text>
+    <rect x="178" y="344" width="300" height="4" rx="2" fill="none" stroke="#dcdce1" stroke-width="1"/>
+    <rect x="178" y="344" width="114" height="4" rx="2" fill="#16181d"/>
+    <text x="490" y="352" class="caption num">38%</text>
+    <rect x="556" y="312" width="148" height="50" rx="25" class="pill"/>
+    <text x="630" y="344" text-anchor="middle" class="pill-t">继续阅读</text>
+
+    <!-- 书目列表 -->
+    <text x="30" y="452" class="eyebrow">全部书籍</text>
+    <g>
+      <rect x="30" y="474" width="50" height="70" rx="5" fill="#16181d"/>
+      <rect x="30" y="474" width="5" height="70" rx="2.5" fill="#3a3d45"/>
+      <text x="100" y="503" class="body medium">三体</text>
+      <text x="100" y="530" class="caption">刘慈欣</text>
+      <text x="704" y="503" text-anchor="end" class="caption num">8%</text>
+      <text x="704" y="530" text-anchor="end" class="caption num" style="font-size:13px;">24 / 300</text>
+      <line x1="100" y1="560" x2="728" y2="560" class="hair"/>
+
+      <rect x="30" y="580" width="50" height="70" rx="5" fill="none" stroke="#16181d" stroke-width="1.5"/>
+      <line x1="44" y1="606" x2="66" y2="606" stroke="#16181d" stroke-width="1.5"/>
+      <line x1="44" y1="620" x2="60" y2="620" stroke="#16181d" stroke-width="1.5"/>
+      <text x="100" y="609" class="body medium">百年孤独</text>
+      <text x="100" y="636" class="caption">加西亚·马尔克斯</text>
+      <text x="704" y="609" text-anchor="end" class="caption">未开始</text>
+      <line x1="100" y1="666" x2="728" y2="666" class="hair"/>
+
+      <rect x="30" y="686" width="50" height="70" rx="5" fill="#16181d"/>
+      <rect x="30" y="686" width="5" height="70" rx="2.5" fill="#3a3d45"/>
+      <text x="100" y="715" class="body medium">银河系漫游指南</text>
+      <text x="100" y="742" class="caption">道格拉斯·亚当斯</text>
+      <text x="704" y="715" text-anchor="end" class="caption num">100%</text>
+      <text x="704" y="742" text-anchor="end" class="caption" style="font-size:13px;">已读完</text>
+    </g>
+
+    <!-- 底栏 -->
+    <line x1="0" y1="912" x2="758" y2="912" class="hair"/>
+    <rect x="108" y="928" width="36" height="3" rx="1.5" fill="#16181d"/>
+    <text x="126" y="974" text-anchor="middle" class="body medium">书架</text>
+    <text x="379" y="974" text-anchor="middle" class="body" fill="#9a9aa2">文件</text>
+    <text x="632" y="974" text-anchor="middle" class="body" fill="#9a9aa2">设置</text>
+  </g>
+
+  <!-- ============================ 屏幕 2 · 设置 ============================ -->
+  <g transform="translate(918,104)">
+    <text x="379" y="-32" text-anchor="middle" class="flabel">设 置</text>
+    <rect x="0" y="0" width="758" height="1024" rx="14" fill="#fff" stroke="#e6e6ea"/>
+
+    <text x="30" y="32" class="light num" style="font-size:20px; letter-spacing:0.5px;">09:41</text>
+    <g>
+      <path d="M666 15 L666 32 M666 15 L672 20 L661 27 M666 32 L672 27 L661 20" fill="none" stroke="#16181d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="686" y="15" width="40" height="18" rx="4.5" fill="none" stroke="#16181d" stroke-width="1.5"/>
+      <rect x="689" y="18" width="28" height="12" rx="2" fill="#16181d"/>
+      <rect x="728" y="20" width="3" height="8" rx="1.5" fill="#16181d"/>
+    </g>
+    <line x1="0" y1="48" x2="758" y2="48" class="hair"/>
+
+    <text x="30" y="96" class="eyebrow">PREFERENCES</text>
+    <text x="28" y="150" class="light display">设置</text>
+    <line x1="30" y1="176" x2="728" y2="176" class="hair-d"/>
+
+    <!-- 组 1 -->
+    <text x="30" y="216" class="eyebrow">显示与系统</text>
+    <rect x="30" y="232" width="698" height="252" rx="18" class="ghost"/>
+    <text x="54" y="278" class="body">刷新模式</text>
+    <text x="704" y="278" text-anchor="end" class="body-s num" fill="#8a8a92">GL16 / 每10次</text>
+    <line x1="54" y1="296" x2="704" y2="296" class="hair"/>
+    <text x="54" y="340" class="body">自动休眠</text>
+    <text x="704" y="340" text-anchor="end" class="body-s num" fill="#8a8a92">30 分钟</text>
+    <line x1="54" y1="358" x2="704" y2="358" class="hair"/>
+    <text x="54" y="402" class="body">蓝牙</text>
+    <text x="704" y="402" text-anchor="end" class="body-s" fill="#8a8a92">关</text>
+    <line x1="54" y1="420" x2="704" y2="420" class="hair"/>
+    <text x="54" y="464" class="body">立即全刷</text>
+    <text x="704" y="464" text-anchor="end" class="body-s" fill="#8a8a92">清除残影</text>
+
+    <!-- 组 2 -->
+    <text x="30" y="528" class="eyebrow">阅读</text>
+    <rect x="30" y="544" width="698" height="128" rx="18" class="ghost"/>
+    <text x="54" y="590" class="body">阅读排版</text>
+    <text x="704" y="590" text-anchor="end" class="body-s" fill="#8a8a92">字号 · 行距 · 边距 ›</text>
+    <line x1="54" y1="608" x2="704" y2="608" class="hair"/>
+    <text x="54" y="652" class="body">系统字体</text>
+    <text x="704" y="652" text-anchor="end" class="body-s" fill="#8a8a92">思源宋体 ›</text>
+
+    <!-- 组 3 -->
+    <text x="30" y="716" class="eyebrow">光与设备</text>
+    <rect x="30" y="732" width="698" height="196" rx="18" class="ghost"/>
+    <text x="54" y="778" class="body">冷光</text>
+    <circle cx="610" cy="770" r="20" class="ghost"/>
+    <text x="610" y="778" text-anchor="middle" class="lead" fill="#16181d">−</text>
+    <text x="662" y="778" text-anchor="middle" class="body medium num">50</text>
+    <circle cx="714" cy="770" r="20" class="ghost"/>
+    <text x="714" y="778" text-anchor="middle" class="lead" fill="#16181d">+</text>
+    <line x1="54" y1="796" x2="704" y2="796" class="hair"/>
+    <text x="54" y="842" class="body">暖光</text>
+    <circle cx="610" cy="834" r="20" class="ghost"/>
+    <text x="610" y="842" text-anchor="middle" class="lead" fill="#16181d">−</text>
+    <text x="662" y="842" text-anchor="middle" class="body medium num">40</text>
+    <circle cx="714" cy="834" r="20" class="ghost"/>
+    <text x="714" y="842" text-anchor="middle" class="lead" fill="#16181d">+</text>
+    <line x1="54" y1="860" x2="704" y2="860" class="hair"/>
+    <text x="54" y="906" class="body">关于</text>
+    <text x="704" y="906" text-anchor="end" class="body-s" fill="#8a8a92">BookReader · bc_601 ›</text>
+
+    <!-- 底栏 -->
+    <line x1="0" y1="912" x2="758" y2="912" class="hair"/>
+    <text x="126" y="974" text-anchor="middle" class="body" fill="#9a9aa2">书架</text>
+    <text x="379" y="974" text-anchor="middle" class="body" fill="#9a9aa2">文件</text>
+    <rect x="614" y="928" width="36" height="3" rx="1.5" fill="#16181d"/>
+    <text x="632" y="974" text-anchor="middle" class="body medium">设置</text>
+  </g>
+
+  <!-- ============================ 屏幕 3 · 阅读（暖纸 · 衬线 · 首字下沉） ============================ -->
+  <g transform="translate(1756,104)">
+    <text x="379" y="-32" text-anchor="middle" class="flabel">阅 读</text>
+    <rect x="0" y="0" width="758" height="1024" rx="14" fill="#fcfbf8" stroke="#e6e6ea"/>
+
+    <!-- 状态栏 -->
+    <text x="30" y="32" class="light num" style="font-size:20px; letter-spacing:0.5px;">09:41</text>
+    <g>
+      <rect x="686" y="15" width="40" height="18" rx="4.5" fill="none" stroke="#16181d" stroke-width="1.5"/>
+      <rect x="689" y="18" width="28" height="12" rx="2" fill="#16181d"/>
+      <rect x="728" y="20" width="3" height="8" rx="1.5" fill="#16181d"/>
+    </g>
+    <line x1="0" y1="48" x2="758" y2="48" class="hair"/>
+
+    <!-- _running header_ -->
+    <text x="67" y="84" class="eyebrow" style="letter-spacing:2px;">红楼梦</text>
+    <text x="691" y="84" text-anchor="end" class="eyebrow" style="letter-spacing:2px;">第十二回</text>
+    <line x1="67" y1="100" x2="691" y2="100" class="hair-d"/>
+
+    <!-- 章题（衬线）+ 装饰细线 -->
+    <text x="379" y="160" text-anchor="middle" class="serif" style="font-size:28px; font-weight:600; letter-spacing:1px;">王熙凤毒设相思局</text>
+    <line x1="330" y1="184" x2="428" y2="184" class="hair-d"/>
+    <circle cx="379" cy="184" r="2.5" fill="#c9c9cf"/>
+
+    <!-- 正文：衬线两端对齐 + 首字下沉 -->
+    <text x="67" y="300" class="serif" style="font-size:82px; font-weight:600;">话</text>
+    <g class="serif" style="font-size:24px;">
+      <text x="148" y="252" textLength="543" lengthAdjust="spacingAndGlyphs">说凤姐正与平儿说话，只见有人回说：“瑞大爷</text>
+      <text x="148" y="298" textLength="543" lengthAdjust="spacingAndGlyphs">来了。”凤姐急命：“快请进来。”贾瑞见往里</text>
+      <text x="67" y="344" textLength="624" lengthAdjust="spacingAndGlyphs">让，心中喜出望外，急忙进来，见了凤姐，满面陪笑，</text>
+      <text x="67" y="390" textLength="624" lengthAdjust="spacingAndGlyphs">连连问好。凤姐也假意殷勤，让茶让坐。贾瑞见凤姐如</text>
+      <text x="67" y="436" textLength="624" lengthAdjust="spacingAndGlyphs">此打扮，亦发酥倒，因饧了眼问道：“二哥哥怎么还不</text>
+      <text x="67" y="482" textLength="624" lengthAdjust="spacingAndGlyphs">回来？”凤姐道：“不知什么原故。”贾瑞笑道：“别</text>
+      <text x="67" y="528" textLength="624" lengthAdjust="spacingAndGlyphs">是路上有人绊住了脚了，舍不得回来也未可知？”凤姐</text>
+      <text x="67" y="574" textLength="624" lengthAdjust="spacingAndGlyphs">道：“也未可知。男人家见一个爱一个也是有的。”贾</text>
+      <text x="67" y="620" textLength="624" lengthAdjust="spacingAndGlyphs">瑞笑道：“嫂子这话说错了，我就不是这样。”凤姐笑</text>
+      <text x="67" y="666" textLength="624" lengthAdjust="spacingAndGlyphs">道：“像你这样的人能有几个呢，十个里也挑不出一个</text>
+      <text x="67" y="712" textLength="624" lengthAdjust="spacingAndGlyphs">来。”贾瑞听了，喜的抓耳挠腮，又道：“嫂子天天也</text>
+      <text x="67" y="758" textLength="624" lengthAdjust="spacingAndGlyphs">闷的很。”凤姐道：“正是呢，只盼个人来说话儿解解</text>
+      <text x="67" y="804" textLength="624" lengthAdjust="spacingAndGlyphs">闷儿。”贾瑞笑道：“我倒天天闲着，天天过来替嫂子</text>
+    </g>
+
+    <!-- 页脚 -->
+    <line x1="67" y1="872" x2="691" y2="872" class="hair-d"/>
+    <text x="67" y="906" class="eyebrow" style="letter-spacing:2px;">红楼梦</text>
+    <text x="379" y="906" text-anchor="middle" class="caption num" style="font-size:16px;">12 / 300</text>
+    <text x="691" y="906" text-anchor="end" class="caption num" style="font-size:16px;">38%</text>
+
+    <text x="379" y="966" text-anchor="middle" class="note">上滑工具栏 · 轻点左右翻页 · 双击沉浸</text>
+  </g>
+
+  <!-- ============================ 设计说明 ============================ -->
+  <g transform="translate(80,1180)">
+    <text class="note">v3 高级质感：细体(300)大标题 + 负字距（Stripe 编辑感）；大写宽字距眉题（The Verge 印刷腔）；深墨 #16181d 非纯黑；表格数字 tnum；
+    极细发丝线 1px；阅读页暖纸调 #fcfbf8 + 衬线两端对齐 + 首字下沉 + 章题装饰线。单动作色=黑 pill，无灰底/无阴影（EPD 友好，灰阶仅用于文字与暖纸近白调）。</text>
+  </g>
+</svg>
