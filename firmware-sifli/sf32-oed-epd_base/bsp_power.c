@@ -44,3 +44,10 @@ void BSP_IO_Power_Down(int coreid, bool is_deep_sleep)
 {
     BSP_PowerDownCustom(coreid, is_deep_sleep);
 }
+
+/* 历史命名：早期代码里直接调 PowerDownCustom() 做整板掉电。
+ * 现在等价于 BSP_PowerDownCustom(0, true)。 */
+void PowerDownCustom(void)
+{
+    BSP_PowerDownCustom(0, true);
+}

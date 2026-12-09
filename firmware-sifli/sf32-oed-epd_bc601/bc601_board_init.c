@@ -25,6 +25,12 @@
 
 #include <rtthread.h>
 #include "board.h"
+#ifdef RT_USING_PIN
+#include "drv_gpio.h"
+#endif
+#ifdef RT_USING_SERIAL
+#include "drv_usart.h"
+#endif
 
 #define BC_BKP7R (*(volatile uint32_t *)0x500cb04Cu)
 #define BC_MARK(n) do { BC_BKP7R = 0xBC610000u | (n); } while (0)

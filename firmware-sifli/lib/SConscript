@@ -42,6 +42,14 @@ for root, dirs, files in os.walk(cwd):
 
 
 
+# FreeType 头文件来自 SDK：external/freetype/include（ft2build.h 在这里）
+import os as _os
+_sdk = _os.getenv('SIFLI_SDK', '')
+if _sdk:
+    _ft = _os.path.join(_sdk, 'external', 'freetype', 'include')
+    if _os.path.isdir(_ft):
+        inc = inc + [_ft]
+
 CPPDEFINES =['__EPUB_SF32LB5x__']
 group = DefineGroup('Applications', src, depend = [''], CPPPATH = inc, CPPDEFINES = CPPDEFINES)
 Return('group')

@@ -120,6 +120,12 @@ int ADCBattery::get_percentage()
     return percentage;
 }
 
+/* 充电状态：BC-601 的 SGM40561 nCHG 经 AW9523B 扩展（PA27），
+ * 这里的 CHG_STATUS 是板级宏，定义在 sf32-oed-epd_base/bsp_board.h。 */
+#ifndef CHG_STATUS
+#define CHG_STATUS 27
+#endif
+
 bool ADCBattery::is_charging()
 {
     int pin_val = rt_pin_read(CHG_STATUS);

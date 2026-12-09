@@ -21,5 +21,26 @@ __WEAK void BSP_PIN_Touch(void) {}
 __WEAK void BSP_PIN_TP_Power_Down(void) {}
 
 /* TF 卡电源：BC-601 用 GPIO1 pin16（见 bsp_power.c），这里只保留兼容入口 */
-__WEAK void BSP_TF_Power_Up(void)   {}
-__WEAK void BSP_TF_Power_Down(void) {}
+/* TF 卡电源：BC-601 走 bsp_power.c 的 MPI2 电源脚。 */
+void BSP_TF_Power_Up(void)
+{
+    BSP_GPIO_Set(16, 1, 1);
+}
+
+void BSP_TF_Power_Down(void)
+{
+    BSP_GPIO_Set(16, 0, 1);
+}
+
+/* ---- SD 卡电源 ----
+ * BC-601 的 TF 卡由 BSP_TF_Power_Up/Down 控制（bsp_power.c → GPIO1 pin16）。
+ * SF32Paper.cpp 里的 SD_card_power_on/off 是历史命名，直接转过去。 */
+void SD_card_power_on(void)
+{
+    BSP_TF_Power_Up();
+}
+
+void SD_card_power_off(void)
+{
+    BSP_TF_Power_Down();
+}

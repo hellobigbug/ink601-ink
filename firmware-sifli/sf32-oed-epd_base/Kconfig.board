@@ -45,24 +45,6 @@ config TOUCH_IRQ_PIN
     int "touch irq pin"
     default 26
 
-config BSP_USING_PSRAM
-    bool "Enable PSRAM"
-    default y
-
-config BSP_USING_PSRAM1
-    bool "Enable PSRAM1"
-    depends on BSP_USING_PSRAM
-    default y
-
-config BSP_USING_PSRAM2
-    bool "Enable PSRAM2"
-    depends on BSP_USING_PSRAM
-    default n
-
-config CHARGE_USING_SIMPLE_CHARGE
-    bool "Enable simple charge"
-    default n
-
 config BSP_USING_CHARGER
     bool "Enable charger"
     default n
@@ -91,3 +73,16 @@ config BSP_USING_SDMMC2
 config BSP_TF_DETECT_PIN
     int "TF card detect pin"
     default 30
+
+# BC-601 的触屏是 GT6972，走板内自带驱动（src/boards/touch/gt967）
+config TSC_USING_GT967
+    bool "Enable GT967/GT6972 touch"
+    default y if BSP_USING_BOARD_SF32_OED_EPD_BC601
+
+config TSC_USING_FT5446U
+    bool "Enable FT5446U touch"
+    default n
+
+config TSC_USING_FT6336U
+    bool "Enable FT6336U touch"
+    default n

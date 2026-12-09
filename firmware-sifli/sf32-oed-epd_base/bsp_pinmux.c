@@ -10,17 +10,25 @@
  */
 #include "bsp_board.h"
 
-/* ---- TF 卡（SPI1）：PAD_PA24..PA29 ---- */
+/* ---- TF 卡（SDMMC/SPI）：PA38/PA39/PA42/PA43 ----
+ * 反汇编里是 HAL_PIN_Set(38,0x149,0,1) 这一组：
+ *   pad 38 -> func 0x149, pad 39 -> 0x148, pad 42 -> 0x146, pad 43 -> 0x147
+ * 随后对同四脚调 HAL_PIN_Set_DS0(pin,1,1) 加强驱动。 */
 void BSP_TF_Pinmux(int enable)
 {
     if (!enable)
     {
         return;
     }
-    HAL_PIN_Set_DS0(PAD_PA24, 1, 1);
-    HAL_PIN_Set_DS0(PAD_PA25, 1, 1);
-    HAL_PIN_Set_DS0(PAD_PA28, 1, 1);
-    HAL_PIN_Set_DS0(PAD_PA29, 1, 1);
+    HAL_PIN_Set(PAD_PA38, SD1_CLK,  PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA39, SD1_CMD,  PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA42, SD1_DIO0, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA43, SD1_DIO1, PIN_NOPULL, 1);
+
+    HAL_PIN_Set_DS0(PAD_PA38, 1, 1);
+    HAL_PIN_Set_DS0(PAD_PA39, 1, 1);
+    HAL_PIN_Set_DS0(PAD_PA42, 1, 1);
+    HAL_PIN_Set_DS0(PAD_PA43, 1, 1);
 }
 
 /* ---- CH340 下载串口：PA32/PA33 复用成 USART2 ---- */

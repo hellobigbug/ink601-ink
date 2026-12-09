@@ -37,6 +37,7 @@ void BSP_Power_Up(bool is_deep_sleep);
 void BSP_PowerDownCustom(int coreid, bool is_deep_sleep);
 void BSP_PowerUpCustom(bool is_deep_sleep);
 void BSP_IO_Power_Down(int coreid, bool is_deep_sleep);
+void PowerDownCustom(void);
 
 void BSP_PIN_Init(void);
 void BSP_PIN_LCD(void);
@@ -55,7 +56,6 @@ void BSP_TP_Reset(uint8_t v);
 void BSP_TF_Power_Up(void);
 void BSP_TF_Power_Down(void);
 
-void BSP_System_Config(void);
 void BSP_IO_Init(void);
 
 uint16_t BSP_GetFlash1DIV(void);

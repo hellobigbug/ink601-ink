@@ -71,10 +71,12 @@ sftool -p COM9 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
 
 ## 已知限制
 
-- **本版源码尚未编译验证**：这台机器上没有 SiFli SDK / arm-gcc，
-  最后一批改动（共用控件层、翻页走 GL16、排版页文案）只有静态检查。
-  首次构建若报错，优先看 `ui_core.cpp` 新增函数与各页的 include。
-- `release/main.bin` 是 `8b9d2b1` 之前的产物，**不含本批改动**。
+- **本版已编译通过**（ARM GCC 14.2.1 + SiFli SDK）：`main.bin` 5,556,364 B，
+  LCPU 6,608 B，`release/` 下的产物与 `firmware-sifli/src` 同步。
+- **EPD 时序引脚是从反汇编推的，未上机核对**：`epd_pin_defs.h` 里
+  CLK/LE/OE/SPH/STV/CPV/GMODE = 18/20/21/22/51/53/54，来源是
+  `bc-601_v10` 原厂固件 `BSP_LCD_PowerDown` 的 `movs` 立即数。
+  首次上电若花屏/不出图，优先核对这 7 个数。
 - 首次进入「书架」会扫描 TF 卡并解析 EPUB，约需 15–20 秒（阻塞 UI）。
   扫描完成后首页的「继续阅读 / 最近在读」才会有内容。
 - 16 级灰需要 GL16/GC16 波形驱动，纯黑白区域才走快速局刷。

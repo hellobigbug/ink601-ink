@@ -9,3 +9,11 @@ config TOUCH_IRQ_PIN
     default 26
 
 rsource "../../sf32-oed-epd_base/Kconfig.board"
+
+# EPD 面板尺寸：YZC085 758x1024（物理 758x1032，多出 8 行是驱动哑行）
+# 驱动里 LCD_HOR_RES_MAX / LCD_VER_RES_MAX 直接当 EPD_WIDTH / EPD_HEIGHT 用
+configdefault LCD_HOR_RES_MAX
+    default 758
+
+configdefault LCD_VER_RES_MAX
+    default 1032

@@ -52,9 +52,28 @@
 /// Height of the display area in pixels.
 #define EPD_HEIGHT 540
 #else
-#define EPD_WIDTH LCD_HOR_RES_MAX
+/* SF32-OED-EPD 系列（BC-601 等）：面板尺寸由板级 Kconfig 给出。
+ * 这里不用 LCD_HOR_RES_MAX，因为本方案不走 SDK 的 LCD 驱动（EPD 走 DBI+EPIC），
+ * 那两个宏在关闭 BSP_USING_LCD 后就不存在了。 */
+#ifndef EPD_PANEL_W
+#define EPD_PANEL_W 758
+#endif
+#ifndef EPD_PANEL_H
+#define EPD_PANEL_H 1032
+#endif
+/* SDK 的 rt_graphix 接口按 LCD_HOR_RES_MAX / LCD_VER_RES_MAX 取窗口尺寸；
+ * 本方案不走 SDK LCD 驱动，这两个宏不会由 Kconfig 提供，这里补上行/列别名。 */
+#ifndef LCD_HOR_RES_MAX
+#define LCD_HOR_RES_MAX EPD_PANEL_W
+#endif
+#ifndef LCD_VER_RES_MAX
+#define LCD_VER_RES_MAX EPD_PANEL_H
+#endif
+
+/// Width of the display area in pixels.
+#define EPD_WIDTH EPD_PANEL_W
 /// Height of the display area in pixels.
-#define EPD_HEIGHT LCD_VER_RES_MAX
+#define EPD_HEIGHT EPD_PANEL_H
 #endif
 
 
