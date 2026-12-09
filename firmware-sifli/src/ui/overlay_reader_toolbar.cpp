@@ -118,8 +118,8 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
     int tw = renderer->get_text_width(buf);
     ui_text_gray(renderer, W / 2 - tw / 2, 640 + (48 - lh) / 2, buf, false, UiTheme::GRAY_TEXT);
   }
-  ui_ring_button(renderer, W - 52, 664, 24, "×");
-  g_ui_controls.add(W - 76, 640, 48, 48, ID_CLOSE, UI_CTL_TAP);
+  ui_ring_button(renderer, W - UiTheme::MARGIN - 24, 664, 24, "×");
+  g_ui_controls.add(W - UiTheme::MARGIN - 48, 640, 48, 48, ID_CLOSE, UI_CTL_TAP);
 
   // 步进器两行
   char vb[24];

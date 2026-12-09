@@ -324,12 +324,16 @@ public:
     if (id == ID_LIB_PREV)
     {
       if (m_page > 0) m_page--;
+      /* 翻一屏封面属于「同构内容换一页」，走 GL16 差分即可；
+       * 之前默认全刷，翻页会整屏黑闪一下。残影由每 12 帧一次的周期 GC16 收拾。 */
+      app.requestGl16();
       return UiEventResult::HANDLED;
     }
     if (id == ID_LIB_NEXT)
     {
       int pages = count > 0 ? (count + m_rows - 1) / m_rows : 1;
       if (m_page + 1 < pages) m_page++;
+      app.requestGl16();
       return UiEventResult::HANDLED;
     }
     if (id >= ID_LIB_ROW_BASE && id < ID_LIB_ROW_BASE + m_rows)
@@ -347,16 +351,17 @@ public:
 
   UiEventResult onInput(UiApp &app, const UiInput &input)
   {
-    (void)app;
     if (input.gesture == UiGesture::SWIPE_UP)
     {
       int pages = bookCount() > 0 ? (bookCount() + m_rows - 1) / m_rows : 1;
       if (m_page + 1 < pages) m_page++;
+      app.requestGl16();
       return UiEventResult::HANDLED;
     }
     if (input.gesture == UiGesture::SWIPE_DOWN)
     {
       if (m_page > 0) m_page--;
+      app.requestGl16();
       return UiEventResult::HANDLED;
     }
     return UiEventResult::IGNORED;

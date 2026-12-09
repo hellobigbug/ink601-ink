@@ -199,7 +199,7 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
   int ey = UiTheme::SCREEN_H - 96;
   renderer->needs_gray(UiTheme::G_ACCENT);
   ui_round_fill(renderer, M, ey, content_w, 56, UiTheme::R_MD, UiTheme::G_ACCENT);
-  const char *el = "保存并退出";
+  const char *el = "完成";   /* 每次调整已即时 commit 落盘，这里只是关闭面板 */
   int ew = renderer->get_text_width(el);
   renderer->set_text_fg(15);
   ui_text(renderer, M + (content_w - ew) / 2, ey + (56 - lh) / 2, el);
@@ -254,6 +254,7 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
   }
   ui_reader_quiesce();          /* P0-2：先停排版线程再改字体/清缓存 */
   reading_settings_commit(r);   /* 即时生效 + 落盘 */
+  app.requestGl16();            /* 本页全是灰阶容器：差分刷新，不整屏黑闪 */
   app.markDirty();
   return UiEventResult::HANDLED;
 }

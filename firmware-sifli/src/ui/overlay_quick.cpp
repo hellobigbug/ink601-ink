@@ -134,8 +134,8 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   ui_text_gray(renderer, UiTheme::MARGIN, 40 + lh + 6, "冷暖光可同时调整", false,
                UiTheme::G_AUX);
 
-  ui_ring_button(renderer, W - 52, 58, 22, "×");
-  g_ui_controls.add(W - 76, 34, 48, 48, ID_CLOSE, UI_CTL_TAP);
+  ui_ring_button(renderer, W - UiTheme::MARGIN - 24, 58, 24, "×");
+  g_ui_controls.add(W - UiTheme::MARGIN - 48, 34, 48, 48, ID_CLOSE, UI_CTL_TAP);
 
   // 亮度滑条
   draw_slider(renderer, "冷光", ui_settings().cold, 112, 172, ID_COLD_SLIDER);
