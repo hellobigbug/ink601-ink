@@ -600,6 +600,7 @@ static void ui_drain_touch_queue(bool dispatch)
 
 void main_task(void *param)
 {
+  rt_kprintf("[BOOT] main_task start\n");
   ulog_i("main", "Powering up the board");
   Board *board = Board::factory();
   board->power_up();
@@ -613,8 +614,10 @@ void main_task(void *param)
   rt_kprintf("TTF data at %p, size=%d\n", epub_ttf_data, epub_ttf_data_size);
   rt_kprintf("PSRAM free before font init: %d\n", heap_free_size());
 
+  rt_kprintf("[BOOT] board ok, creating renderer\n");
   ulog_i("main", "Creating renderer");
   ::renderer = board->get_renderer();
+  rt_kprintf("[BOOT] renderer ok, fs start\n");
   ulog_i("main", "Starting file system");
   /* TF 卡：LDO3.3V 已由 INIT_BOARD 上电；再强制重识别一次，
    * 避免 INIT_PREV 阶段供电未稳导致卡初始化后半死不活（读超时）。
@@ -624,6 +627,7 @@ void main_task(void *param)
   board->start_filesystem();
 
   // FreeType 字体管理器初始化
+  rt_kprintf("[BOOT] fs ok, font init\n");
   int font_count = font_manager_init("/fonts");
   for (int i = 0; i < font_count; i++) {
     rt_kprintf("Font [%d]: %s\n", i, font_manager_get_name(i));
@@ -649,6 +653,7 @@ void main_task(void *param)
   ButtonControls *button_controls = board->get_button_controls(ui_queue);
   ::touch_controls = board->get_touch_controls(renderer, ui_queue);
 
+  rt_kprintf("[BOOT] controls ok, ui start\n");
   ulog_i("main", "Controls configured");
 
   /* 新系统 UI：页面栈 + 三栏主页。触摸驱动只入队原始坐标。 */
@@ -670,6 +675,7 @@ void main_task(void *param)
   {
     renderer->reset();
   }
+  rt_kprintf("[BOOT] ui built, first flush\n");
   ui_state = MAIN_PAGE;
   g_ui->markDirty();
   g_ui->requestFullRefresh();

@@ -10,6 +10,16 @@ memory:
   size: 134217728
 partitions:
 
+- name: bootloader
+  type: bootloader
+  subtype: factory
+  region: mpi2
+  offset: '0x00080000'
+  size: '0x00010000'
+  core: HCPU
+  exec:
+    region: hpsys_ram
+    offset: '0x00020000'
 - name: hcpu_flash_code
   type: app
   subtype: factory
