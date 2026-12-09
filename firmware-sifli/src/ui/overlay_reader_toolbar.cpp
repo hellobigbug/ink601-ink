@@ -77,15 +77,29 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   const int H = UiTheme::SCREEN_H;
   const int lh = renderer->get_line_height();
 
-  // 白色面板 + 顶部粗分隔
+  // 白色面板 + 顶部拖手柄
+  ui_gray_begin();
   renderer->fill_rect(0, PANEL_Y, W, H - PANEL_Y, 255);
-  renderer->fill_rect(0, PANEL_Y, W, 3, 0);
+  /* 3px 黑线换成 64×6 拖手柄：与快捷面板同一套「底部抽屉」语言 */
+  renderer->needs_gray(UiTheme::G_HAIR);
+  ui_round_fill(renderer, W / 2 - 32, PANEL_Y + 10, 64, 6, 3, UiTheme::G_HAIR);
   g_ui_controls.add(0, 0, W, PANEL_Y, ID_BG, UI_CTL_TAP);
 
-  // 头部：返回 / 书名 / 关闭
-  ui_round_stroke(renderer, 28, 640, 140, 48, UiTheme::RADIUS, 2);
-  ui_text(renderer, 28 + 24, 640 + (48 - lh) / 2, "< 书架");
-  g_ui_controls.add(28, 640, 140, 48, ID_BACK, UI_CTL_TAP);
+  // 头部：圆形返回键 / 书名 / 关闭
+  {
+    const int cy = 664, rr = 24, bx = UiTheme::MARGIN;
+    renderer->fill_circle(bx + rr, cy, rr, 255);
+    ui_round_stroke(renderer, bx, cy - rr, rr * 2, rr * 2, rr, 2);
+    /* 左向 chevron：两笔 3px 斜线 */
+    for (int i = 0; i < 9; i++)
+    {
+      renderer->fill_rect(bx + rr - 9 + i, cy - 2 - i, 3, 3, 0);
+      renderer->fill_rect(bx + rr - 9 + i, cy + 2 + i, 3, 3, 0);
+    }
+    ui_text(renderer, bx + rr * 2 + 12, cy - lh / 2, "书架");
+    g_ui_controls.add(bx, cy - rr, rr * 2 + 12 + renderer->get_text_width("书架"),
+                      rr * 2, ID_BACK, UI_CTL_TAP);
+  }
 
   int idx = m_page ? m_page->bookIndex() : -1;
   if (idx >= 0 && idx < epub_list_state.num_epubs)
@@ -117,57 +131,60 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   // 步进器两行
   char vb[24];
   rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_size());
-  draw_stepper(renderer, 28, 704, "字号", vb, ID_SIZE_MINUS, ID_SIZE_PLUS);
+  draw_stepper(renderer, UiTheme::MARGIN, 704, "字号", vb, ID_SIZE_MINUS, ID_SIZE_PLUS);
   rt_snprintf(vb, sizeof(vb), "%.1f", reading_settings_get_spacing() / 10.0f);
-  draw_stepper(renderer, 394, 704, "行距", vb, ID_SPACING_MINUS, ID_SPACING_PLUS);
+  draw_stepper(renderer, 400, 704, "行距", vb, ID_SPACING_MINUS, ID_SPACING_PLUS);
   rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_margin());
-  draw_stepper(renderer, 28, 768, "边距", vb, ID_MARGIN_MINUS, ID_MARGIN_PLUS);
+  draw_stepper(renderer, UiTheme::MARGIN, 768, "边距", vb, ID_MARGIN_MINUS, ID_MARGIN_PLUS);
   static const char *kBoldNames[3] = {"细", "中", "粗"};
   int b = reading_settings_get_bold();
-  draw_stepper(renderer, 394, 768, "字重", kBoldNames[b >= 0 && b <= 2 ? b : 0],
+  draw_stepper(renderer, 400, 768, "字重", kBoldNames[b >= 0 && b <= 2 ? b : 0],
                ID_BOLD_MINUS, ID_BOLD_PLUS);
 
   // 字体切换行
-  ui_text(renderer, 28, 832 + (48 - lh) / 2, "字体", true);
-  ui_round_stroke(renderer, 120, 832, W - 148, 48, UiTheme::RADIUS, 2);
+  ui_text(renderer, UiTheme::MARGIN, 832 + (48 - lh) / 2, "字体", true);
+  ui_round_stroke(renderer, 128, 832, W - UiTheme::MARGIN - 128, 48, UiTheme::R_MD, 2);
   const char *fn = reading_settings_get_font_name();
   char fbuf[48];
   rt_snprintf(fbuf, sizeof(fbuf), "%s  ▸", fn ? fn : "内置");
-  ui_text(renderer, 144, 832 + (48 - lh) / 2, fbuf);
-  g_ui_controls.add(120, 832, W - 148, 48, ID_FONT, UI_CTL_TAP);
+  ui_text(renderer, 152, 832 + (48 - lh) / 2, fbuf);
+  g_ui_controls.add(128, 832, W - UiTheme::MARGIN - 128, 48, ID_FONT, UI_CTL_TAP);
 
-  // 刷新模式分段直选
+  // 刷新模式分段直选（浅灰容器 + 深灰实心当前项）
   int cur = screen_get_full_refresh_period();
-  int seg_x = 28, seg_w = (W - 56) / 4;
-  ui_round_stroke(renderer, seg_x, 892, seg_w * 4, 52, 12, 2);
+  int seg_x = UiTheme::MARGIN, seg_w = (W - UiTheme::MARGIN * 2) / 4;
+  renderer->needs_gray(UiTheme::G_CARD);
+  ui_round_fill(renderer, seg_x, 892, seg_w * 4, 52, UiTheme::R_MD, UiTheme::G_CARD);
   for (int i = 0; i < 4; i++)
   {
     int x = seg_x + i * seg_w;
     bool sel = (SEG_VALUES[i] == cur);
     if (sel)
     {
-      /* 选中：内缩描边加重 + 加粗黑字，不填实心黑（快刷下实心黑易残影） */
-      const int pad = 4;
-      ui_round_stroke(renderer, x + pad, 892 + pad, seg_w - 2 * pad, 52 - 2 * pad, 8, 3);
+      renderer->needs_gray(UiTheme::G_ACCENT);
+      ui_round_fill(renderer, x + 3, 895, seg_w - 6, 46, UiTheme::R_MD, UiTheme::G_ACCENT);
     }
     int tw = renderer->get_text_width(SEG_LABELS[i], sel);
+    renderer->set_text_fg(sel ? 15 : 0);
     ui_text(renderer, x + (seg_w - tw) / 2, 892 + (52 - lh) / 2, SEG_LABELS[i], sel);
-    if (i > 0) renderer->fill_rect(x, 898, 2, 40, 0);
+    renderer->set_text_fg(0);
     g_ui_controls.add(x, 892, seg_w, 52, ID_SEG_BASE + i, UI_CTL_TAP);
   }
 
   // 动作行：全刷 / 跳页 / 更多
-  int aw = (W - 56 - 32) / 3;
+  int aw = (W - UiTheme::MARGIN * 2 - 32) / 3;
   const char *acts[3] = {"全刷", "跳页", "更多设置"};
   int aids[3] = {ID_FULL, ID_JUMP, ID_MORE};
   for (int i = 0; i < 3; i++)
   {
-    int x = 28 + i * (aw + 16);
-    ui_round_stroke(renderer, x, 956, aw, 48, UiTheme::RADIUS, 2);
+    int x = UiTheme::MARGIN + i * (aw + 16);
+    ui_round_stroke(renderer, x, 956, aw, 48, UiTheme::R_MD, 2);
     int tw = renderer->get_text_width(acts[i]);
     ui_text(renderer, x + (aw - tw) / 2, 956 + (48 - lh) / 2, acts[i]);
     g_ui_controls.add(x, 956, aw, 48, aids[i], UI_CTL_TAP);
   }
+
+  ui_gray_end();
 }
 
 UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)

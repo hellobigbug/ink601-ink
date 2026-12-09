@@ -19,7 +19,7 @@ namespace
   const int ID_WARM_SLIDER = 721;
   const int ID_SEG_BASE = 730;   // 730..733 刷新模式分段
 
-  const int PANEL_H = 480;
+  const int PANEL_H = 512;
   const int SLIDER_X0 = 48;
   const int SLIDER_X1 = UiTheme::SCREEN_W - 48;
 
@@ -81,11 +81,23 @@ namespace
     ui_text(r, W - 32 - vw, label_y, vb);
 
     int kx = SLIDER_X0 + (SLIDER_X1 - SLIDER_X0) * value / 100;
-    r->fill_rect(SLIDER_X0, cy - 1, SLIDER_X1 - SLIDER_X0, 3, 0);   // 轨道
+
+    /* 轨道 G11 → 已选段 G4 → 实心旋钮 + 白心。
+     * 与首页进度条、导航栏当前项共用同一套「浅轨道 / 深墨已选」读法。 */
+    const int th = 8;
+    r->needs_gray(UiTheme::G_HAIR);
+    ui_round_fill(r, SLIDER_X0, cy - th / 2, SLIDER_X1 - SLIDER_X0, th, th / 2,
+                  UiTheme::G_HAIR);
     if (kx > SLIDER_X0)
-      r->fill_rect(SLIDER_X0, cy - 3, kx - SLIDER_X0, 7, 0);        // 已选段加粗
-    r->fill_circle(kx, cy, 15, 0);                                  // 圆环旋钮
-    r->fill_circle(kx, cy, 10, 255);
+    {
+      int fw = kx - SLIDER_X0;
+      if (fw < th) fw = th;
+      r->needs_gray(UiTheme::G_ACCENT);
+      ui_round_fill(r, SLIDER_X0, cy - th / 2, fw, th, th / 2, UiTheme::G_ACCENT);
+    }
+    r->needs_gray(UiTheme::G_ACCENT);
+    r->fill_circle(kx, cy, 14, UiTheme::G_ACCENT);
+    r->fill_circle(kx, cy, 5, 255);
 
     g_ui_controls.add(SLIDER_X0 - 24, cy - 30, (SLIDER_X1 - SLIDER_X0) + 48, 60,
                       drag_id, UI_CTL_DRAG);
@@ -122,62 +134,85 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   // 面板以下：细密黑点遮罩压暗背景
   ui_dither_mask(renderer, 0, PANEL_H, W, UiTheme::SCREEN_H - PANEL_H);
 
-  // 白色抽屉（底部圆角）
-  ui_round_fill(renderer, 0, 0, W, PANEL_H + 24, 24, 255);
-  renderer->fill_rect(0, 0, W, 24, 255);
-  renderer->fill_rect(0, PANEL_H - 2, W, 3, 0);
+  /* 抽屉：上沿贴屏幕边（直角），下沿走 R_LG 圆角。
+   * 之前是 24px 固定圆角 + 一条 3px 黑线收口，黑线会把面板切成一个"盒子"。 */
+  ui_round_fill(renderer, 0, 0, W, PANEL_H + UiTheme::R_LG, UiTheme::R_LG, 255);
+  renderer->fill_rect(0, 0, W, UiTheme::R_LG, 255);
+
+  /* 拖手柄：64×6 胶囊，是「这块可以下拉」的唯一视觉提示 */
+  renderer->needs_gray(UiTheme::G_HAIR);
+  ui_round_fill(renderer, W / 2 - 32, 16, 64, 6, 3, UiTheme::G_HAIR);
 
   // 全屏拦截层（点面板外关闭）
   g_ui_controls.add(0, 0, W, UiTheme::SCREEN_H, ID_BG, UI_CTL_TAP);
 
-  ui_text(renderer, 32, 18, "快捷设置", true);
-  ui_ring_button(renderer, W - 52, 42, 24, "×");
-  g_ui_controls.add(W - 76, 18, 48, 48, ID_CLOSE, UI_CTL_TAP);
+  ui_text(renderer, UiTheme::MARGIN, 40, "快捷面板", true);
+  ui_text_gray(renderer, UiTheme::MARGIN, 40 + lh + 6, "冷暖光可同时调整", false,
+               UiTheme::G_AUX);
+
+  ui_ring_button(renderer, W - 52, 58, 22, "×");
+  g_ui_controls.add(W - 76, 34, 48, 48, ID_CLOSE, UI_CTL_TAP);
 
   // 亮度滑条
-  draw_slider(renderer, "冷光", ui_settings().cold, 84, 124, ID_COLD_SLIDER);
-  draw_slider(renderer, "暖光", ui_settings().warm, 164, 204, ID_WARM_SLIDER);
+  draw_slider(renderer, "冷光", ui_settings().cold, 112, 172, ID_COLD_SLIDER);
+  draw_slider(renderer, "暖光", ui_settings().warm, 196, 256, ID_WARM_SLIDER);
 
-  // 刷新模式：分段一键直选
-  ui_text(renderer, 32, 244, "刷新模式", true);
+  // 刷新模式：分段一键直选（浅灰容器 + 深灰实心当前项）
+  ui_text(renderer, UiTheme::MARGIN, 300, "刷新模式", true);
   int cur = screen_get_full_refresh_period();
-  int seg_x = 32, seg_w = (W - 64) / 4;
-  ui_round_stroke(renderer, seg_x, 276, seg_w * 4, 52, 12, 2);
+  int seg_x = UiTheme::MARGIN, seg_w = (W - UiTheme::MARGIN * 2) / 4;
+  renderer->needs_gray(UiTheme::G_CARD);
+  ui_round_fill(renderer, seg_x, 320, seg_w * 4, 56, UiTheme::R_MD, UiTheme::G_CARD);
   for (int i = 0; i < 4; i++)
   {
     int x = seg_x + i * seg_w;
     bool sel = (SEG_VALUES[i] == cur);
     if (sel)
     {
-      /* 选中：内缩描边加重 + 加粗黑字，不填实心黑（快刷下实心黑易残影） */
-      const int pad = 4;
-      ui_round_stroke(renderer, x + pad, 276 + pad, seg_w - 2 * pad, 52 - 2 * pad, 8, 3);
+      renderer->needs_gray(UiTheme::G_ACCENT);
+      ui_round_fill(renderer, x + 4, 324, seg_w - 8, 48, UiTheme::R_MD, UiTheme::G_ACCENT);
     }
     int tw = renderer->get_text_width(SEG_LABELS[i], sel);
-    ui_text(renderer, x + (seg_w - tw) / 2, 276 + (52 - lh) / 2, SEG_LABELS[i], sel);
-    if (i > 0) renderer->fill_rect(x, 282, 2, 40, 0);
-    g_ui_controls.add(x, 276, seg_w, 52, ID_SEG_BASE + i, UI_CTL_TAP);
+    renderer->set_text_fg(sel ? 15 : 0);
+    ui_text(renderer, x + (seg_w - tw) / 2, 324 + (48 - lh) / 2, SEG_LABELS[i], sel);
+    renderer->set_text_fg(0);
+    g_ui_controls.add(x, 320, seg_w, 56, ID_SEG_BASE + i, UI_CTL_TAP);
   }
 
-  // 圆环按钮：蓝牙 / 全刷 / 休眠，环内特征图标 + 环下标签
-  const int cy = 392;
-  const int rad = 34;
+  // 圆环按钮：蓝牙 / 全刷 / 休眠
+  const int cy = 428;
+  const int rad = 32;
   const int cxs[3] = {127, 379, 631};
   const char *labels[3] = {"蓝牙", "全刷", "休眠"};
   const int ids[3] = {ID_BT, ID_FULL, ID_SLEEP};
-  ui_ring_button(renderer, cxs[0], cy, rad, "", bluetooth_ui_enabled);
-  ui_ring_button(renderer, cxs[1], cy, rad, "");
-  ui_ring_button(renderer, cxs[2], cy, rad, "");
+  for (int i = 0; i < 3; i++)
+  {
+    /* 已开启/按下 = 深灰实心 + 反白图标；可点未激活 = 白面 + G11 发丝环。
+     * 上一版未激活是灰实心圆，三个并排是一排沉甸甸的灰饼。 */
+    bool on = (i == 0 && bluetooth_ui_enabled);
+    if (on)
+    {
+      renderer->needs_gray(UiTheme::G_ACCENT);
+      renderer->fill_circle(cxs[i], cy, rad, UiTheme::G_ACCENT);
+    }
+    else
+    {
+      renderer->fill_circle(cxs[i], cy, rad, 255);
+      renderer->needs_gray(UiTheme::G_HAIR);
+      ui_round_stroke(renderer, cxs[i] - rad, cy - rad, rad * 2, rad * 2, rad, 2,
+                      UiTheme::G_HAIR);
+    }
+    int tw = renderer->get_text_width(labels[i]);
+    ui_text(renderer, cxs[i] - tw / 2, cy + rad + 12, labels[i], on);
+    g_ui_controls.add(cxs[i] - rad, cy - rad, rad * 2, rad * 2 + 12 + lh,
+                      ids[i], UI_CTL_TAP);
+  }
+
   draw_bt_icon(renderer, cxs[0], cy, bluetooth_ui_enabled ? 255 : 0);
   draw_full_icon(renderer, cxs[1], cy);
   draw_sleep_icon(renderer, cxs[2], cy);
-  for (int i = 0; i < 3; i++)
-  {
-    int tw = renderer->get_text_width(labels[i]);
-    ui_text(renderer, cxs[i] - tw / 2, cy + rad + 10, labels[i]);
-    g_ui_controls.add(cxs[i] - rad, cy - rad, rad * 2, rad * 2 + 10 + lh,
-                      ids[i], UI_CTL_TAP);
-  }
+
+  ui_gray_end();
 }
 
 void QuickPanelPage::applySlider(int id, int x)

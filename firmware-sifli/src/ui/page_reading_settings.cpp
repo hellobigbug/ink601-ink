@@ -29,40 +29,48 @@ namespace
                         const char *label, const char *value,
                         int minus_id, int plus_id)
   {
-    ui_text(r, x + 24, y + (64 - lh) / 2, label, true);
-    int bx2 = x + w - 24 - 48;
+    ui_text(r, x + 20, y + (64 - lh) / 2, label, true);
+    int bx2 = x + w - 20 - 48;
     int bx1 = bx2 - 72 - 48;
-    ui_pill_stroke(r, bx1, y + 8, 48, 48);
+    ui_round_stroke(r, bx1, y + 8, 48, 48, UiTheme::R_MD, 2);
     int mw = r->get_text_width("-");
     ui_text(r, bx1 + (48 - mw) / 2, y + 8 + (48 - lh) / 2, "-");
     int vw = r->get_text_width(value);
     ui_text(r, bx1 + 48 + (72 - vw) / 2, y + (64 - lh) / 2, value);
-    ui_pill_stroke(r, bx2, y + 8, 48, 48);
+    ui_round_stroke(r, bx2, y + 8, 48, 48, UiTheme::R_MD, 2);
     int pw = r->get_text_width("+");
     ui_text(r, bx2 + (48 - pw) / 2, y + 8 + (48 - lh) / 2, "+");
     g_ui_controls.add(bx1, y + 8, 48, 48, minus_id, UI_CTL_TAP);
     g_ui_controls.add(bx2, y + 8, 48, 48, plus_id, UI_CTL_TAP);
   }
 
-  /* 滑条：label 在左，数值在右，轨道 + 圆形旋钮，注册 DRAG 控件 */
+  /* 滑条：label 在左，数值在右，G11 轨道 + G4 已选 + 实心旋钮 */
   void draw_slider_row(Renderer *r, int x, int y, int w, int lh,
                        const char *label, int value, int drag_id)
   {
-    ui_text(r, x + 24, y + (64 - lh) / 2, label, true);
+    ui_text(r, x + 20, y + (64 - lh) / 2, label, true);
     char vb[16];
     rt_snprintf(vb, sizeof(vb), "%d", value);
     int vw = r->get_text_width(vb);
-    ui_text(r, x + w - 24 - vw, y + (64 - lh) / 2, vb);
+    ui_text(r, x + w - 20 - vw, y + (64 - lh) / 2, vb);
 
-    int tx0 = x + 24;
-    int tx1 = x + w - 24;
+    int tx0 = x + 20;
+    int tx1 = x + w - 20;
     int cy = y + 64 - 16;
     int kx = tx0 + (tx1 - tx0) * value / 100;
-    r->fill_rect(tx0, cy - 1, tx1 - tx0, 3, 0);
+    const int th = 8;
+    r->needs_gray(UiTheme::G_HAIR);
+    ui_round_fill(r, tx0, cy - th / 2, tx1 - tx0, th, th / 2, UiTheme::G_HAIR);
     if (kx > tx0)
-      r->fill_rect(tx0, cy - 3, kx - tx0, 7, 0);
-    r->fill_circle(kx, cy, 13, 0);
-    r->fill_circle(kx, cy, 8, 255);
+    {
+      int fw = kx - tx0;
+      if (fw < th) fw = th;
+      r->needs_gray(UiTheme::G_ACCENT);
+      ui_round_fill(r, tx0, cy - th / 2, fw, th, th / 2, UiTheme::G_ACCENT);
+    }
+    r->needs_gray(UiTheme::G_ACCENT);
+    r->fill_circle(kx, cy, 14, UiTheme::G_ACCENT);
+    r->fill_circle(kx, cy, 5, 255);
 
     g_ui_controls.add(tx0 - 24, cy - 26, (tx1 - tx0) + 48, 52, drag_id, UI_CTL_DRAG);
   }
@@ -97,86 +105,107 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
   const int content_w = W - M * 2;
   const int lh = renderer->get_line_height();
 
-  // 页眉
-  int y = UiTheme::CONTENT_Y + 8;
-  ui_text_tracked(renderer, M, y, "READING", 2, false, UiTheme::GRAY_TEXT_LIGHT);
-  int ty = y + lh + 4;
-  ui_text(renderer, M - 2, ty, "阅读排版", false);
-  ui_pill_stroke(renderer, W - M - 140, ty + (lh - 48) / 2, 140, 48);
-  ui_text(renderer, W - M - 140 + 24, ty + (lh - 48) / 2 + (48 - lh) / 2, "< 返回");
-  g_ui_controls.add(W - M - 140, ty + (lh - 48) / 2, 140, 48, ID_BACK, UI_CTL_TAP);
-  int line_y = ty + lh + 10;
-  ui_hairline(renderer, M, line_y, content_w);
+  // 页眉：圆形返回键 + 标题（与全站题头同一套）
+  ui_gray_begin();
+  {
+    const int cy = 64, rr = 24, bx = M;
+    renderer->fill_circle(bx + rr, cy, rr, 255);
+    renderer->needs_gray(UiTheme::G_HAIR);
+    ui_round_stroke(renderer, bx, cy - rr, rr * 2, rr * 2, rr, 2, UiTheme::G_HAIR);
+    for (int i = 0; i < 9; i++)
+    {
+      renderer->fill_rect(bx + rr - 9 + i, cy - 2 - i, 3, 3, 0);
+      renderer->fill_rect(bx + rr - 9 + i, cy + 2 + i, 3, 3, 0);
+    }
+    ui_text(renderer, bx + rr * 2 + 14, cy - lh / 2, "阅读排版", true);
+    g_ui_controls.add(bx, cy - rr,
+                      rr * 2 + 14 + renderer->get_text_width("阅读排版"),
+                      rr * 2, ID_BACK, UI_CTL_TAP);
+  }
 
   char vb[24];
 
   // 卡片 1：字体与字号
-  int gy = line_y + 18;
+  int gy = 118;
   ui_text_tracked(renderer, M, gy, "字体与字号", 2, false, UiTheme::GRAY_TEXT_LIGHT);
-  int card_y = gy + lh + 8;
+  int card_y = gy + lh + 10;
   int card_h = 8 * 2 + 64 * 3;
-  ui_round_stroke(renderer, M, card_y, content_w, card_h, UiTheme::RADIUS, 3);
+  ui_frame(renderer, M, card_y, content_w, card_h);
+  ui_card(renderer, M + 8, card_y + 8, content_w - 16, card_h - 16);
+  {
+    const int ix = M + 8, iw = content_w - 16, iy = card_y + 8;
+    ui_text(renderer, ix + 20, iy + (64 - lh) / 2, "字体", true);
+    const char *fn = reading_settings_get_font_name();
+    char fbuf[48];
+    rt_snprintf(fbuf, sizeof(fbuf), "%s  ▸", fn ? fn : "内置");
+    int fw = renderer->get_text_width(fbuf);
+    ui_text(renderer, ix + iw - 20 - fw, iy + (64 - lh) / 2, fbuf);
+    g_ui_controls.add(ix, iy, iw, 64, ID_FONT, UI_CTL_TAP);
 
-  ui_text(renderer, M + 24, card_y + 8 + (64 - lh) / 2, "字体", true);
-  const char *fn = reading_settings_get_font_name();
-  char fbuf[48];
-  rt_snprintf(fbuf, sizeof(fbuf), "%s  ▸", fn ? fn : "内置");
-  int fw = renderer->get_text_width(fbuf);
-  ui_text(renderer, W - M - 24 - fw, card_y + 8 + (64 - lh) / 2, fbuf);
-  g_ui_controls.add(M, card_y + 8, content_w, 64, ID_FONT, UI_CTL_TAP);
-  ui_hairline(renderer, M + 24, card_y + 8 + 64 - 2, content_w - 48);
+    rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_size());
+    draw_row_stepper(renderer, ix, iy + 64, iw, lh, "字号", vb,
+                     ID_SIZE_MINUS, ID_SIZE_PLUS);
 
-  rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_size());
-  draw_row_stepper(renderer, M, card_y + 8 + 64, content_w, lh, "字号", vb,
-                   ID_SIZE_MINUS, ID_SIZE_PLUS);
-  ui_hairline(renderer, M + 24, card_y + 8 + 128 - 2, content_w - 48);
-  static const char *kBoldNames[3] = {"细", "中", "粗"};
-  int b = reading_settings_get_bold();
-  draw_row_stepper(renderer, M, card_y + 8 + 128, content_w, lh, "字重",
-                   kBoldNames[b >= 0 && b <= 2 ? b : 0], ID_BOLD_MINUS, ID_BOLD_PLUS);
+    static const char *kBoldNames[3] = {"细", "中", "粗"};
+    int b = reading_settings_get_bold();
+    draw_row_stepper(renderer, ix, iy + 128, iw, lh, "字重",
+                     kBoldNames[b >= 0 && b <= 2 ? b : 0], ID_BOLD_MINUS, ID_BOLD_PLUS);
+  }
 
   // 卡片 2：版面
-  gy = card_y + card_h + 14;
+  gy = card_y + card_h + 22;
   ui_text_tracked(renderer, M, gy, "版面", 2, false, UiTheme::GRAY_TEXT_LIGHT);
-  card_y = gy + lh + 6;
+  card_y = gy + lh + 10;
   card_h = 8 * 2 + 64 * 2;
-  ui_round_stroke(renderer, M, card_y, content_w, card_h, UiTheme::RADIUS, 3);
-  rt_snprintf(vb, sizeof(vb), "%.1f", reading_settings_get_spacing() / 10.0f);
-  draw_row_stepper(renderer, M, card_y + 8, content_w, lh, "行距", vb,
-                   ID_SPACING_MINUS, ID_SPACING_PLUS);
-  ui_hairline(renderer, M + 24, card_y + 8 + 64 - 2, content_w - 48);
-  rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_margin());
-  draw_row_stepper(renderer, M, card_y + 8 + 64, content_w, lh, "边距", vb,
-                   ID_MARGIN_MINUS, ID_MARGIN_PLUS);
+  ui_frame(renderer, M, card_y, content_w, card_h);
+  ui_card(renderer, M + 8, card_y + 8, content_w - 16, card_h - 16);
+  {
+    const int ix = M + 8, iw = content_w - 16, iy = card_y + 8;
+    rt_snprintf(vb, sizeof(vb), "%.1f", reading_settings_get_spacing() / 10.0f);
+    draw_row_stepper(renderer, ix, iy, iw, lh, "行距", vb,
+                     ID_SPACING_MINUS, ID_SPACING_PLUS);
+    rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_margin());
+    draw_row_stepper(renderer, ix, iy + 64, iw, lh, "边距", vb,
+                     ID_MARGIN_MINUS, ID_MARGIN_PLUS);
+  }
 
   // 卡片 3：前光（冷暖同时亮）
-  gy = card_y + card_h + 14;
+  gy = card_y + card_h + 22;
   ui_text_tracked(renderer, M, gy, "前光（冷暖同时点亮）", 2, false, UiTheme::GRAY_TEXT_LIGHT);
-  card_y = gy + lh + 6;
+  card_y = gy + lh + 10;
   card_h = 8 * 2 + 80 * 2;
-  ui_round_stroke(renderer, M, card_y, content_w, card_h, UiTheme::RADIUS, 3);
-  draw_slider_row(renderer, M, card_y + 8, content_w, lh, "冷光", ui_settings().cold, ID_COLD_SLIDER);
-  ui_hairline(renderer, M + 24, card_y + 8 + 80 - 2, content_w - 48);
-  draw_slider_row(renderer, M, card_y + 8 + 80, content_w, lh, "暖光", ui_settings().warm, ID_WARM_SLIDER);
+  ui_frame(renderer, M, card_y, content_w, card_h);
+  ui_card(renderer, M + 8, card_y + 8, content_w - 16, card_h - 16);
+  {
+    const int ix = M + 8, iw = content_w - 16, iy = card_y + 8;
+    draw_slider_row(renderer, ix, iy, iw, lh, "冷光", ui_settings().cold, ID_COLD_SLIDER);
+    draw_slider_row(renderer, ix, iy + 80, iw, lh, "暖光", ui_settings().warm, ID_WARM_SLIDER);
+  }
 
   // 字体选择列表（点“字体”行展开）
   if (m_font_list_open)
   {
-    int lx = M + 24;
-    int ly = line_y + 18 + lh + 8 + 64 + 4;   /* 卡片1字体行下方 */
-    int lw = content_w - 48;
+    int lx = M + 8;
+    int ly = 118 + lh + 10 + 8 + 64 + 4;   /* 卡片1字体行下方 */
+    int lw = content_w - 16;
     int item_h = 56;
     int cnt = m_font_count;
     if (cnt > 8) cnt = 8;
     int lh_total = cnt * item_h + 16;
-    ui_round_fill(renderer, lx, ly, lw, lh_total, 12, 255);
-    ui_round_stroke(renderer, lx, ly, lw, lh_total, 12, 3);
+    ui_round_fill(renderer, lx, ly, lw, lh_total, UiTheme::R_MD, 255);
+    renderer->needs_gray(UiTheme::G_HAIR);
+    ui_round_stroke(renderer, lx, ly, lw, lh_total, UiTheme::R_MD, 2, UiTheme::G_HAIR);
     int cur = reading_settings_get_font_index();
     for (int i = 0; i < cnt; i++)
     {
       int iy = ly + 8 + i * item_h;
       bool sel = (i == cur);
-      if (sel) ui_round_fill(renderer, lx + 8, iy + 4, lw - 16, item_h - 8, 8, 0);
+      if (sel)
+      {
+        renderer->needs_gray(UiTheme::G_ACCENT);
+        ui_round_fill(renderer, lx + 8, iy + 4, lw - 16, item_h - 8,
+                      UiTheme::R_MD, UiTheme::G_ACCENT);
+      }
       renderer->set_text_fg(sel ? 15 : 0);
       ui_text(renderer, lx + 24, iy + (item_h - lh) / 2, m_fonts[i]);
       renderer->set_text_fg(0);
@@ -187,13 +216,16 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
 
   // 保存并退出
   int ey = UiTheme::SCREEN_H - 96;
-  ui_pill_fill(renderer, M, ey, content_w, 56);
+  renderer->needs_gray(UiTheme::G_ACCENT);
+  ui_round_fill(renderer, M, ey, content_w, 56, UiTheme::R_MD, UiTheme::G_ACCENT);
   const char *el = "保存并退出";
   int ew = renderer->get_text_width(el);
   renderer->set_text_fg(15);
   ui_text(renderer, M + (content_w - ew) / 2, ey + (56 - lh) / 2, el);
   renderer->set_text_fg(0);
   g_ui_controls.add(M, ey, content_w, 56, ID_EXIT, UI_CTL_TAP);
+
+  ui_gray_end();
 }
 
 UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)

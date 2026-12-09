@@ -286,16 +286,25 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
   const int M = UiTheme::MARGIN;
   const int content_w = W - M * 2;
 
-  ui_text(renderer, 32, UiTheme::STATUS_H + 6, "<", true);
-  g_ui_controls.add(28, UiTheme::STATUS_H, 64, 56, ID_BACK, UI_CTL_TAP);
-  int tw = renderer->get_text_width("相册", true);
-  ui_text(renderer, (W - tw) / 2, UiTheme::STATUS_H + 6, "相册", true);
+  /* 题头：圆形返回键 + 标题（与全站同一套），计数在右 */
+  {
+    const int cy = UiTheme::STATUS_H + 24, rr = 22, bx = M;
+    renderer->fill_circle(bx + rr, cy, rr, 255);
+    ui_round_stroke(renderer, bx, cy - rr, rr * 2, rr * 2, rr, 2);
+    for (int i = 0; i < 8; i++)
+    {
+      renderer->fill_rect(bx + rr - 8 + i, cy - 2 - i, 3, 3, 0);
+      renderer->fill_rect(bx + rr - 8 + i, cy + 2 + i, 3, 3, 0);
+    }
+    ui_text(renderer, bx + rr * 2 + 14, cy - lh / 2, "相册", true);
+    g_ui_controls.add(bx, cy - rr, rr * 2 + 14 + renderer->get_text_width("相册"),
+                      rr * 2, ID_BACK, UI_CTL_TAP);
+  }
 
   char cnt[24];
   rt_snprintf(cnt, sizeof(cnt), "%d", m_count);
-  ui_text_gray(renderer, W - M - renderer->get_text_width(cnt), UiTheme::STATUS_H + 10, cnt);
-
-  ui_hairline(renderer, M, UiTheme::STATUS_H + 54, content_w);
+  ui_text_gray(renderer, W - M - renderer->get_text_width(cnt),
+               UiTheme::STATUS_H + 24 - lh / 2, cnt);
 
   if (m_count == 0)
   {

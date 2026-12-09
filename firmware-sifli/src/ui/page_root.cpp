@@ -42,6 +42,7 @@ namespace
   const int ID_LIB_ROW_BASE = 100;
 
   const int ID_FILES_REFRESH = 1100;
+  const int ID_FILES_ALBUM = 1104;
   const int ID_FILES_UP = 1101;
   const int ID_FILES_PREV = 1102;
   const int ID_FILES_NEXT = 1103;
@@ -851,7 +852,7 @@ public:
     int pw = renderer->get_text_width("刷新") + 32;
     int bx = UiTheme::SCREEN_W - M - pw;
     int by = ty + (lh - pill_h) / 2;
-    ui_pill_stroke(renderer, bx, by, pw, pill_h);
+    ui_round_stroke(renderer, bx, by, pw, pill_h, UiTheme::R_MD, 2);
     {
       int tw = renderer->get_text_width("刷新");
       ui_text(renderer, bx + (pw - tw) / 2, by + (pill_h - lh) / 2, "刷新");
@@ -862,11 +863,21 @@ public:
     {
       int uw = renderer->get_text_width("上级") + 32;
       int ux = bx - uw - 10;
-      ui_pill_stroke(renderer, ux, by, uw, pill_h);
+      ui_round_stroke(renderer, ux, by, uw, pill_h, UiTheme::R_MD, 2);
       int tw = renderer->get_text_width("上级");
       ui_text(renderer, ux + (uw - tw) / 2, by + (pill_h - lh) / 2, "上级");
       g_ui_controls.add(ux, by, uw, pill_h, ID_FILES_UP, UI_CTL_TAP);
       bx = ux;
+    }
+    {
+      /* 相册入口：首页改版后应用宫格不再存在，图片浏览放到「文件」页首行 */
+      int aw = renderer->get_text_width("相册") + 32;
+      int ax = bx - aw - 10;
+      ui_round_stroke(renderer, ax, by, aw, pill_h, UiTheme::R_MD, 2);
+      int tw = renderer->get_text_width("相册");
+      ui_text(renderer, ax + (aw - tw) / 2, by + (pill_h - lh) / 2, "相册");
+      g_ui_controls.add(ax, by, aw, pill_h, ID_FILES_ALBUM, UI_CTL_TAP);
+      bx = ax;
     }
 
     // 路径（灰色，裁剪）；卡根目录显示为 "SD 卡 /"，子目录只显示卡内相对路径
@@ -981,6 +992,11 @@ public:
   {
     (void)gesture; (void)x; (void)y;
 
+    if (id == ID_FILES_ALBUM)
+    {
+      app.push(new PageAlbum());
+      return UiEventResult::HANDLED;
+    }
     if (id == ID_FILES_REFRESH)
     {
       rescan();
