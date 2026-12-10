@@ -141,8 +141,17 @@ static void BSP_PIN_Common(void)
 #endif
 
     // UART1 - debug
+    /* BC-601: PA18/PA19 被 EPD_CLK(WR) / EPD_OE 占用（BSP_PIN_LCD 会覆盖）。
+     * SF32LB52X 的 UART 是可路由矩阵，把 console 迁到空闲脚 PA31(TX)/PA37(RX)。
+     * 原厂用 PA32/PA33，但本板 PA32=USB检测、PA33=前光HWEN，故选 PA31/PA37。
+     * 必须在 BSP_PIN_LCD 之前完成，否则串口会被 EPD 驱动抢走。 */
+#ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
+    HAL_PIN_Set(PAD_PA37, USART1_RXD, PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA31, USART1_TXD, PIN_PULLUP, 1);
+#else
     HAL_PIN_Set(PAD_PA18, USART1_RXD, PIN_PULLUP, 1);
     HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_PULLUP, 1);
+#endif
 
 
     // Key1 - Power key

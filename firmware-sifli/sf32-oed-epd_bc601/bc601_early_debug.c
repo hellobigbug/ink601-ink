@@ -32,7 +32,7 @@ static void bc_uart_init(void)
     /* ⚠️ 只做最小改动：仅把 TX 引脚复用为 USART1、仅打开发送使能。
      * 接收使能、波特率、其余控制位以及 RX 引脚全部保持 ROM 原样——刷机工具靠这些原样配置
      * 才能进入调试模式；之前把 CR1 整个重写(接收位被关)导致设备无法连接，只能靠磁铁下载模式救回。 */
-    HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA31, USART1_TXD, PIN_NOPULL, 1);  /* BC-601: PA19 被 EPD_OE 占用，迁到 PA31 */
     hwp_usart1->CR1 |= USART_CR1_TE;
     bc_uart_magic = BC_UART_MAGIC;
 }
@@ -101,7 +101,7 @@ static void bc_sbl_put(const char *s)
  * 只做“使能发送 + TX 引脚复用”，不改波特率/接收，避免破坏 ROM/刷机工具的串口状态。 */
 void sbl_entry_mark(const char *s)
 {
-    HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA31, USART1_TXD, PIN_NOPULL, 1);  /* BC-601: PA19 被 EPD_OE 占用，迁到 PA31 */
     hwp_usart1->CR1 |= USART_CR1_TE;
     bc_sbl_put(s);
     bc_sbl_put("\r\n");
@@ -121,7 +121,7 @@ void sbl_entry_hex(const char *s, uint32_t v)
         buf[n++] = d < 10 ? '0' + d : 'A' + d - 10;
     }
     buf[n++] = '\r'; buf[n++] = '\n';
-    HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA31, USART1_TXD, PIN_NOPULL, 1);  /* BC-601: PA19 被 EPD_OE 占用，迁到 PA31 */
     hwp_usart1->CR1 |= USART_CR1_TE;
     boot_uart_tx(hwp_usart1, (uint8_t *)buf, n);
 }
