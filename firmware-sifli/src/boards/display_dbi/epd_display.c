@@ -106,7 +106,7 @@ static uint16_t epic_out_buffer_idx = 0;
 static uint16_t epic_out_buffer[2][LCD_HOR_RES_MAX];
 static uint32_t lut_copy_ticks;
 
-static int g_part_disp_times = 10;      // After g_part_disp_times-1 partial refreshes, perform a full refresh once
+static int g_part_disp_times = 40;      // 官方默认 FULL_REFRESH_PAGE_COUNT=40
 static int reflesh_times = 0;   // Total number of refreshes performed
 static int g_fast_mode;         /* 1: 极速黑白局刷（12 帧） */
 extern int epd_panel_temperature;   /* 由 bc601_epd_power.c 在 FP9931 初始化时读取，默认 26℃ */
@@ -128,7 +128,7 @@ void epd_display_set_always_full(int on)
 {
     g_fast_mode = 0;
     epd_wave_set_fast(0);
-    g_part_disp_times = on ? 1 : 10;
+    g_part_disp_times = on ? 1 : 40;
     reflesh_times = 0;
 }
 
@@ -763,14 +763,14 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     lut_copy_ticks = 0;
     dirty_rows_skipped = 0;
     single_ticks = 0;
-    /* 周期清屏（GC16 clean）时先全刷黑再刷内容，彻底清残影；
-     * 普通刷新只做 GL16 差分（未变化像素不驱动），不闪。 */
-    int clear_pass = (mode == EPD_DRAW_MODE_FULL && clean_now) ? 1 : 0;
-    for (int pass = 0; pass <= clear_pass; pass++)
+    /* 单遍刷新：真实 old->new 交给 GC16/GL16 波形处理（官方也是单遍 32 帧）。
+     * 周期清屏不再先做一次“new 清 0”的 clear_pass（旧实现等于 60 帧 + 两次整屏闪），
+     * 去残影交给 GC16 自身；需要不闪的彻底重驱时用隐形全刷（reinforce）。 */
+    for (int pass = 0; pass <= 0; pass++)
     {
         s_frame_has_gray = 0;
         CopyToMixedGrayBuffer(hlcdc, RGBCode, Xpos0, Ypos0, Xpos1, Ypos1);
-        /* 零星灰阶像素（不到 1%，多为残留）按纯黑白处理：就近取黑/白，波形只需送 10 帧 */
+        /* 零星灰阶像素（不到 1%，多为残留）按纯黑白处理：就近取黑/白，波形可跳过前面的空帧 */
         if (s_frame_has_gray > 0 && s_frame_has_gray < (int)(LCD_HOR_RES_MAX * LCD_VER_RES_MAX / 100))
         {
             uint32_t *p = (uint32_t *)mixed_framebuffer;
@@ -803,17 +803,10 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
             }
         }
         /* 按本帧实际内容决定从第几帧开始送 */
-        epd_wave_set_bw_only((clear_pass && pass == 0) ? 1 : !s_frame_has_gray);
+        epd_wave_set_bw_only(!s_frame_has_gray);
         epd_wave_gl16_once = want_gl16;
         frame_times = epd_wave_table_get_frames(temperature, mode);
         epd_wave_gl16_once = 0;
-        if (clear_pass && pass == 0)
-        {
-            uint32_t *p = (uint32_t *)mixed_framebuffer;
-            uint32_t n = (LCD_HOR_RES_MAX * LCD_VER_RES_MAX) / 4;   /* 8bpp：每像素 1 字节 */
-            while (n--)
-                *p++ &= 0x0F0F0F0Fu;   /* 新像素置 0（黑），旧帧值保留 */
-        }
         /* EPIC 用 DMA 从物理内存读混合帧缓冲，CPU 刚写的数据还在 D-Cache 里，
          * 必须先写回，否则会读到上一帧/部分旧数据（残影、竖条纹、双页码）。 */
         mpu_dcache_clean(&mixed_framebuffer[0], sizeof(mixed_framebuffer));

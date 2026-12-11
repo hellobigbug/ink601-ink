@@ -8,10 +8,10 @@
 #include <string.h>
 #include <stdio.h>
 
-// 刷新策略选项：5/10/20 次清屏一次（其余刷新走官方 GL16 灰阶差分），0=每次GC16清屏，-1=极速黑白局刷
-static const int kFullRefreshOptions[] = {5, 10, 20, 0, -1};
+// 刷新策略选项：5/10/40 次清屏一次（官方默认 40；其余刷新走 GL16 灰阶差分），0=每次GC16清屏，-1=极速黑白局刷
+static const int kFullRefreshOptions[] = {5, 10, 40, 0, -1};
 static const int kFullRefreshOptionsCount = sizeof(kFullRefreshOptions) / sizeof(kFullRefreshOptions[0]);
-static int full_refresh_idx = 1; // 默认“每10次”完整清屏：其余刷新走 GL16 差分（只驱动变化像素，保留灰阶、不整屏闪）
+static int full_refresh_idx = 2; // 默认与官方一致：每 40 次局刷做一次完整清屏，其余走 GL16 差分（只驱动变化像素，保留灰阶、不整屏闪）
 
 // 获取当前全刷周期值
 int screen_get_full_refresh_period()
