@@ -97,6 +97,8 @@ build_sf32-oed-epd_v11_hcpu\uart_download.bat
 
 按脚本提示输入串口号。
 
+> 卡死 / NAND 读写失败的救砖恢复流程（2026-12-11 实测，含 DAP 强制复位、正确 ram_patch 基址、SysTick 保活与预擦除）：见 [docs/救砖恢复流程_20261211.md](docs/救砖恢复流程_20261211.md)。
+
 参考：[SiFli 官方编译/烧录文档](https://docs.sifli.com/projects/sdk/latest/sf32lb52x/quickstart/build.html)
 
 ### menuconfig

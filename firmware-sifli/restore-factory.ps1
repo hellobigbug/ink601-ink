@@ -6,12 +6,18 @@
 # leaves slot B holding our data, and the SBL switches to slot B whenever the
 # RTC OTA state says so. So both slots must be written back.
 #
-# Usage: .\restore-factory.ps1 -Port COM8 [-FactoryDir <dir>]
+# Usage: .\restore-factory.ps1 -Port COM8 [-FactoryDir <dir>] [-WithResources]
+#
+# -WithResources additionally rewrites root (0x62940000, /fonts etc.) and epdui
+# (0x69000000, /epdui/epdui_config). Needed when the system UI shows tofu
+# (Chinese -> boxes): the custom-era firmware/font experiments can corrupt the
+# font files in root. Off by default to preserve user data.
 param(
     [Parameter(Mandatory=$true)][string]$Port,
     [string]$FactoryDir = 'D:\code\刷机工具及固件\analysis\bc_601_v10_epd',
     [string]$Sftool = 'D:\code\tools\sftool\sftool.exe',
-    [int]$Attempts = 6
+    [int]$Attempts = 6,
+    [switch]$WithResources
 )
 
 $ErrorActionPreference = 'Continue'
@@ -22,8 +28,12 @@ $files = @{
     Sbl = Join-Path $FactoryDir 'bootloader.bin'
     App = Join-Path $FactoryDir 'ER_IROM1.bin'
     Sys = Join-Path $FactoryDir 'sys.bin'
+    Root = Join-Path $FactoryDir 'root.bin'
+    Epdui = Join-Path $FactoryDir 'epdui.bin'
 }
-foreach ($k in $files.Keys) {
+$required = @('Ftab','FtabB','Sbl','App','Sys')
+if ($WithResources) { $required += @('Root','Epdui') }
+foreach ($k in $required) {
     if (-not (Test-Path $files[$k])) { throw "file not found: $($files[$k])" }
 }
 
@@ -51,13 +61,18 @@ foreach ($k in @('Ftab','FtabB','Sbl','App','Sys')) {
 }
 
 # Addresses follow downfile.ini. App A and app B are separate slots.
-$write = $common + @('--connect-attempts', '8', 'write_flash', '--no-compress', '--verify',
+$targets = @(
     "$($files.Ftab)@0x62000000",
     "$($files.FtabB)@0x62020000",
     "$($files.Sbl)@0x62060000",
     "$($files.Sys)@0x62080000",
     "$($files.App)@0x62100000",
     "$($files.App)@0x62460000")
+if ($WithResources) {
+    $targets += @("$($files.Root)@0x62940000", "$($files.Epdui)@0x69000000")
+    Write-Host "including root + epdui (fonts / epdui_config)" -ForegroundColor Yellow
+}
+$write = $common + @('--connect-attempts', '8', 'write_flash', '--no-compress', '--verify') + $targets
 if (-not (Invoke-Sftool $write)) { Write-Host "RESTORE FAILED (write)" -ForegroundColor Red; exit 1 }
 Write-Host "write OK" -ForegroundColor Green
 
@@ -70,13 +85,19 @@ $vs = Join-Path $tmp 'sbl.bin'
 $vsys = Join-Path $tmp 'sys.bin'
 $va = Join-Path $tmp 'app_a.bin'
 $vb = Join-Path $tmp 'app_b.bin'
-$read = $common + @('--connect-attempts', '8', 'read_flash',
+$readTargets = @(
     "$vf@0x62000000:00000400",
     "$vfb@0x62020000:00000400",
     "$vs@0x62060000:00000010",
     "$vsys@0x62080000:00000010",
     "$va@0x62100000:00000010",
     "$vb@0x62460000:00000010")
+if ($WithResources) {
+    $vroot = Join-Path $tmp 'root.bin'
+    $vepdui = Join-Path $tmp 'epdui.bin'
+    $readTargets += @("$vroot@0x62940000:00000400", "$vepdui@0x69000000:00000400")
+}
+$read = $common + @('--connect-attempts', '8', 'read_flash') + $readTargets
 if (-not (Invoke-Sftool $read)) { Write-Host "RESTORE OK, but read-back verify failed to connect" -ForegroundColor Yellow; exit 0 }
 
 $bad = 0
@@ -84,6 +105,7 @@ $pairs = @(
     @($files.Ftab, $vf), @($files.FtabB, $vfb), @($files.Sbl, $vs),
     @($files.Sys, $vsys), @($files.App, $va), @($files.App, $vb)
 )
+if ($WithResources) { $pairs += @(@($files.Root, $vroot), @($files.Epdui, $vepdui)) }
 foreach ($pair in $pairs) {
     $a = [IO.File]::ReadAllBytes($pair[0]); $b = [IO.File]::ReadAllBytes($pair[1])
     $diff = 0

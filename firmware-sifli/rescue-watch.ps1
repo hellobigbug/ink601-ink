@@ -1,6 +1,10 @@
 # Rescue watcher: continuously probe the chip; the moment it answers,
 # restore factory firmware automatically. Run this and leave it alone.
 #
+# NOTE (2026-12-11): this script uses sftool's own stub and relies on the app
+# being able to answer "reboot".  If the core is stuck in a fault loop, use the
+# UART-DAP recovery path instead: docs/救砖恢复流程_20261211.md
+#
 # Usage: .\rescue-watch.ps1 -Port COM8 [-Minutes 120]
 param(
     [string]$Port = 'COM8',
