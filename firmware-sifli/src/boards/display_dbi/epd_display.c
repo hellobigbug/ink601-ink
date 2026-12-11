@@ -567,6 +567,14 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
         while (hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) {;}
         wait_lcd_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
 
+        /* 官方 = 1032 像素/行（1024 可视 + 8 哑列）。本驱动层宽 1024，
+         * 在 LE 前补 8 个 SDCLK，补足面板源驱动的 1032 位位移。 */
+        for (uint32_t i = 0; i < 8; i++)
+        {
+            hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk;
+            while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;}
+        }
+
         //LEL
         for(uint32_t i = 0; i < p_timing_config->LEL; i++)
         {
@@ -645,6 +653,14 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
         uint32_t start_tick = HAL_DBG_DWT_GetCycles();
         while (hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) {;}
         wait_lcd_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
+
+        /* 官方 = 1032 像素/行（1024 可视 + 8 哑列）。本驱动层宽 1024，
+         * 在 LE 前补 8 个 SDCLK，补足面板源驱动的 1032 位位移。 */
+        for (uint32_t i = 0; i < 8; i++)
+        {
+            hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk;
+            while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;}
+        }
 
         //LEL
         for(uint32_t i = 0; i < p_timing_config->LEL; i++)
