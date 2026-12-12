@@ -25,6 +25,8 @@ ink601/
 │   ├── 09_视觉精修规范.md      ⭐ ADR-25 执行版：字号阶/圆角梯/竖直节奏/验收表
 │   └── 用户说明书.md           面向零基础用户的操作手册
 ├── firmware/                 C 固件骨架（41 头文件 + 46 源文件 + 12 测试源 + 测试 + 工具）
+├── firmware-sifli/           自研固件实机工程（scons + SiFli SDK 板级适配，可编译烧录）
+├── official-firmware/        官方固件 NAND 整包与一键恢复脚本（刷回原厂用）
 ├── prototype/                墨水屏 UI 交互原型（1:1 模拟 758×1024）
 └── .debug/ui-ink601-debug.md 设计手札与 Checkfix 实测结果
 ```
