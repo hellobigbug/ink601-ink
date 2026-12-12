@@ -22,8 +22,9 @@ extern const EpdFont regular_font;
 extern const EpdFont bold_font;
 extern const EpdFont italic_font;
 extern const EpdFont bold_italic_font;
-extern void SD_card_power_off();  
-extern void SD_card_power_on(); 
+extern void SD_card_power_off();
+extern void SD_card_power_on();
+extern rt_err_t msd_reinit(void);
 extern void PowerDownCustom(void);
 }
 extern Battery *battery;
@@ -226,8 +227,19 @@ void SF32Paper::start_filesystem()
 {
     LOG_I("SF32Paper::start_filesystem");
 #ifdef RT_USING_SPI_MSD
-    /* 复位后 pad 可能残留上一次运行的 GPIO 停车态 → 挂载前先复用回 SPI1 */
+    /* 官方顺序：先上电 + 引脚复用回 SPI1，再初始化卡（BSP_TF_Power_Up 之后才
+     * rt_spi_msd_init）。反过来的话卡是在引脚被复用成 GPIO 时初始化的，
+     * 复位后偶发初始化“能过但块读全错”。 */
     SD_card_power_on();
+    rt_thread_mdelay(50);
+    for (int i = 0; i < 3; i++)
+    {
+        rt_err_t r = msd_reinit();
+        LOG_I("[tf] msd_reinit try%d=%d", i, (int)r);
+        if (r == RT_EOK) break;
+        SD_card_power_on();
+        rt_thread_mdelay(200);
+    }
 #endif
 #ifndef _WIN32
 #ifndef FS_REGION_START_ADDR
@@ -289,8 +301,19 @@ void SF32Paper::start_filesystem()
     if (rt_device_find("sd0"))
     {
         mkdir("/sdcard", 0777);
-        /* 卡是 MBR+FAT32@1MB：FatFs FF_MULTI_PARTITION 按 VolToPart 自动解析分区 1 */
-        if (dfs_mount("sd0", "/sdcard", "elm", 0, 0) == 0)
+        /* 卡是 MBR+FAT32@1MB：FatFs FF_MULTI_PARTITION 按 VolToPart 自动解析分区 1。
+         * 上电后卡要 ~100ms 才稳定，挂载失败按官方做法重试（含一次重新识别）。 */
+        int mr = -1;
+        for (int i = 0; i < 3; i++)
+        {
+            SD_card_power_on();
+            if (i > 0) msd_reinit();
+            mr = dfs_mount("sd0", "/sdcard", "elm", 0, 0);
+            LOG_I("[tf] mount sd0 try%d r=%d", i, mr);
+            if (mr == 0) break;
+            rt_thread_mdelay(200);
+        }
+        if (mr == 0)
         {
             LOG_I("mount TF sd0 to /sdcard success\n");
         }

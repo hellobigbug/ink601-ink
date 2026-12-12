@@ -8,7 +8,7 @@
  */
 #include <rtconfig.h>
 
-#if defined(BSP_USING_RTTHREAD) && !defined(CFG_BOOTROM) && !defined(CFG_BOOTLOADER) && defined(BSP_USING_BOARD_SF32_OED_EPD_BC601)
+#if defined(BSP_USING_RTTHREAD) && !defined(CFG_BOOTROM) && defined(BSP_USING_BOARD_SF32_OED_EPD_BC601)
 
 #include <rtthread.h>
 #include <rtdevice.h>
@@ -356,6 +356,11 @@ static void bl_hw_en(int on)
     bl_enabled = on;
 }
 
+/* 软件缓存 CONTROL(0x00) 的使能位。官方实现每次写都会清掉另一路；
+ * 做真混光需要两路同时开，不能靠 mm_rd 读改写——I2C 读失败时 ctrl
+ * 被当成 0，warm=0 的关闭分支会把整块前光关掉（冷光调不亮的根因）。 */
+static uint8_t bl_ctrl_bits = 0x1E;
+
 /* 官方 bl_hw_init：LM3630A 初始化寄存器序列 */
 void bc601_frontlight_init(void)
 {
@@ -371,6 +376,7 @@ void bc601_frontlight_init(void)
     for (i = 0; i < 8; i++)
         mm_wr(hwp_i2c3, LM3630A_ADDR, seq[i][0], seq[i][1]);
     i2c3_lock_give();
+    bl_ctrl_bits = 0x1E;   /* seq 中 reg0x00=0x1E（两路使能位都在） */
     bl_inited = 1;
 }
 
@@ -392,10 +398,9 @@ static void bl_ch_set(int warm, int pct)
         level = (uint8_t)((v * 255) / 100);
         if ((level & 0xFC) == 0)
             level = 4;
-        /* P1-9：ctrl 读改写整体持锁（可重入，内层 mm_* 嵌套安全） */
         i2c3_lock_take();
-        if (0 == mm_rd(hwp_i2c3, LM3630A_ADDR, 0x00, &ctrl))
-            mm_wr(hwp_i2c3, LM3630A_ADDR, 0x00, (uint8_t)((ctrl & 0x7F) | bit));
+        bl_ctrl_bits = (uint8_t)((bl_ctrl_bits & 0x7F) | bit);
+        mm_wr(hwp_i2c3, LM3630A_ADDR, 0x00, bl_ctrl_bits);
         i2c3_lock_give();
         HAL_Delay_us(1000);
         mm_wr(hwp_i2c3, LM3630A_ADDR, reg, level);
@@ -403,16 +408,13 @@ static void bl_ch_set(int warm, int pct)
     else
     {
         mm_wr(hwp_i2c3, LM3630A_ADDR, reg, 0);
-        i2c3_lock_take();   /* P1-9：ctrl 读改写整体持锁 */
-        if (0 == mm_rd(hwp_i2c3, LM3630A_ADDR, 0x00, &ctrl))
+        i2c3_lock_take();
+        bl_ctrl_bits &= (uint8_t)~bit;
+        mm_wr(hwp_i2c3, LM3630A_ADDR, 0x00, bl_ctrl_bits);
+        if ((bl_ctrl_bits & 0x06) == 0)
         {
-            ctrl &= (uint8_t)~bit;
-            mm_wr(hwp_i2c3, LM3630A_ADDR, 0x00, ctrl);
-            if ((ctrl & 0x06) == 0)
-            {
-                bl_hw_en(0);
-                bl_inited = 0;
-            }
+            bl_hw_en(0);
+            bl_inited = 0;
         }
         i2c3_lock_give();
     }
@@ -1472,6 +1474,38 @@ static int blreg(int argc, char **argv)
     return 0;
 }
 MSH_CMD_EXPORT(blreg, backlight register read);
+/* msh：blwr <reg_hex> <val_hex> —— 直接写 LM3630A 寄存器（排障用） */
+static int blwr(int argc, char **argv)
+{
+    uint8_t v = 0;
+    int reg = 0, val = 0, r;
+    static const char *hx[2] = {0, 0};
+    if (argc < 3) { rt_kprintf("usage: blwr <reg_hex> <val_hex>\n"); return 0; }
+    hx[0] = argv[1]; hx[1] = argv[2];
+    for (int i = 0; i < 2; i++)
+    {
+        const char *s = hx[i];
+        int x = 0;
+        if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+        while (*s)
+        {
+            int c = *s++;
+            if (c >= '0' && c <= '9') x = x * 16 + (c - '0');
+            else if (c >= 'a' && c <= 'f') x = x * 16 + (c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') x = x * 16 + (c - 'A' + 10);
+            else break;
+        }
+        if (i == 0) reg = x; else val = x;
+    }
+    i2c3_lock_take();
+    r = mm_wr(hwp_i2c3, LM3630A_ADDR, (uint8_t)reg, (uint8_t)val);
+    i2c3_lock_give();
+    mm_rd(hwp_i2c3, LM3630A_ADDR, (uint8_t)reg, &v);
+    rt_kprintf("BLWR r=%d reg[0x%02X]<=0x%02X read=0x%02X\n", r, reg, val, v);
+    return 0;
+}
+MSH_CMD_EXPORT(blwr, backlight register write);
+
 
 /* msh：touchdbg on/off + touchdump —— 离线记录触摸状态到 RAM
  * 用法：串口接着时 touchdbg on -> 拔磁铁点屏幕 -> 插回磁铁 -> touchdump */

@@ -31,8 +31,8 @@ public:
   virtual bool opaque() const { return false; }
   // 快速局刷页（纯黑白 UI）：tick 时用 12 帧快速波形，切换更跟手
   virtual bool fastRefresh() const { return false; }
-  // 页面字重（FreeType bold 级 0-2）：UI 默认中黑，阅读页随用户设置
-  virtual int fontBold() const { return 1; }
+  // 页面字重（FreeType bold 级 0-2）：UI 默认偏黑，阅读页随用户设置
+  virtual int fontBold() const { return 2; }
   // 页面 UI 字号（像素）：UI 固定 28，阅读页返回用户字号（避免全局字号互相污染）
   virtual int uiFontSize() const { return 28; }
   // 页面行距倍数：UI 固定 1.0，阅读页返回用户行距。否则阅读页调大行距后返回 UI，
@@ -92,6 +92,10 @@ public:
   void requestFullRefresh() { m_full_once = true; }
   // 下一次刷新走 GL16 灰阶差分（不闪、清灰阶残影）：tab 切换等大面积变化
   void requestGl16() { m_gl16_once = true; }
+  // 快速局刷之后是否还欠一次灰阶“润色”（把抗锯齿灰阶真正驱动到面板）
+  bool grayPolishPending() const { return m_gray_pending; }
+  // 用当前帧缓冲直接做一次 GL16 刷新（不重绘），用于交互停顿后的抗锯齿润色
+  void grayPolish();
 
   // 分发一次已完成识别的手势
   bool handleInput(const UiInput &input);
@@ -119,6 +123,7 @@ private:
   bool m_dirty;
   bool m_full_once;
   bool m_gl16_once = false;
+  bool m_gray_pending = false;   // 快速局刷后欠一次 GL16 抗锯齿润色
   int m_drag_id;
   int m_fast_count;   // 快速局刷计数，周期性插一次 GC16 清残影
 };

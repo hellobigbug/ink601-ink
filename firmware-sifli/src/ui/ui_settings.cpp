@@ -8,7 +8,7 @@
 #define UI_CFG_PATH "/ui.cfg"
 #define UI_CFG_BUF  1024
 
-static UiSettingsData s_settings = {30, 0, 40, 40};
+static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, "/sdcard/Documents"};
 static char s_cfg_buf[UI_CFG_BUF];
 
 UiSettingsData &ui_settings(void)
@@ -45,10 +45,22 @@ void ui_settings_load(void)
       *eq = '\0';
       const char *key = line;
       int val = atoi(eq + 1);
-      if (!strcmp(key, "timeout_min")) s_settings.timeout_min = val;
+      if (!strcmp(key, "shelf_path")) {
+        strncpy(s_settings.shelf_path, eq + 1, sizeof(s_settings.shelf_path) - 1);
+        s_settings.shelf_path[sizeof(s_settings.shelf_path) - 1] = '\0';
+      }
+      else if (!strcmp(key, "timeout_min")) s_settings.timeout_min = val;
       else if (!strcmp(key, "bt_enabled")) s_settings.bt_enabled = val ? 1 : 0;
       else if (!strcmp(key, "cold")) s_settings.cold = val;
       else if (!strcmp(key, "warm")) s_settings.warm = val;
+      else if (!strcmp(key, "pct_badge")) s_settings.pct_badge = val ? 1 : 0;
+      else if (!strcmp(key, "batt_pct")) s_settings.batt_pct = val ? 1 : 0;
+      else if (!strcmp(key, "sound")) s_settings.sound = val ? 1 : 0;
+      else if (!strcmp(key, "double_unlock")) s_settings.double_unlock = val ? 1 : 0;
+      else if (!strcmp(key, "auto_turn")) s_settings.auto_turn = val ? 1 : 0;
+      else if (!strcmp(key, "turn_sec")) s_settings.turn_sec = val;
+      else if (!strcmp(key, "lock_style")) s_settings.lock_style = val;
+      else if (!strcmp(key, "shelf_list")) s_settings.shelf_list = val ? 1 : 0;
     }
     line = nl ? nl + 1 : NULL;
   }
@@ -62,13 +74,25 @@ void ui_settings_load(void)
 
 void ui_settings_save(void)
 {
-  char buf[192];
+  char buf[384];
   int len = rt_snprintf(buf, sizeof(buf),
-                        "timeout_min=%d\nbt_enabled=%d\ncold=%d\nwarm=%d\n",
+                        "timeout_min=%d\nbt_enabled=%d\ncold=%d\nwarm=%d\n"
+                        "pct_badge=%d\nbatt_pct=%d\nsound=%d\ndouble_unlock=%d\n"
+                        "auto_turn=%d\nturn_sec=%d\nlock_style=%d\nshelf_list=%d\n"
+                        "shelf_path=%s\n",
                         s_settings.timeout_min,
                         s_settings.bt_enabled,
                         s_settings.cold,
-                        s_settings.warm);
+                        s_settings.warm,
+                        s_settings.pct_badge,
+                        s_settings.batt_pct,
+                        s_settings.sound,
+                        s_settings.double_unlock,
+                        s_settings.auto_turn,
+                        s_settings.turn_sec,
+                        s_settings.lock_style,
+                        s_settings.shelf_list,
+                        s_settings.shelf_path);
   int fd = open(UI_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
   if (fd < 0)
   {

@@ -78,6 +78,11 @@ public:
   // 保存当前阅读位置的锚点（进入设置前调用）
   void save_anchor(int &out_block_index, int &out_line_index);
 
+  // 目录（来自 EPUB NCX/TOC）：条目名 + 对应 spine 章节号
+  int toc_count();
+  const char *toc_title(int index);
+  int toc_spine(int index);
+
   // 字体/排版变更后，根据锚点重新定位页码（排完全部后调用）
   void restore_by_anchor(int block_index, int line_index);
 

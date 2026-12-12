@@ -97,8 +97,6 @@ build_sf32-oed-epd_v11_hcpu\uart_download.bat
 
 按脚本提示输入串口号。
 
-> 卡死 / NAND 读写失败的救砖恢复流程（2026-12-11 实测，含 DAP 强制复位、正确 ram_patch 基址、SysTick 保活与预擦除）：见 [docs/救砖恢复流程_20261211.md](docs/救砖恢复流程_20261211.md)。
-
 参考：[SiFli 官方编译/烧录文档](https://docs.sifli.com/projects/sdk/latest/sf32lb52x/quickstart/build.html)
 
 ### menuconfig
@@ -319,36 +317,3 @@ menuconfig --board=sf32-oed-epd_v12 --board_search_path=..
 
 - 上游项目：[atomic14/diy-esp32-epub-reader](https://github.com/atomic14/diy-esp32-epub-reader)
 - SiFli SDK 与开发文档支持
-
----
-
-## 构建环境（2026-12 复核）
-
-本机验证过的组合：
-
-| 组件 | 路径 / 版本 |
-|---|---|
-| SiFli SDK | `D:/code/sifli-sdk`（含 `middleware/bluetooth` 子模块） |
-| ARM GCC | `D:/code/toolchain/gnu_gcc/arm_gcc_14.2.1`（14.2.1 20241119） |
-| scons | 4.11.1 |
-| Python 依赖 | `jinja2` / `rich` / `scons` |
-
-```bash
-export SIFLI_SDK="D:/code/sifli-sdk/"
-export RTT_CC=gcc
-export RTT_EXEC_PATH="D:/code/toolchain/gnu_gcc/arm_gcc_14.2.1/bin"
-export PYTHONPATH="$SIFLI_SDK/tools/build;$SIFLI_SDK/tools"
-export PATH="$RTT_EXEC_PATH:$PATH"
-export BC601_SKIP_JLINK_SCRIPT=1     # 本板用 sftool 刷机，跳过 JLink 脚本生成
-
-cd project
-scons --board=sf32-oed-epd_bc601 --board_search_path=.. --no-sf-pkg -j8
-```
-
-### 本仓库相对 SDK 的两处补丁
-
-`BC601_SKIP_JLINK_SCRIPT=1` 时，`tools/build/building.py` 的
-`GenDownloadScript()` 会直接返回。原因：SDK 的 PTAB v3 路径在生成
-JLink 下载脚本时踩 `'NoneType' has no attribute 'get_ninfo'`，
-会把整个构建打断，而 `main.bin` / `ftab.bin` 其实已经产出。
-不设这个变量也可以，只要接受构建最后一步报错。

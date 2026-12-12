@@ -34,7 +34,7 @@ env.PrependENVPath('PATH', rtconfig.EXEC_PATH)
 # 需对 SDK 的 system_bf0_ap.c 也生效，所以加在主 env 的全局 CPPDEFINES（ PrepareBuilding 之前设置，
 # 这样 SDK 源文件编译时就能看到该宏）
 if 'bc601' in (GetBoardName() or ''):
-    env.Append(CPPDEFINES=['BC601_EARLY_DEBUG', 'BC601_RAW_BLOCK_DISK'])
+    env.Append(CPPDEFINES=['BC601_EARLY_DEBUG'])
 
 # Prepare building environment
 objs = PrepareBuilding(env)

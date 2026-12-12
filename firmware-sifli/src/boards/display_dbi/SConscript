@@ -5,9 +5,7 @@ inc = [cwd]
 src = Glob('*.c')
 CPPPATH = [cwd + '/../../common', cwd]
 
-# Same as OpenSiFli/EPD_Reader: selected by the Custom LCD driver choice
-# in project/Kconfig.proj (LCD_USING_EPD_YZC085_V100 selects LCD_USING_OPM060D).
-if not GetDepend("BSP_USING_BUILTIN_LCD"):
+if not GetDepend('BSP_USING_BUILT_LCD'):
     group = DefineGroup('Drivers', src, depend = ['LCD_USING_OPM060D'], CPPPATH = CPPPATH)
 
 Return('group')

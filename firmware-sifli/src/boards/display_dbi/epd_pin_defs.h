@@ -10,12 +10,6 @@
 #include <rtconfig.h>
 
 #ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
-/* EPD 时序脚由 sf32-oed-epd_base/Kconfig.board 提供
- * （EPD_CLK=4 / LE=9 / OE=5 / SPH=6 / STV=0 / CPV=1 / GMODE=3，
- * 数据线 D0..D7 = 7/8/37/39/40/41/42/43）。
- * 之前这里按反汇编猜过一组 18/20/21/22/51/53/54，与官方定义完全不符，
- * 已删除——猜的值会让面板收到错误的时序信号。 */
-
 /* bc_601: TPS_* 焊盘被复用为 AW9523B I2C3(PA38/PA20) 等，不能按 GPIO 驱动 */
 #define TPS_WAKEUP_H_hs() do {} while (0)
 #define TPS_WAKEUP_L_hs() do {} while (0)

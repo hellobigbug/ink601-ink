@@ -50,15 +50,25 @@ static const int LINE_SPACINGS[] = {10, 12, 14, 16, 18, 20};
 static const int LINE_SPACINGS_COUNT = sizeof(LINE_SPACINGS) / sizeof(LINE_SPACINGS[0]);
 
 /* 边距档位（像素） */
-static const int MARGINS[] = {5, 8, 11, 14, 17, 20};
+static const int MARGINS[] = {5, 8, 11, 14, 17, 20, 24, 28, 32, 36, 40, 45, 50};
 static const int MARGINS_COUNT = sizeof(MARGINS) / sizeof(MARGINS[0]);
+
+/* 字间距（px）与段距（占行高百分比） */
+static const int LETTERS[] = {0, 1, 2, 3, 4, 6};
+static const int LETTERS_COUNT = sizeof(LETTERS) / sizeof(LETTERS[0]);
+static const int PARAS[] = {0, 20, 30, 50, 80};
+static const int PARAS_COUNT = sizeof(PARAS) / sizeof(PARAS[0]);
 
 /* 当前状态 */
 static int g_font_type_idx = 0;
 static int g_font_size_idx = 0;
-static int g_bold_idx = 0;
+static int g_bold_idx = 2;   /* 默认字重 2：与 UI 默认一致，正文更黑且切页不清字形缓存 */
 static int g_line_spacing_idx = 1;
 static int g_margin_idx = 1;
+static int g_letter_idx = 0;
+static int g_para_idx = 2;         /* 默认段距 30% */
+static int g_book_images = 1;
+static int g_immersive = 1;
 static bool g_settings_changed = false;
 static bool g_font_changed = false;
 
@@ -96,18 +106,26 @@ void reading_settings_save(void)
         return;
     }
 
-    char buf[256];
+    char buf[384];
     int len = snprintf(buf, sizeof(buf),
                        "font_name=%s\n"
                        "font_size=%d\n"
                        "bold=%d\n"
                        "line_spacing=%d\n"
-                       "margin=%d\n",
+                       "margin=%d\n"
+                       "letter_spacing=%d\n"
+                       "para_spacing=%d\n"
+                       "book_images=%d\n"
+                       "immersive=%d\n",
                        font_manager_get_name(g_font_type_idx),
                        FONT_SIZES[g_font_size_idx],
                        BOLD_LEVELS[g_bold_idx],
                        LINE_SPACINGS[g_line_spacing_idx],
-                       MARGINS[g_margin_idx]);
+                       MARGINS[g_margin_idx],
+                       LETTERS[g_letter_idx],
+                       PARAS[g_para_idx],
+                       g_book_images,
+                       g_immersive);
 
     write(fd, buf, len);
     close(fd);
@@ -153,11 +171,12 @@ void reading_settings_load(Renderer *renderer)
 {
     char font_name[48] = {0};
     int font_size = 0, bold = 0, line_spacing = 0, margin = 0;
+    int letter_spacing = -1, para_spacing = -1, book_images = -1, immersive = -1;
     bool file_loaded = false;
 
     int fd = open(SETTINGS_FILE_PATH, O_RDONLY);
     if (fd >= 0) {
-        char buf[256] = {0};
+        char buf[384] = {0};
         int n = read(fd, buf, sizeof(buf) - 1);
         close(fd);
 
@@ -177,6 +196,14 @@ void reading_settings_load(Renderer *renderer)
                     line_spacing = atoi(line + 13);
                 } else if (strncmp(line, "margin=", 7) == 0) {
                     margin = atoi(line + 7);
+                } else if (strncmp(line, "letter_spacing=", 15) == 0) {
+                    letter_spacing = atoi(line + 15);
+                } else if (strncmp(line, "para_spacing=", 13) == 0) {
+                    para_spacing = atoi(line + 13);
+                } else if (strncmp(line, "book_images=", 12) == 0) {
+                    book_images = atoi(line + 12);
+                } else if (strncmp(line, "immersive=", 10) == 0) {
+                    immersive = atoi(line + 10);
                 }
                 line = strtok(NULL, "\n");
             }
@@ -193,9 +220,13 @@ void reading_settings_load(Renderer *renderer)
                font_name, font_size, bold, line_spacing, margin);
 
     g_font_size_idx = find_index(FONT_SIZES, FONT_SIZES_COUNT, font_size, 0);
-    g_bold_idx = find_index(BOLD_LEVELS, BOLD_LEVELS_COUNT, bold, 0);
+    g_bold_idx = find_index(BOLD_LEVELS, BOLD_LEVELS_COUNT, bold, 2);
     g_line_spacing_idx = find_index(LINE_SPACINGS, LINE_SPACINGS_COUNT, line_spacing, 1);
     g_margin_idx = find_index(MARGINS, MARGINS_COUNT, margin, 1);
+    if (letter_spacing >= 0) g_letter_idx = find_index(LETTERS, LETTERS_COUNT, letter_spacing, 0);
+    if (para_spacing >= 0) g_para_idx = find_index(PARAS, PARAS_COUNT, para_spacing, 2);
+    if (book_images >= 0) g_book_images = book_images ? 1 : 0;
+    if (immersive >= 0) g_immersive = immersive ? 1 : 0;
 
     int font_idx = find_font_by_name(font_name);
     if (font_idx < 0) {
@@ -204,19 +235,12 @@ void reading_settings_load(Renderer *renderer)
     } else if (font_idx == 0) {
         g_font_type_idx = 0;
     } else {
-        rt_kprintf("[settings] Restoring font [%d] %s...\n", font_idx, font_name);
-        renderer->show_busy();
-        int new_size = FONT_SIZES[g_font_size_idx];
-        int ret = font_manager_select(font_idx, new_size);
-        if (ret != 0) {
-            rt_kprintf("[settings] Font load failed (%d), fallback to Default\n", ret);
-            g_font_type_idx = 0;
-        } else {
-            g_font_type_idx = font_idx;
-            rt_kprintf("[settings] Font restored OK\n");
-        }
+        /* 只记录选择；真正的 Face 在进入阅读页时加载（UI 始终用内置字体）。
+         * 这样开机不会被 30MB 字体拖慢，也不会让书架用大字体排版。 */
+        g_font_type_idx = font_idx;
+        rt_kprintf("[settings] Font selected: [%d] %s (loaded on reader enter)\n",
+                   font_idx, font_name);
     }
-
     int target_size = FONT_SIZES[g_font_size_idx];
     if (epd_font_ft_get_size() != target_size) {
         epd_font_ft_set_size(target_size);
@@ -224,6 +248,7 @@ void reading_settings_load(Renderer *renderer)
     epd_font_ft_set_bold(BOLD_LEVELS[g_bold_idx]);
     float spacing = LINE_SPACINGS[g_line_spacing_idx] / 10.0f;
     epd_font_ft_set_line_spacing(spacing);
+    epd_font_ft_set_letter_spacing(LETTERS[g_letter_idx]);
     int m = MARGINS[g_margin_idx];
     renderer->set_margin_left(m);
     renderer->set_margin_right(m);
@@ -263,6 +288,7 @@ void reading_settings_apply(Renderer *renderer)
 
     epd_font_ft_set_bold(new_bold);
     epd_font_ft_set_line_spacing(new_spacing);
+    epd_font_ft_set_letter_spacing(LETTERS[g_letter_idx]);
     renderer->set_margin_left(new_margin);
     renderer->set_margin_right(new_margin);
 }
@@ -274,6 +300,28 @@ int reading_settings_get_size(void)     { return FONT_SIZES[g_font_size_idx]; }
 int reading_settings_get_spacing(void)  { return LINE_SPACINGS[g_line_spacing_idx]; }
 int reading_settings_get_margin(void)   { return MARGINS[g_margin_idx]; }
 int reading_settings_get_bold(void)     { return BOLD_LEVELS[g_bold_idx]; }
+int reading_settings_get_letter(void)   { return LETTERS[g_letter_idx]; }
+int reading_settings_get_para(void)     { return PARAS[g_para_idx]; }
+int reading_settings_get_book_images(void) { return g_book_images; }
+int reading_settings_get_immersive(void)   { return g_immersive; }
+void reading_settings_toggle_book_images(void) { g_book_images = !g_book_images; g_settings_changed = true; }
+void reading_settings_toggle_immersive(void)   { g_immersive = !g_immersive; g_settings_changed = true; }
+
+/* UI 与阅读页分开用字：UI/书架/设置固定内置字体（XIP，毫秒级）；
+ * 只有阅读页（及其浮层）才加载用户选的 TTF。否则选一个 30MB 字体后
+ * 每次书架重绘都要从 TF 随机读字形，单次重绘可达 4 秒。 */
+void reading_settings_use_reader_face(int reader)
+{
+    static int s_face_reader = -1;   /* -1 未设置 0 UI 1 阅读 */
+    int want = reader ? 1 : 0;
+    if (want == s_face_reader) return;
+    if (reader && g_font_type_idx != 0)
+        font_manager_select(g_font_type_idx, FONT_SIZES[g_font_size_idx]);
+    else
+        font_manager_select(0, FONT_SIZES[g_font_size_idx]);
+    s_face_reader = want;
+    g_font_changed = false;
+}
 const char *reading_settings_get_font_name(void) { return font_manager_get_name(g_font_type_idx); }
 
 static void step_idx(int &idx, int count, int dir)
@@ -287,6 +335,8 @@ void reading_settings_step_size(int dir)    { step_idx(g_font_size_idx, FONT_SIZ
 void reading_settings_step_spacing(int dir) { step_idx(g_line_spacing_idx, LINE_SPACINGS_COUNT, dir); }
 void reading_settings_step_margin(int dir)  { step_idx(g_margin_idx, MARGINS_COUNT, dir); }
 void reading_settings_step_bold(int dir)    { step_idx(g_bold_idx, BOLD_LEVELS_COUNT, dir); }
+void reading_settings_step_letter(int dir)  { step_idx(g_letter_idx, LETTERS_COUNT, dir); }
+void reading_settings_step_para(int dir)    { step_idx(g_para_idx, PARAS_COUNT, dir); }
 void reading_settings_step_font(int dir)
 {
     int count = font_manager_get_count();

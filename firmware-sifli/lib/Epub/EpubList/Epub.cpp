@@ -247,9 +247,13 @@ bool Epub::load()
   {
     return false;
   }
+  /* TOC 不是必需：很多 EPUB（尤其 EPUB3/仅 nav.xhtml）没有 NCX。
+   * 以前这里 return false 会把整本书判成“打不开”→ 阅读页白屏。
+   * 现在缺失 TOC 只记录警告，正文按 spine 继续读。 */
   if (!parse_toc_ncx_file(zip))
   {
-    return false;
+    m_toc.clear();
+    LOG_W(TAG, "TOC unavailable, continue without TOC: %s", m_path.c_str());
   }
   return true;
 }

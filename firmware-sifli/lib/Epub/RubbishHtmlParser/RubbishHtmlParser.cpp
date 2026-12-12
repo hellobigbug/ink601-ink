@@ -21,6 +21,7 @@
 #include "Page.h"
 #include "RubbishHtmlParser.h"
 #include "../EpubList/Epub.h"
+#include "../../../src/reading_settings.h"
 
 static const char *TAG = "HTML";
 
@@ -100,7 +101,9 @@ bool RubbishHtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const ti
         blocks.pop_back();
         delete currentTextBlock;
       }
-      blocks.push_back(new ImageBlock(m_base_path + src));
+      /* “书内图片”关闭时整张跳过，不占排版高度 */
+      if (reading_settings_get_book_images())
+        blocks.push_back(new ImageBlock(m_base_path + src));
       currentTextBlock = new TextBlock(style);
       blocks.push_back(currentTextBlock);
     }
@@ -227,7 +230,9 @@ void RubbishHtmlParser::layout_one_block(Block *block)
             pages.back()->elements.push_back(new PageLine(textBlock, i, m_layout_y));
             m_layout_y += m_layout_line_height;
         }
-        m_layout_y += m_layout_line_height * 0.8;
+        /* 段距：在原有 0.8 行基础间距上加用户设定的百分比 */
+        m_layout_y += (int)(m_layout_line_height *
+                            (0.8f + reading_settings_get_para() / 100.0f));
     }
     else if (block->getType() == BlockType::IMAGE_BLOCK)
     {
@@ -261,6 +266,14 @@ void RubbishHtmlParser::layout(Renderer *renderer, Epub *epub, int target_pages)
     rt_mutex_release(m_pages_mutex);
 
     m_layout_iter = blocks.begin();
+
+    /* target_pages < 0：只做初始化，不做任何 block 排版。
+     * 用户大字体时首屏改由后台线程排版，UI 不会冻结。 */
+    if (target_pages < 0)
+    {
+        ulog_i(TAG, "layout init only (async mode)");
+        return;
+    }
 
     ulog_i(TAG, "layout start (target_pages=%d)", target_pages);
 

@@ -21,14 +21,15 @@
 #include <dfs_file.h>
 #include <string.h>
 #include <stdlib.h>
+#include "epub_mem.h"
 
 /*==========================================================================
  * 缓冲区配置
  *========================================================================*/
 
-#define FT_BUF_LO_SIZE     (64 * 1024)    /* 预读低区 */
-#define FT_SLOT_SIZE        (4 * 1024)     /* 每个槽 4KB — 减少 miss 时的读取代价 */
-#define FT_SLOT_COUNT       16              /* 16 个槽 — 更多槽位避免表间互相驱逐 */
+#define FT_BUF_LO_SIZE    (128 * 1024)    /* 预读低区 */
+#define FT_SLOT_SIZE        (4 * 1024)     /* 4KB：大字体随机字形访问更划算 */
+#define FT_SLOT_COUNT      32              /* 32 槽 ×4KB（+128KB 低区）来自 PSRAM */
 
 typedef struct {
     long     start;                /* 缓冲的文件起始偏移，-1 = 空槽 */
@@ -78,8 +79,14 @@ struct dfs_fd* ft_fopen(const char* name, const char* mode)
         }
     }
 
-    ft_file_t *f = (ft_file_t *)rt_malloc(sizeof(ft_file_t));
-    if (!f) { close(fd); return NULL; }
+    /* 这个结构含 ~128KB 缓冲；SRAM 堆只剩 ~90KB，必须用 PSRAM 池。 */
+    ft_file_t *f = (ft_file_t *)epub_mem_malloc(sizeof(ft_file_t));
+    if (!f)
+    {
+        rt_kprintf("[ft_io] alloc %d bytes failed\n", (int)sizeof(ft_file_t));
+        close(fd);
+        return NULL;
+    }
 
     f->fd = fd;
     f->file_pos = 0;
@@ -114,7 +121,7 @@ int ft_fclose(struct dfs_fd* fp)
     if (!fp) return -1;
     ft_file_t *f = (ft_file_t *)fp;
     close(f->fd);
-    rt_free(f);
+    epub_mem_free(f);
     return 0;
 }
 

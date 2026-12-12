@@ -28,11 +28,21 @@ extern "C" int  app_load_refresh_period(int def_value);
 int reading_settings_get_size(void);
 int reading_settings_get_spacing(void);
 int reading_settings_get_bold(void);
+int reading_settings_get_letter(void);   /* 字间距 px */
+int reading_settings_get_para(void);     /* 段距（行高百分比） */
+int reading_settings_get_book_images(void);  /* 书内图片 0/1 */
+int reading_settings_get_immersive(void);    /* 全屏沉浸 0/1 */
+void reading_settings_toggle_book_images(void);
+void reading_settings_toggle_immersive(void);
+/* 1=阅读页使用用户字体，0=UI 使用内置字体 */
+void reading_settings_use_reader_face(int reader);
 const char *reading_settings_get_font_name(void);
 void reading_settings_step_size(int dir);
 void reading_settings_step_spacing(int dir);
 void reading_settings_step_margin(int dir);
 void reading_settings_step_bold(int dir);
+void reading_settings_step_letter(int dir);
+void reading_settings_step_para(int dir);
 void reading_settings_step_font(int dir);
 void reading_settings_set_font(int idx);   /* 按字体索引直接选择（字体列表用） */
 int  reading_settings_get_font_count(void);

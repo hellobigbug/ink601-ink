@@ -5,60 +5,31 @@
 
 #include "page_reader.h"
 #include "page_reading_settings.h"
+#include "page_reader_tools.h"
 #include "reading_settings.h"
-#include "epub_screen.h"
-#include "EpubList/EpubReader.h"
 #include "Renderer/Renderer.h"
-#include "ui_board.h"
-#include "ui_core.h"
-
-extern EpubListState epub_list_state;
+#include "kk_ui.h"
 
 namespace
 {
-  const int ID_BG = 802;
-  const int ID_BACK = 800;
-  const int ID_CLOSE = 801;
-  const int ID_SIZE_MINUS = 810, ID_SIZE_PLUS = 811;
-  const int ID_SPACING_MINUS = 812, ID_SPACING_PLUS = 813;
-  const int ID_MARGIN_MINUS = 814, ID_MARGIN_PLUS = 815;
-  const int ID_BOLD_MINUS = 816, ID_BOLD_PLUS = 817;
-  const int ID_FONT = 820;
-  const int ID_SEG_BASE = 830;   // 830..833
-  const int ID_FULL = 840, ID_JUMP = 841, ID_MORE = 842;
-
-  const int PANEL_Y = 624;
-  const int SEG_VALUES[4] = {-1, 5, 10, 0};
-  const char *SEG_LABELS[4] = {"极速", "每5次", "每10次", "每次"};
-
-  void draw_stepper(Renderer *r, int cx, int y, const char *label, const char *value,
-                    int minus_id, int plus_id)
-  {
-    const int lh = r->get_line_height();
-    ui_text(r, cx, y + (48 - lh) / 2, label, true);
-    ui_round_stroke(r, cx + 120, y, 48, 48, UiTheme::R_MD, 2);
-    int mw = r->get_text_width("-");
-    ui_text(r, cx + 120 + (48 - mw) / 2, y + (48 - lh) / 2, "-");
-    int vw = r->get_text_width(value);
-    ui_text(r, cx + 172 + (72 - vw) / 2, y + (48 - lh) / 2, value);
-    ui_round_stroke(r, cx + 252, y, 48, 48, UiTheme::R_MD, 2);
-    int pw = r->get_text_width("+");
-    ui_text(r, cx + 252 + (48 - pw) / 2, y + (48 - lh) / 2, "+");
-    g_ui_controls.add(cx + 120, y, 48, 48, minus_id, UI_CTL_TAP);
-    g_ui_controls.add(cx + 252, y, 48, 48, plus_id, UI_CTL_TAP);
-  }
+const int ID_BG = 802;
+const int ID_TOOL_TOC = 803;
+const int ID_TOOL_BOOKMARK = 804;
+const int ID_TOOL_STATS = 805;
+const int ID_TOOL_SETTINGS = 806;
+const int ID_TOOL_HOME = 807;
 }
 
 ReaderToolbarPage::ReaderToolbarPage(PageReader *readerPage) : m_page(readerPage) {}
 
 int ReaderToolbarPage::fontBold() const
 {
-  return reading_settings_get_bold();   /* 与阅读页同字重，避免来回清缓存 */
+  return reading_settings_get_bold();
 }
 
 int ReaderToolbarPage::uiFontSize() const
 {
-  return reading_settings_get_size();   /* 与阅读页同字号，避免正文回流/跳字 */
+  return reading_settings_get_size();
 }
 
 float ReaderToolbarPage::uiLineSpacing() const
@@ -74,158 +45,71 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  const int W = UiTheme::SCREEN_W;
-  const int H = UiTheme::SCREEN_H;
-  const int lh = renderer->get_line_height();
+  /* 只画底部工具栏，正文保持原样（非不透明页）。 */
+  const int W = Kk::W;
+  const int BH = 104;
+  const int BY = Kk::H - 40 - BH;   /* 880 */
+  const int BX = 24;
+  const int BW = W - BX * 2;
 
-  // 白色面板 + 顶部拖手柄
-  ui_gray_begin();
-  renderer->fill_rect(0, PANEL_Y, W, H - PANEL_Y, 255);
-  /* 3px 黑线换成 64×6 拖手柄：与快捷面板同一套「底部抽屉」语言 */
-  ui_drag_handle(renderer, W / 2, PANEL_Y + 10);
-  g_ui_controls.add(0, 0, W, PANEL_Y, ID_BG, UI_CTL_TAP);
+  /* 拖手柄（纯黑白：本页走 12 帧快速局刷，灰阶不会更新） */
+  ui_round_fill(renderer, W / 2 - 32, BY - 26, 64, 6, 3, Kk::INK);
 
-  // 头部：圆形返回键 / 书名 / 关闭
+  /* 点击空白正文区域关闭 */
+  g_ui_controls.add(0, 0, W, BY - 30, ID_BG, UI_CTL_TAP);
+
+  /* 胶囊工具栏 */
+  ui_round_fill(renderer, BX, BY, BW, BH, BH / 2, Kk::PAPER);
+  ui_round_stroke(renderer, BX, BY, BW, BH, BH / 2, 2, Kk::INK);
+
+  struct Item { Kk::Icon ic; const char *label; int id; };
+  const Item items[5] = {
+      {Kk::IC_TOC, "目录", ID_TOOL_TOC},
+      {Kk::IC_BOOKMARK, "书签", ID_TOOL_BOOKMARK},
+      {Kk::IC_STATS, "阅读统计", ID_TOOL_STATS},
+      {Kk::IC_READER, "阅读设置", ID_TOOL_SETTINGS},
+      {Kk::IC_HOME, "返回主页", ID_TOOL_HOME},
+  };
+  const int slot = BW / 5;
+  for (int i = 0; i < 5; i++)
   {
-    const int cy = 664, rr = 24, bx = UiTheme::MARGIN;
-    ui_back_key(renderer, bx, cy - rr, rr * 2);
-    ui_text(renderer, bx + rr * 2 + 12, cy - lh / 2, "书架");
-    g_ui_controls.add(bx, cy - rr, rr * 2 + 12 + renderer->get_text_width("书架"),
-                      rr * 2, ID_BACK, UI_CTL_TAP);
+    int cx = BX + slot * i + slot / 2;
+    Kk::icon(renderer, items[i].ic, cx, BY + 40, 34, Kk::INK);
+    Kk::text_c(renderer, cx, BY + 66, items[i].label, 18, false, Kk::INK);
+    g_ui_controls.add(BX + slot * i, BY, slot, BH, items[i].id, UI_CTL_TAP);
   }
-
-  int idx = m_page ? m_page->bookIndex() : -1;
-  if (idx >= 0 && idx < epub_list_state.num_epubs)
-  {
-    const char *title = epub_list_state.epub_list[idx].title;
-    int max_w = W - 2 * 190;
-    char buf[64];
-    int n = 0, last_ok = 0;
-    while (title[n] && n < (int)sizeof(buf) - 4)
-    {
-      unsigned char c = (unsigned char)title[n];
-      int len = 1;
-      if ((c & 0xE0) == 0xC0) len = 2;
-      else if ((c & 0xF0) == 0xE0) len = 3;
-      else if ((c & 0xF8) == 0xF0) len = 4;
-      if (n + len >= (int)sizeof(buf) - 4) break;
-      memcpy(buf + n, title + n, len);
-      n += len;
-      buf[n] = '\0';
-      if (renderer->get_text_width(buf) > max_w) { buf[last_ok] = '\0'; break; }
-      last_ok = n;
-    }
-    int tw = renderer->get_text_width(buf);
-    ui_text_gray(renderer, W / 2 - tw / 2, 640 + (48 - lh) / 2, buf, false, UiTheme::GRAY_TEXT);
-  }
-  ui_ring_button(renderer, W - UiTheme::MARGIN - 24, 664, 24, "×");
-  g_ui_controls.add(W - UiTheme::MARGIN - 48, 640, 48, 48, ID_CLOSE, UI_CTL_TAP);
-
-  // 步进器两行
-  char vb[24];
-  rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_size());
-  draw_stepper(renderer, UiTheme::MARGIN, 704, "字号", vb, ID_SIZE_MINUS, ID_SIZE_PLUS);
-  rt_snprintf(vb, sizeof(vb), "%.1f", reading_settings_get_spacing() / 10.0f);
-  draw_stepper(renderer, 400, 704, "行距", vb, ID_SPACING_MINUS, ID_SPACING_PLUS);
-  rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_margin());
-  draw_stepper(renderer, UiTheme::MARGIN, 768, "边距", vb, ID_MARGIN_MINUS, ID_MARGIN_PLUS);
-  static const char *kBoldNames[3] = {"细", "中", "粗"};
-  int b = reading_settings_get_bold();
-  draw_stepper(renderer, 400, 768, "字重", kBoldNames[b >= 0 && b <= 2 ? b : 0],
-               ID_BOLD_MINUS, ID_BOLD_PLUS);
-
-  // 字体切换行
-  ui_text(renderer, UiTheme::MARGIN, 832 + (48 - lh) / 2, "字体", true);
-  ui_round_stroke(renderer, 128, 832, W - UiTheme::MARGIN - 128, 48, UiTheme::R_MD, 2);
-  const char *fn = reading_settings_get_font_name();
-  char fbuf[48];
-  rt_snprintf(fbuf, sizeof(fbuf), "%s  ▸", fn ? fn : "内置");
-  ui_text(renderer, 152, 832 + (48 - lh) / 2, fbuf);
-  g_ui_controls.add(128, 832, W - UiTheme::MARGIN - 128, 48, ID_FONT, UI_CTL_TAP);
-
-  // 刷新模式分段直选（浅灰容器 + 深灰实心当前项）
-  int cur = screen_get_full_refresh_period();
-  int seg_x = UiTheme::MARGIN, seg_w = (W - UiTheme::MARGIN * 2) / 4;
-  int sel_idx = 0;
-  for (int i = 0; i < 4; i++) { if (SEG_VALUES[i] == cur) sel_idx = i; }
-  ui_segment_bar(renderer, seg_x, 892, seg_w * 4, 52, SEG_LABELS, 4, sel_idx);
-  for (int i = 0; i < 4; i++)
-  {
-    g_ui_controls.add(seg_x + i * seg_w, 892, seg_w, 52, ID_SEG_BASE + i, UI_CTL_TAP);
-  }
-
-  // 动作行：全刷 / 跳页 / 更多
-  int aw = (W - UiTheme::MARGIN * 2 - 32) / 3;
-  const char *acts[3] = {"全刷", "跳页", "更多设置"};
-  int aids[3] = {ID_FULL, ID_JUMP, ID_MORE};
-  for (int i = 0; i < 3; i++)
-  {
-    int x = UiTheme::MARGIN + i * (aw + 16);
-    ui_round_stroke(renderer, x, 956, aw, 48, UiTheme::R_MD, 2);
-    int tw = renderer->get_text_width(acts[i]);
-    ui_text(renderer, x + (aw - tw) / 2, 956 + (48 - lh) / 2, acts[i]);
-    g_ui_controls.add(x, 956, aw, 48, aids[i], UI_CTL_TAP);
-  }
-
-  ui_gray_end();
 }
 
 UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
 {
   (void)gesture; (void)x; (void)y;
-  Renderer *r = UiServices::renderer();
-  bool relayout = false;
-
   switch (id)
   {
   case ID_BG:
-  case ID_CLOSE:
     app.requestPop(1);
     return UiEventResult::HANDLED;
-  case ID_BACK:
-    app.requestPop(2);   /* 工具栏 + 阅读页 → 书架 */
+  case ID_TOOL_TOC:
+    app.push(new TocPage(m_page));
     return UiEventResult::HANDLED;
-  case ID_SIZE_MINUS:    reading_settings_step_size(-1); relayout = true; break;
-  case ID_SIZE_PLUS:     reading_settings_step_size(1); relayout = true; break;
-  case ID_SPACING_MINUS: reading_settings_step_spacing(-1); relayout = true; break;
-  case ID_SPACING_PLUS:  reading_settings_step_spacing(1); relayout = true; break;
-  case ID_MARGIN_MINUS:  reading_settings_step_margin(-1); relayout = true; break;
-  case ID_MARGIN_PLUS:   reading_settings_step_margin(1); relayout = true; break;
-  case ID_BOLD_MINUS:    reading_settings_step_bold(-1); relayout = true; break;
-  case ID_BOLD_PLUS:     reading_settings_step_bold(1); relayout = true; break;
-  case ID_FONT:          reading_settings_step_font(1); relayout = true; break;
-  case ID_FULL:
-    ui_board_epd_request_full();
-    app.markDirty();
+  case ID_TOOL_BOOKMARK:
+    app.push(new BookmarksPage(m_page));
     return UiEventResult::HANDLED;
-  case ID_JUMP:
-    app.requestPop(1);
-    if (m_page) m_page->startJumpOverlay();
+  case ID_TOOL_STATS:
+    app.push(new ReaderStatsPage(m_page));
     return UiEventResult::HANDLED;
-  case ID_MORE:
-    app.push(new ReadingSettingsPage(reading_settings_get_size()));
-    return UiEventResult::HANDLED;
-  default:
-    if (id >= ID_SEG_BASE && id < ID_SEG_BASE + 4)
+  case ID_TOOL_SETTINGS:
+    if (m_page)
     {
-      screen_set_full_refresh_period(SEG_VALUES[id - ID_SEG_BASE]);
-      ui_board_epd_set_full_refresh_period(screen_get_full_refresh_period());
-      app.markDirty();
+      app.push(new ReadingSettingsPage(reading_settings_get_size()));
       return UiEventResult::HANDLED;
     }
     return UiEventResult::IGNORED;
+  case ID_TOOL_HOME:
+    app.popToRoot();
+    return UiEventResult::HANDLED;
+  default:
+    return UiEventResult::IGNORED;
   }
-
-  if (relayout)
-  {
-    /* P0-2：先可靠停排版线程（阻塞确认退出），再 commit 改字体/清缓存，
-     * 避免 cache_clear 与后台排版并发；随后按锚点重建排版。 */
-    if (m_page) m_page->quiesceLayout();
-    reading_settings_commit(r);
-    if (m_page) m_page->rebuildWithAnchor();
-    app.markDirty();
-  }
-  return UiEventResult::HANDLED;
 }
 
 UiEventResult ReaderToolbarPage::onInput(UiApp &app, const UiInput &input)

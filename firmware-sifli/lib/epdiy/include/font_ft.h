@@ -50,6 +50,12 @@ int  epd_font_ft_get_size(void);
 void epd_font_ft_set_line_spacing(float spacing);
 
 /**
+ * Extra pixels appended to every glyph advance (字间距), default 0.
+ */
+void epd_font_ft_set_letter_spacing(int px);
+int  epd_font_ft_get_letter_spacing(void);
+
+/**
  * Set bold simulation level: 0=Normal, 1=Medium, 2=Bold.
  * Invalidates glyph cache.
  */

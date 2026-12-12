@@ -36,6 +36,17 @@ uint32_t BSP_GetOtpBase(void)
     return otp_flash_addr;
 }
 #ifdef SOC_BF0_HCPU
+#ifdef BC601_EARLY_DEBUG
+/* HAL_HPAON_WakeCore(CORE_ID_LCPU) 的只读替身（仅诊断用）：不发 HP2LP_REQ，只读 ISSR */
+static void bc_wake_lcpu_probe(void)
+{
+    { extern void bc_early_mark(const char *); bc_early_mark("[QE]"); }   /* 探测入口，尚未访问 ISSR */
+    *(volatile uint32_t *)0x500cb050u = hwp_hpsys_aon->ISSR;               /* BKP8R: ISSR 快照 */
+    { extern void bc_early_mark(const char *); bc_early_mark("[QA]"); }   /* ISSR 读取后 */
+    HAL_Delay_us(230);
+    { extern void bc_early_mark(const char *); bc_early_mark("[QB]"); }   /* 230us 延时后 */
+}
+#endif
 #define HXT_DELAY_EXP_VAL 1000
 static void LRC_init(void)
 {
@@ -97,44 +108,56 @@ void HAL_PreInit(void)
         HAL_RCC_HCPU_ClockSelect(RCC_CLK_MOD_SYS, RCC_SYSCLK_HXT48);
     }
     HAL_RCC_HCPU_ClockSelect(RCC_CLK_MOD_HP_PERI, RCC_CLK_PERI_HXT48);
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q6]"); }   /* XT48 外设时钟后 */
     if (PM_STANDBY_BOOT != SystemPowerOnModeGet())
     {
         // Halt LCPU first to avoid LCPU in running state
         HAL_HPAON_WakeCore(CORE_ID_LCPU);
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q7]"); }   /* WakeCore(LCPU) 后 */
         HAL_RCC_Reset_and_Halt_LCPU(1);
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q8]"); }   /* Reset_and_Halt_LCPU 后 */
 #ifndef USE_ATE_MODE
-        // get system configure from EFUSE
         BSP_System_Config();
 #endif
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q9]"); }   /* BSP_System_Config 后 */
         HAL_HPAON_StartGTimer();
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q5]"); }   /* EFUSE/GTIMER后 */
         HAL_PMU_EnableRC32K(1);
         HAL_PMU_LpCLockSelect(PMU_LPCLK_RC32);
         hwp_pmuc->PWRKEY_CNT = 32768 * 10 ;     //set pwrkey hard reset time time*32768
         HAL_PMU_EnableDLL(1);
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q4]"); }   /* DLL后 */
 #ifndef LXT_DISABLE
         HAL_PMU_EnableXTAL32();
         if (HAL_PMU_LXTReady() != HAL_OK)
             HAL_ASSERT(0);
         // RTC/GTIME/LPTIME Using same low power clock source
         HAL_RTC_ENABLE_LXT();
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q3]"); }   /* 32K晶振就绪后 */
 #endif
 #ifndef CFG_BOOTLOADER
         {
             HAL_PMU_SetWdt((uint32_t)hwp_wdt2);   // Add reboot cause for watchdog2
         }
+    { extern void bc_early_mark(const char *); bc_early_mark("[QC]"); }   /* SetWdt 后 */
 #endif/* CFG_BOOTLOADER */
         HAL_RCC_LCPU_ClockSelect(RCC_CLK_MOD_LP_PERI, RCC_CLK_PERI_HXT48);
+    { extern void bc_early_mark(const char *); bc_early_mark("[QG]"); }   /* LCPU 时钟选择后 */
         HAL_HPAON_CANCEL_LP_ACTIVE_REQUEST();
+    { extern void bc_early_mark(const char *); bc_early_mark("[QH]"); }   /* 取消低功耗请求后 */
         if (HAL_LXT_DISABLED())
             LRC_init();
+    { extern void bc_early_mark(const char *); bc_early_mark("[QI]"); }   /* LRC_init 后 */
     }
 #ifndef USE_ATE_MODE
+    { extern void bc_early_mark(const char *); bc_early_mark("[Q2]"); }   /* HCLK 240MHz 前 */
     HAL_RCC_HCPU_ConfigHCLK(240);
 #else
     HAL_RCC_HCPU_SetDiv(1, 1, 6);
     HAL_RCC_HCPU_EnableDLL1(240000000); // only set freq here, pmu should changed by hardware directly
     HAL_RCC_HCPU_ClockSelect(RCC_CLK_MOD_SYS, RCC_SYSCLK_DLL1);
 #endif /* USE_ATE_MODE */
+    { extern void bc_early_mark(const char *); bc_early_mark("[P1]"); }   /* DLL2 之前 */
 #if defined(BSP_USING_USBD) || defined(BSP_USING_USBH)
     HAL_RCC_HCPU_EnableDLL2(240000000);
     // Make sure USB clock is 60M = 120M/2
@@ -151,17 +174,21 @@ void HAL_PreInit(void)
     mpi2_div = 4;
     /* Init the low level hardware */
     HAL_MspInit();
+    { extern void bc_early_mark(const char *); bc_early_mark("[P2]"); }   /* MspInit 之后 */
     HAL_RCC_HCPU_ClockSelect(RCC_CLK_MOD_FLASH1, RCC_CLK_FLASH_DLL2);
 #if defined (BSP_USING_PSRAM)
     // only set 1.8 for PSRAM, do NOT set if no psram !!!
     HAL_PMU_ConfigPeriLdo(PMU_PERI_LDO_1V8, true, true);
+    { extern void bc_early_mark(const char *); bc_early_mark("[P3]"); }   /* LDO 1.8V 之后 */
 #ifdef BSP_USING_RTTHREAD
     rt_psram_init();
 #else
     board_init_psram();
 #endif /* BSP_USING_RTTHREAD */
+    { extern void bc_early_mark(const char *); bc_early_mark("[P4]"); }   /* PSRAM init 之后 */
 #endif
     HAL_RCC_HCPU_ClockSelect(RCC_CLK_MOD_FLASH2, RCC_CLK_FLASH_DLL2);
+    { extern void bc_early_mark(const char *); bc_early_mark("[P5]"); }   /* FLASH2 时钟之后 */
 #if defined(BSP_USING_NOR_FLASH1) || defined(BSP_USING_NOR_FLASH2)
     // TODO: move select FLASH1 clock to here if MPI1 used as FLASH.
 #ifdef BSP_USING_NOR_FLASH1

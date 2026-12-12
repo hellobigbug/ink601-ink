@@ -17,8 +17,8 @@
  *========================================================================*/
 
 #define FONT_MAX_COUNT   64
-#define FONT_NAME_MAX    32
-#define FONT_PATH_MAX    64
+#define FONT_NAME_MAX    64
+#define FONT_PATH_MAX   128
 
 typedef struct {
     char name[FONT_NAME_MAX];
@@ -55,20 +55,10 @@ static void extract_display_name(const char *filename, char *name, int max_len)
  * 公共 API
  *========================================================================*/
 
-int font_manager_init(const char *font_dir)
+static void scan_font_dir(const char *font_dir)
 {
-    strcpy(g_font_list[0].name, "Default");
-    g_font_list[0].path[0] = '\0';
-    g_font_list[0].is_builtin = 1;
-    g_font_count = 1;
-    g_current_font = 0;
-
     DIR *dir = opendir(font_dir);
-    if (!dir) {
-        rt_kprintf("[font_mgr] No font directory: %s\n", font_dir);
-        return g_font_count;
-    }
-
+    if (!dir) return;
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL) {
         if (g_font_count >= FONT_MAX_COUNT) break;
@@ -85,6 +75,22 @@ int font_manager_init(const char *font_dir)
                    g_font_count - 1, fe->name, fe->path);
     }
     closedir(dir);
+}
+
+int font_manager_init(const char *font_dir)
+{
+    strcpy(g_font_list[0].name, "Default");
+    g_font_list[0].path[0] = '\0';
+    g_font_list[0].is_builtin = 1;
+    g_font_count = 1;
+    g_current_font = 0;
+
+    /* 用户字体实际放在 TF 卡 /sdcard/fonts（/fonts 是内部盘旧位置）。
+     * 两处都扫，先内后外；目录不存在直接跳过。 */
+    if (font_dir && font_dir[0])
+        scan_font_dir(font_dir);
+    if (!font_dir || strcmp(font_dir, "/sdcard/fonts") != 0)
+        scan_font_dir("/sdcard/fonts");
 
     rt_kprintf("[font_mgr] Total %d fonts available\n", g_font_count);
     return g_font_count;

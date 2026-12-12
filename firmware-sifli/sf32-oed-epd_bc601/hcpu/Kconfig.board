@@ -9,17 +9,3 @@ config TOUCH_IRQ_PIN
     default 26
 
 rsource "../../sf32-oed-epd_base/Kconfig.board"
-
-# 面板尺寸（YZC085 758x1032）由 SDK 的 Kconfig_lcd 按
-# BSP_USING_BOARD_SF32_OED_EPD_BC601 给出默认值。
-
-# App 纯 XIP：不生成 .retm_data（RAM 运行的常驻代码段）。
-# 这是一个**已验证不成立**的方案，仅保留开关供复查，默认关闭。
-# 原因：NAND 启动时 SBL 把应用整体拷到 PSRAM（0x60000000）执行，而
-# HAL_PreInit 会重新初始化 PSRAM——初始化 PSRAM 的那段代码不能在 PSRAM 里取指，
-# 这正是 .retm_data（LMA 在 Flash、VMA 在 SRAM）存在的理由。去掉它之后
-# 首取指即 HardFault。已回退到 SDK 原本的链接布局（见 docs/10 弯路 4）。
-# 打开后链接模板走 bc601 的工程级 link.jinja2（模板 + BC601_APP_PURE_XIP 开关）。
-config BC601_APP_PURE_XIP
-    bool "BC-601: link app as pure XIP (no RAM-retained .retm_data)"
-    default n

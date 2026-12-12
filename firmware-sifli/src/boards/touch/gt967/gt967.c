@@ -9,14 +9,6 @@
 #include "gt967.h"
 #include "drv_touch.h"
 
-/* 面板坐标范围：本方案不走 SDK LCD 驱动，Kconfig 不给这两个宏 */
-#ifndef LCD_HOR_RES_MAX
-#define LCD_HOR_RES_MAX  1024
-#endif
-#ifndef LCD_VER_RES_MAX
-#define LCD_VER_RES_MAX  758
-#endif
-
 /* Define -------------------------------------------------------------------*/
 
 #ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601

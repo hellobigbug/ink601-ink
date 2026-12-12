@@ -104,6 +104,7 @@ PageReader::PageReader(int index)
       m_restore_anchor(false), m_anchor_block(0), m_anchor_line(0),
       m_sv_valid(false), m_sv_idx(-1), m_sv_sec(0), m_sv_page(0)
 {
+  m_session_start = rt_tick_get_millisecond();
 }
 
 PageReader::~PageReader()
@@ -122,6 +123,8 @@ PageReader::~PageReader()
 void PageReader::enter(UiApp &app)
 {
   app.resetMargins();
+  /* 进入阅读：先切到用户字体（否则排版用内置字体度量、绘制用用户字体，行高会错）。 */
+  reading_settings_use_reader_face(1);
   if (m_index < 0 || m_index >= epub_list_state.num_epubs)
   {
     rt_kprintf("[ui] reader: invalid book index %d\n", m_index);
@@ -129,6 +132,8 @@ void PageReader::enter(UiApp &app)
   }
   epub_list_state.selected_item = m_index;
   g_last_read_index = m_index;
+  m_session_start = rt_tick_get_millisecond();
+  m_turns = 0;
   openReader(epub_list_state.epub_list[m_index].current_section);
   app.requestFullRefresh();
 }
@@ -136,6 +141,8 @@ void PageReader::enter(UiApp &app)
 void PageReader::leave(UiApp &app)
 {
   (void)app;
+  /* 回到 UI：立刻切回内置字体，避免书架/设置用 30MB 字体重绘（单次可达数秒）。 */
+  reading_settings_use_reader_face(0);
   if (m_reader)
   {
     save_reading_progress();
@@ -163,8 +170,93 @@ void PageReader::openReader(uint16_t section)
   EpubListItem &item = epub_list_state.epub_list[m_index];
   m_reader = new EpubReader(item, r);
   m_reader->set_state_section(section);
-  m_reader->load();
+  if (!m_reader->load())
+  {
+    rt_kprintf("[reader] load failed: %s\n", item.path);
+    delete m_reader;
+    m_reader = nullptr;
+    s_active_reader = nullptr;
+    return;
+  }
   s_active_reader = m_reader;
+}
+
+int PageReader::tocCount()
+{
+  return m_reader ? m_reader->toc_count() : 0;
+}
+
+const char *PageReader::tocTitle(int index)
+{
+  return m_reader ? m_reader->toc_title(index) : "";
+}
+
+int PageReader::tocSpine(int index)
+{
+  return m_reader ? m_reader->toc_spine(index) : -1;
+}
+
+int PageReader::currentSection() const
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
+  return epub_list_state.epub_list[m_index].current_section;
+}
+
+int PageReader::currentPage() const
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
+  return epub_list_state.epub_list[m_index].current_page;
+}
+
+int PageReader::bookProgressPct() const
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
+  const EpubListItem &it = epub_list_state.epub_list[m_index];
+  if (!it.pages_in_current_section) return 0;
+  int p = (int)it.current_page * 100 / (int)it.pages_in_current_section;
+  return p < 0 ? 0 : p > 100 ? 100 : p;
+}
+
+const char *PageReader::bookTitle() const
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return "";
+  return epub_list_state.epub_list[m_index].title;
+}
+
+void PageReader::jumpToSection(int section)
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs || section < 0) return;
+  EpubListItem &it = epub_list_state.epub_list[m_index];
+  it.current_section = (uint16_t)section;
+  it.current_page = 0;
+  it.pages_in_current_section = 0;
+  openReader((uint16_t)section);
+  m_need_clear = true;
+  save_reading_progress();
+}
+
+void PageReader::jumpToBookmark(int section, int page)
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
+  EpubListItem &it = epub_list_state.epub_list[m_index];
+  it.current_section = (uint16_t)(section < 0 ? 0 : section);
+  it.current_page = (uint16_t)(page < 0 ? 0 : page);
+  openReader(it.current_section);
+  if (m_reader && page > 0) m_reader->jump_to_page(page);
+  m_need_clear = true;
+  save_reading_progress();
+}
+
+int PageReader::sessionMinutes() const
+{
+  rt_tick_t now = rt_tick_get_millisecond();
+  if (!m_session_start || now < m_session_start) return 0;
+  return (int)((now - m_session_start) / 60000);
+}
+
+int PageReader::pagesTurned() const
+{
+  return m_turns;
 }
 
 void ui_reader_mark_settings_changed(void)
@@ -202,6 +294,23 @@ void PageReader::afterTurn()
    * 强制落盘路径（leave/USB/休眠 ui_reader_persist）不受此限制。 */
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
   const EpubListItem &it = epub_list_state.epub_list[m_index];
+  bool sec_changed = (it.current_section != m_turn_sec);
+  if (it.current_section != m_turn_sec || it.current_page != m_turn_page)
+  {
+    m_turn_sec = it.current_section;
+    m_turn_page = it.current_page;
+    m_turns++;
+    /* 翻页波形：默认走官方 GL16 灰阶差分（不闪、无残影），
+     * 每 N 页插一次 GC16 清屏；换章必全刷。即使设置了“极速黑白”，
+     * 阅读页也不使用 12 帧黑白波形（残影重，2026-12-12 实测）。 */
+    int period = screen_get_full_refresh_period();
+    bool need_full = sec_changed || period == 0 ||
+                     (period > 0 ? (m_turns % period == 0) : (m_turns % 10 == 0));
+    if (need_full)
+      ui_board_epd_request_full();
+    else
+      ui_board_epd_request_gl16();
+  }
   if (m_sv_valid && m_sv_idx == m_index &&
       m_sv_sec == it.current_section && m_sv_page == it.current_page)
   {
@@ -267,8 +376,14 @@ void PageReader::startJumpOverlay()
 
 UiEventResult PageReader::onKey(UiApp &app, UIAction key)
 {
-  (void)app;
-  if (!m_reader || m_reader->is_overlay_active())
+  if (!m_reader)
+  {
+    /* 加载失败的阅读页：任意实体键都返回书架，避免用户被困在白屏。 */
+    (void)key;
+    app.requestPop(1);
+    return UiEventResult::HANDLED;
+  }
+  if (m_reader->is_overlay_active())
   {
     return UiEventResult::IGNORED;
   }
@@ -302,7 +417,17 @@ void PageReader::draw(UiApp &app, Renderer *renderer)
 
   if (!m_reader)
   {
+    /* 不再只清屏留白：那会变成“白屏且退不出”。给出原因 + 全屏点击返回。 */
     renderer->clear_screen();
+    const int W = UiTheme::SCREEN_W, H = UiTheme::SCREEN_H;
+    const char *msg = "无法打开本书";
+    const char *hint = "文件可能损坏或读取失败，轻触返回书架";
+    renderer->set_text_fg(0);
+    int tw = renderer->get_text_width(msg);
+    renderer->draw_text((W - tw) / 2, H / 2 - 60, msg, false, false);
+    tw = renderer->get_text_width(hint);
+    renderer->draw_text((W - tw) / 2, H / 2, hint, false, false);
+    g_ui_controls.add(0, 0, W, H, ID_BACK, UI_CTL_TAP);
     return;
   }
 
@@ -415,6 +540,11 @@ UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x
 
   if (!m_reader)
   {
+    if (id == ID_BACK)
+    {
+      app.requestPop(1);
+      return UiEventResult::HANDLED;
+    }
     return UiEventResult::IGNORED;
   }
 
@@ -466,10 +596,11 @@ UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x
 
 UiEventResult PageReader::onInput(UiApp &app, const UiInput &input)
 {
-  (void)app;
+  (void)input;
   if (!m_reader)
   {
-    return UiEventResult::IGNORED;
+    app.requestPop(1);
+    return UiEventResult::HANDLED;
   }
 
   if (m_reader->is_overlay_active())

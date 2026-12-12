@@ -10,26 +10,57 @@ extern AppUIState ui_state;
 extern "C" {
 extern volatile int ui_request_sleep;
 extern volatile int ui_request_shutdown;
+extern volatile int g_pwr_down;
+extern volatile rt_tick_t g_pwr_down_ms;
+extern volatile int g_pwr_dialog_open;
+extern volatile int g_pwr_dialog_done;
 }
 
 /* bc_601 实体三键（官方硬件手册）：PA34 电源 / PA30 下翻页 / PA38 上翻页。
  * 电源键：唤醒态单击=睡眠（欢迎页），睡眠态单击=唤醒；长按=关机（休眠，PA34 PMU 唤醒=开机）。 */
+/* 电源键：短按=睡眠/唤醒；按住 3 秒由主循环弹电源菜单；
+ * 继续按到 10 秒强制重启。长按释放（BUTTON_LONG_PRESSED）不再直接关机。 */
 static void bc601_power_key_handler(int32_t pin, button_action_t action)
 {
     (void)pin;
     UIAction msg = SELECT;
-    if (action == BUTTON_CLICKED)
+    if (action == BUTTON_PRESSED)
     {
-        if (ui_state != WELCOME_PAGE)
+        g_pwr_down = 1;
+        g_pwr_down_ms = rt_tick_get_millisecond();
+        g_pwr_dialog_done = 0;
+        /* 唤醒主循环做长按时长判定（不产生按键动作） */
+        UIAction wake = UI_TOUCH_EVENT;
+        rt_mq_send(ui_queue, &wake, sizeof(UIAction));
+    }
+    else if (action == BUTTON_CLICKED)
+    {
+        static rt_tick_t s_last_click = 0;
+        rt_tick_t now = rt_tick_get_millisecond();
+        g_pwr_down = 0;
+        if (now - s_last_click < 800) return;   /* 防抖：连点只认一次 */
+        s_last_click = now;
+        if (ui_state == WELCOME_PAGE)
         {
-            ui_request_sleep = 1;
+            /* 睡眠中单击 = 唤醒 */
+            rt_mq_send(ui_queue, &msg, sizeof(UIAction));
         }
-        rt_mq_send(ui_queue, &msg, sizeof(UIAction));
+        else if (!g_pwr_dialog_open)
+        {
+            /* 唤醒态单击 = 睡眠；用无副作用的唤醒消息让主循环处理 */
+            ui_request_sleep = 1;
+            UIAction wake = UI_TOUCH_EVENT;
+            rt_mq_send(ui_queue, &wake, sizeof(UIAction));
+        }
     }
     else if (action == BUTTON_LONG_PRESSED)
     {
-        ui_request_shutdown = 1;
-        rt_mq_send(ui_queue, &msg, sizeof(UIAction));
+        /* 注意：SDK 在按住 1 秒时就回调 LONG_PRESSED（不是释放），
+         * 这里不能清 g_pwr_down，否则主循环永远等不到 3 秒弹窗。 */
+    }
+    else if (action == BUTTON_RELEASED)
+    {
+        g_pwr_down = 0;
     }
 }
 

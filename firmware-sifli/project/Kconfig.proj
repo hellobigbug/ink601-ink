@@ -1,16 +1,3 @@
-# ---- BC-601 board identity (added by this project; rest matches OpenSiFli/EPD_Reader) ----
-config BF0_HCPU
-    bool
-    default y
-
-config SOC_SF32LB52X
-    bool
-    default y
-
-config EXTRA_LCPU_IMG
-    bool "using extra lcpu image"
-    default n
-
 #APP specific configuration.
 
 comment "------------Project configuration-----------"
@@ -67,11 +54,17 @@ if !BSP_USING_BUILT_LCD
 
 	choice
 		prompt "Custom LCD driver"
+		default LCD_USING_EPD_YZC085_V100_BC601 if BSP_USING_BOARD_SF32_OED_EPD_BC601
 		default LCD_USING_EPD_YZC085_V100 if BSP_USING_BOARD_SF32_OED_EPD_V11
 		default LCD_USING_EPD_YZC085_V100_V12 if BSP_USING_BOARD_SF32_OED_EPD_V12
 		default LCD_USING_EPD_YZC085_V100_V13 if BSP_USING_BOARD_DPI_HDK_LB575YBBN6_N16_EPD
 		default LCD_USING_EPD_YZC085_V100_V13 if BSP_USING_BOARD_DPI_HDK_LB57GYD7N6_EPD
-		default LCD_USING_EPD_YZC085_BC601 if BSP_USING_BOARD_SF32_OED_EPD_BC601
+
+		config LCD_USING_EPD_YZC085_V100_BC601
+			bool "6.0 EPD YZC085 1024x758 for bc_601 (DBI 8080 + FP9931/AW9523B power)"
+			select TSC_USING_GT967 if BSP_USING_TOUCHD
+			select LCD_USING_OPM060D
+			select BSP_LCDC_USING_EPD_8BIT
 
 		config LCD_USING_EPD_YZC085_V100_V12
 			bool "6.0 rect electronic paper display(EPD YZC085_V1.05 1024x758) for V1.2 board"
@@ -85,11 +78,6 @@ if !BSP_USING_BUILT_LCD
 			select LCD_USING_OPM060D
 			select BSP_LCDC_USING_EPD_8BIT
 
-		config LCD_USING_EPD_YZC085_BC601
-			bool "6.0 rect electronic paper display(EPD YZC085 1024x758) for BC-601"
-			select TSC_USING_GT967
-			select LCD_USING_OPM060D
-			select BSP_LCDC_USING_EPD_8BIT
 		config LCD_USING_EPD_R7D005
 			bool "6.0 rect electronic paper display(EPD R7D005_-1.30 1448x1072)"
 			select TSC_USING_FT5446U_V01 if BSP_USING_TOUCHD
@@ -120,24 +108,24 @@ if !BSP_USING_BUILT_LCD
         int
         default 1448 if LCD_USING_EPD_R7D005
 		default 1024 if LCD_USING_EPD_YZC085_V100
-		default 1024 if LCD_USING_EPD_YZC085_BC601
 		default 1024 if LCD_USING_EPD_YZC085_V100_V12
+		default 1024 if LCD_USING_EPD_YZC085_V100_BC601
 		default 1024 if LCD_USING_EPD_YZC085_V100_V13
 		default 240 if LCD_USING_EPD_OPMO37A3
     config LCD_VER_RES_MAX
         int
         default 1072 if LCD_USING_EPD_R7D005
 		default 758  if LCD_USING_EPD_YZC085_V100
-		default 758  if LCD_USING_EPD_YZC085_BC601
 		default 758  if LCD_USING_EPD_YZC085_V100_V12
+		default 758  if LCD_USING_EPD_YZC085_V100_BC601
 		default 758  if LCD_USING_EPD_YZC085_V100_V13
 		default 416  if LCD_USING_EPD_OPMO37A3
     config LCD_DPI
         int
         default 315 if LCD_USING_EPD_R7D005
 		default 300 if LCD_USING_EPD_YZC085_V100
-		default 300 if LCD_USING_EPD_YZC085_BC601
 		default 300 if LCD_USING_EPD_YZC085_V100_V12
+		default 300 if LCD_USING_EPD_YZC085_V100_BC601
 		default 300 if LCD_USING_EPD_YZC085_V100_V13
 		default 130 if LCD_USING_EPD_OPMO37A3
 endif

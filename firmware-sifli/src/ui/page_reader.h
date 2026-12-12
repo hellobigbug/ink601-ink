@@ -27,6 +27,18 @@ public:
   UiEventResult onKey(UiApp &app, UIAction key) override;
 
   int bookIndex() const { return m_index; }
+  // 目录/书签/统计（由工具栏浮层使用）
+  int tocCount();
+  const char *tocTitle(int index);
+  int tocSpine(int index);
+  int currentSection() const;
+  int currentPage() const;
+  int bookProgressPct() const;
+  const char *bookTitle() const;
+  void jumpToSection(int section);
+  void jumpToBookmark(int section, int page);
+  int sessionMinutes() const;
+  int pagesTurned() const;
   // 内联设置改动后按锚点重建排版（保持阅读位置）
   void rebuildWithAnchor();
   // P0-2：改字体/字号/字重前先可靠停排版线程（阻塞到确认退出）
@@ -50,6 +62,11 @@ private:
   int m_sv_idx;
   uint16_t m_sv_sec;
   uint16_t m_sv_page;
+  // 本次阅读统计
+  rt_tick_t m_session_start = 0;
+  int m_turns = 0;
+  uint16_t m_turn_sec = 0;
+  uint16_t m_turn_page = 0;
 };
 
 // 供主循环判断 SD 卡是否可休眠 / 休眠前落盘

@@ -7,6 +7,15 @@ struct UiSettingsData
   int bt_enabled;    // 蓝牙 UI 开关（下次启动沿用）
   int cold;          // 冷光 0-100
   int warm;          // 暖光 0-100
+  int pct_badge;     // 书架/首页显示书籍百分比
+  int batt_pct;      // 状态栏显示电池百分比
+  int sound;         // 声音反馈
+  int double_unlock; // 双击解锁
+  int auto_turn;     // 自动翻页
+  int turn_sec;      // 翻页间隔（秒）
+  int lock_style;    // 0 票根 1 书封 2 拼贴 3 纯色
+  int shelf_list;    // 书架列表视图（0 封面网格 1 列表）
+  char shelf_path[96];  // 书架扫描目录（用户指定）
 };
 
 void ui_settings_load(void);

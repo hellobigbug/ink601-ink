@@ -123,6 +123,7 @@ static FT_Face    g_ft_face = NULL;
 static int        g_font_valid = 0;
 static int        g_pixel_size = 32;
 static float      g_line_spacing = 1.2f;
+static int        g_letter_spacing = 0;
 static int        g_bold_level = 0;
 static int g_ascent = 0, g_descent = 0, g_line_gap = 0;
 
@@ -235,7 +236,8 @@ int epd_font_ft_init_from_file(const char *path, int pixel_size) {
     rt_mutex_take(g_ft_mutex, RT_WAITING_FOREVER);
     if (g_ft_face) { FT_Done_Face(g_ft_face); g_ft_face = NULL; }
     if (g_font_valid) { cache_clear(); cmap_cache_clear(); g_font_valid = 0; }
-    if (FT_New_Face(g_ft_library, path, 0, &g_ft_face)) { ulog_e(LOG_TAG, "FT_New_Face failed: %s", path); rt_mutex_release(g_ft_mutex); return -1; }
+    FT_Error ferr = FT_New_Face(g_ft_library, path, 0, &g_ft_face);
+    if (ferr) { ulog_e(LOG_TAG, "FT_New_Face failed: %s (err=%d)", path, (int)ferr); rt_mutex_release(g_ft_mutex); return -1; }
     g_font_valid = 1; g_pixel_size = pixel_size;
     memset(g_hash_table, 0, sizeof(g_hash_table));
     g_lru_sentinel.lru_next = &g_lru_sentinel; g_lru_sentinel.lru_prev = &g_lru_sentinel;
@@ -262,6 +264,8 @@ void epd_font_ft_set_size(int pixel_size) {
 }
 int  epd_font_ft_get_size(void) { return g_pixel_size; }
 void epd_font_ft_set_line_spacing(float s) { g_line_spacing = s; }
+void epd_font_ft_set_letter_spacing(int px) { g_letter_spacing = px < 0 ? 0 : px; }
+int  epd_font_ft_get_letter_spacing(void) { return g_letter_spacing; }
 void epd_font_ft_set_bold(int level) {
     if (level < 0) level = 0; if (level > 2) level = 2;
     if (level == g_bold_level) return;
@@ -415,7 +419,7 @@ static enum EpdDrawError draw_char(uint8_t *buffer, int *cursor_x, int cursor_y,
         }
         ft_dc_calls++; ft_dc_pixels += px; ft_dc_ticks += rt_tick_get() - t_dc0;
     }
-    *cursor_x += cg->advance_x;
+    *cursor_x += cg->advance_x + g_letter_spacing;
     rt_mutex_release(g_ft_mutex);   /* 字形使用全程持锁，绘制完成后释放（P0-2） */
     return EPD_DRAW_SUCCESS;
 }
@@ -432,7 +436,7 @@ static void get_char_bounds(uint32_t cp, int *x, int *y, int *minx, int *miny, i
         if (x1 < *minx) *minx = x1; if (y1 < *miny) *miny = y1;
         if (x2 > *maxx) *maxx = x2; if (y2 > *maxy) *maxy = y2;
     }
-    *x += cg->advance_x;
+    *x += cg->advance_x + g_letter_spacing;
     rt_mutex_release(g_ft_mutex);   /* 测宽完成后释放（P0-2） */
 }
 

@@ -1,0 +1,24 @@
+# ---- 构建产物（含 SDK 二进制，体积大，勿入库） ----
+project/build_*/
+*.o
+*.d
+*.axf
+*.elf
+*.map
+ftab.bin
+
+# ---- 本地调试日志 / 备份 ----
+project/flash_*.log
+*.bak
+__pycache__/
+*.pyc
+
+# ---- IDE / 系统 ----
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# 构建状态文件
+.sconsign.dblite
+project/.sconsign.dblite

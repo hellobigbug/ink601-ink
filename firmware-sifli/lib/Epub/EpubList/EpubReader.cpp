@@ -13,10 +13,12 @@
 #include "../Renderer/Renderer.h"
 #include "epub_mem.h"
 #include "epub_screen.h"
+#include "reading_settings.h"
 extern "C" void epd_font_ft_preheat(const char *text);
 extern "C" void epd_font_ft_preheat_async(const char *text);
 extern "C" void epd_font_ft_preheat_stop(void);
 extern "C" void epd_display_request_partial(void);
+extern volatile int ui_request_redraw;
 static const char *TAG = "EREADER";
 extern "C" rt_uint32_t heap_free_size(void);
 
@@ -57,6 +59,7 @@ void EpubReader::layout_thread_func()
     {
         parser->layout_continue(1);
         update_page_count();
+        ui_request_redraw = 1;
 
         ulog_d(TAG, "bg layout: %d pages, done=%d",
                state.pages_in_current_section,
@@ -80,12 +83,22 @@ void EpubReader::start_layout_thread()
     if (m_layout_running || !parser || parser->is_layout_done()) return;
 
     m_layout_stop = 0;
-    m_layout_thread = rt_thread_create("ly_bg",
-                                        layout_thread_entry,
-                                        this,
-                                        32768,
-                                        24,
-                                        10);
+    /* 换字体/重排版瞬间内存可能吃紧，32KB 线程栈偶发创建失败；短暂重试。 */
+    for (int attempt = 0; attempt < 4 && !m_layout_thread; attempt++)
+    {
+        m_layout_thread = rt_thread_create("ly_bg",
+                                           layout_thread_entry,
+                                           this,
+                                           32768,
+                                           24,
+                                           10);
+        if (!m_layout_thread)
+        {
+            ulog_w(TAG, "layout thread create failed (attempt %d, heap=%d), retry",
+                   attempt + 1, (int)heap_free_size());
+            rt_thread_mdelay(120);
+        }
+    }
     if (m_layout_thread) {
         /* P0-3：创建即视为 running（startup 前置 1），消除
          * “线程尚未运行 → stop 误判已退出” 的启动竞态窗口。 */
@@ -146,11 +159,14 @@ bool EpubReader::load()
     delete parser;
     parser = nullptr;
     epub = new Epub(state.path);
-    if (epub->load())
+    /* 返回值语义：true = 可以阅读。旧代码写反了——成功时返回 false 让调用方
+     * 丢掉阅读器（白屏），失败时返回 true 继续拿空 zip 解引用（MemFault）。 */
+    if (!epub->load())
     {
-      ulog_d(TAG, "After epub load: %d", heap_free_size());
+      ulog_e(TAG, "epub load failed: %s", state.path);
       return false;
     }
+    ulog_d(TAG, "After epub load: %d", heap_free_size());
   }
   return true;
 }
@@ -165,6 +181,7 @@ void EpubReader::parse_and_layout_current_section()
     ulog_i(TAG, "Parse and render section %d", state.current_section);
     ulog_d(TAG, "Before read html: %d", heap_free_size());
 
+    rt_tick_t t_ch0 = rt_tick_get_millisecond();
     std::string item = epub->get_spine_item(state.current_section);
     std::string base_path = item.substr(0, item.find_last_of('/') + 1);
     char *html = reinterpret_cast<char *>(epub->get_item_contents(item));
@@ -177,20 +194,37 @@ void EpubReader::parse_and_layout_current_section()
     epub_mem_free(html);
     ulog_d(TAG, "After parse: %d", heap_free_size());
 
-    // 为底部章节进度预留高度（多留 24px，避开屏幕最底部易出现残影的条带）
-    int reserved_bottom = renderer->get_line_height() + 34;
+    // 全屏沉浸时不留底部页码区；否则给页码预留高度（多留 24px 避开底部残影带）
+    int reserved_bottom = reading_settings_get_immersive()
+                              ? 20
+                              : (renderer->get_line_height() + 34);
     renderer->set_margin_bottom(reserved_bottom);
 
-    // 首批只排 1 页（同步），确保第一页能立即显示
+    // 用户字体（尤其是几十 MB 的中文字体）单页排版就要数秒：
+    // 只在“内置字体”时同步排第一页保证秒开；用户字体改为后台排版，
+    // UI 主循环保持响应，首屏显示“正在排版”。
     m_layout_batch_size = 1;
-    parser->layout(renderer, epub, m_layout_batch_size);
-
-    update_page_count();
+    if (reading_settings_get_font_index() != 0)
+    {
+      parser->layout(renderer, epub, -1);   /* 仅初始化 */
+      update_page_count();
+      start_layout_thread();
+      rt_kprintf("[chapter] sec=%d load=async pages=%d\n", (int)state.current_section,
+                 (int)state.pages_in_current_section);
+    }
+    else
+    {
+      parser->layout(renderer, epub, m_layout_batch_size);
+      update_page_count();
+    }
 
     ulog_d(TAG, "After initial layout: %d pages ready, done=%d, heap=%d",
            state.pages_in_current_section,
            parser->is_layout_done() ? 1 : 0,
            heap_free_size());
+    rt_kprintf("[chapter] sec=%d load=%lums pages=%d\n", (int)state.current_section,
+               (unsigned long)(rt_tick_get_millisecond() - t_ch0),
+               (int)state.pages_in_current_section);
   }
 }
 
@@ -282,9 +316,24 @@ void EpubReader::render()
     parse_and_layout_current_section();
   }
 
+  if (parser->get_page_count() <= 0)
+  {
+    /* 后台排版尚未产出首页：显示忙碌标记，等排版线程置 ui_request_redraw。 */
+    renderer->show_busy();
+    return;
+  }
+
   if (!parser->is_layout_done() &&
       state.current_page >= parser->get_page_count())
   {
+    /* 用户字体：绝不在主线程同步排版（大字体单页要数秒，UI 会冻）。
+     * 交给后台线程继续，界面先显示忙碌；排版线程每产出一页会请求重绘。 */
+    if (reading_settings_get_font_index() != 0)
+    {
+      if (!m_layout_running) start_layout_thread();
+      renderer->show_busy();
+      return;
+    }
     stop_layout_thread();
     renderer->show_busy();
     m_layout_batch_size *= 2;
@@ -314,7 +363,8 @@ void EpubReader::render()
   ulog_d(TAG, "rendering page %d of %d", state.current_page, parser->get_page_count());
   // 字体/字号变更后 margin_bottom 可能还是旧值，导致底部页码被画到屏幕外留下残影；
   // 每次渲染前按当前行高重新同步。
-  renderer->set_margin_bottom(renderer->get_line_height() + 34);
+  renderer->set_margin_bottom(reading_settings_get_immersive()
+                                  ? 20 : (renderer->get_line_height() + 34));
   // 覆盖层是交互界面：用局刷换响应速度（正文翻页仍按全刷周期走）
   if (overlay_active)
     epd_display_request_partial();
@@ -322,8 +372,8 @@ void EpubReader::render()
   ulog_d(TAG, "rendered page %d of %d", state.current_page, parser->get_page_count());
   ulog_d(TAG, "after render: %d", heap_free_size());
 
-  // 章节进度
-  if (state.pages_in_current_section > 0)
+  // 章节进度（全屏沉浸时不显示页码）
+  if (state.pages_in_current_section > 0 && !reading_settings_get_immersive())
   {
     char buf[32];
     rt_snprintf(buf, sizeof(buf), "%d页/%d页", state.current_page + 1, state.pages_in_current_section);
@@ -421,6 +471,23 @@ void EpubReader::preheat(int num_sections)
 /*==========================================================================
  * 页面锚点
  *========================================================================*/
+
+int EpubReader::toc_count()
+{
+    return epub ? epub->get_toc_items_count() : 0;
+}
+
+const char *EpubReader::toc_title(int index)
+{
+    if (!epub || index < 0 || index >= epub->get_toc_items_count()) return "";
+    return epub->get_toc_item(index).title.c_str();
+}
+
+int EpubReader::toc_spine(int index)
+{
+    if (!epub || index < 0 || index >= epub->get_toc_items_count()) return -1;
+    return epub->get_spine_index_for_toc_index(index);
+}
 
 void EpubReader::save_anchor(int &out_block_index, int &out_line_index)
 {

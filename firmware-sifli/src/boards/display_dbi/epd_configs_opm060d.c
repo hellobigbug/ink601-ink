@@ -2,16 +2,6 @@
 #include "epd_configs.h"
 #include "mem_section.h"
 #include "string.h"
-
-/* 面板尺寸兜底：本方案不走 SDK LCD 驱动，Kconfig 不会给这两个宏 */
-#ifndef LCD_HOR_RES_MAX
-#define LCD_HOR_RES_MAX  1024
-#endif
-#ifndef LCD_VER_RES_MAX
-#define LCD_VER_RES_MAX  758
-#endif
-/* BC-601 的 YZC085 波形表也在这个文件里（同一个 EPD 配置族）。
- * 原来只认 LCD_USING_OPM060D，而那个符号在 SDK Kconfig 里不存在。 */
 #if defined(LCD_USING_OPM060D)
 
 #ifndef EPD_WAVEFORM_USE_BIN

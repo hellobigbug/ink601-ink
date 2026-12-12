@@ -81,27 +81,32 @@ void EpubList::scan_dir(const std::string &base, int depth)
       ulog_e(TAG, "Too many epubs, max is %d", MAX_EPUB_LIST_SIZE);
       break;
     }
-    ulog_d(TAG, "Loading epub %s", (prefix + ent->d_name).c_str());
-    Epub *epub = new Epub(prefix + ent->d_name);
-    if (epub->load())
+    /* 快速扫描：只登记文件名，不在扫描阶段解包 EPUB。
+     * TF 卡逐扇区读很慢/会超时，逐本 Epub::load 会让扫描卡几十秒。
+     * 书名先用文件名（去掉 .epub），封面/元数据在后台按需提取。 */
     {
-      const std::string &fp = epub->get_path();
       bool dup = false;
       for (int k = 0; k < state.num_epubs; k++)
-        if (strcmp(state.epub_list[k].path, fp.c_str()) == 0) { dup = true; break; }
-      if (dup) { delete epub; continue; }
-      EpubListItem &slot = state.epub_list[state.num_epubs];
-      strncpy(slot.path, epub->get_path().c_str(), MAX_PATH_SIZE - 1);
-      slot.path[MAX_PATH_SIZE - 1] = '\0';
-      strncpy(slot.title, replace_html_entities(epub->get_title()).c_str(), MAX_TITLE_SIZE - 1);
-      slot.title[MAX_TITLE_SIZE - 1] = '\0';
-      state.num_epubs++;
+      {
+        if (!strcmp(state.epub_list[k].path, (prefix + ent->d_name).c_str()))
+        {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup)
+      {
+        EpubListItem &slot = state.epub_list[state.num_epubs];
+        std::string full = prefix + ent->d_name;
+        strncpy(slot.path, full.c_str(), MAX_PATH_SIZE - 1);
+        slot.path[MAX_PATH_SIZE - 1] = '\0';
+        std::string base = ent->d_name;
+        if (base.size() > 5) base.resize(base.size() - 5);   /* 去掉 .epub */
+        strncpy(slot.title, base.c_str(), MAX_TITLE_SIZE - 1);
+        slot.title[MAX_TITLE_SIZE - 1] = '\0';
+        state.num_epubs++;
+      }
     }
-    else
-    {
-      ulog_e(TAG, "Failed to load epub %s", ent->d_name);
-    }
-    delete epub;
   }
   closedir(dir);
 }

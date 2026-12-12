@@ -90,6 +90,15 @@ void UiApp::requestPop(int levels)
   }
 }
 
+void UiApp::grayPolish()
+{
+  if (!m_gray_pending)
+    return;
+  m_gray_pending = false;
+  ui_board_epd_request_gl16();
+  m_renderer->flush_display();
+}
+
 void UiApp::applyPendingPops()
 {
   while (m_pending_pops > 0 && m_depth > 1)
@@ -193,7 +202,7 @@ void UiApp::tick(bool flush)
    * 这修复了全局单例字号被阅读设置污染、返回书架后标题仍是大字号的问题。 */
   epd_font_ft_set_size(top() ? top()->uiFontSize() : 28);
   epd_font_ft_set_line_spacing(top() ? top()->uiLineSpacing() : 1.0f);
-  epd_font_ft_set_bold(top() ? top()->fontBold() : 1);
+  epd_font_ft_set_bold(top() ? top()->fontBold() : 2);
   for (int i = start; i < m_depth; i++)
   {
     m_stack[i]->draw(*this, m_renderer);
@@ -211,12 +220,14 @@ void UiApp::tick(bool flush)
   {
     m_full_once = false;
     m_gl16_once = false;
+    m_gray_pending = false;
     ui_board_epd_request_full();
     m_fast_count = 0;
   }
   else if (m_gl16_once)
   {
     m_gl16_once = false;
+    m_gray_pending = false;
     ui_board_epd_request_gl16();
   }
   else if (top() && top()->fastRefresh())
@@ -225,12 +236,16 @@ void UiApp::tick(bool flush)
     if (++m_fast_count >= 12)
     {
       m_fast_count = 0;
+      m_gray_pending = false;
       ui_board_epd_request_full();
       rt_kprintf("ui: GC16 cycle\n");
     }
     else
     {
       ui_board_epd_request_partial();
+      /* 局刷只驱动黑白：欠一次 GL16 润色，把字体抗锯齿的 16 级灰驱到面板。
+       * 由主循环在用户停止操作约 450ms 后调用 grayPolish() 补刷。 */
+      m_gray_pending = true;
     }
   }
   m_renderer->flush_display();

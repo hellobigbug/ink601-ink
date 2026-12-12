@@ -141,17 +141,8 @@ static void BSP_PIN_Common(void)
 #endif
 
     // UART1 - debug
-    /* BC-601: PA18/PA19 被 EPD_CLK(WR) / EPD_OE 占用（BSP_PIN_LCD 会覆盖）。
-     * SF32LB52X 的 UART 是可路由矩阵，把 console 迁到空闲脚 PA31(TX)/PA37(RX)。
-     * 原厂用 PA32/PA33，但本板 PA32=USB检测、PA33=前光HWEN，故选 PA31/PA37。
-     * 必须在 BSP_PIN_LCD 之前完成，否则串口会被 EPD 驱动抢走。 */
-#ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
-    HAL_PIN_Set(PAD_PA37, USART1_RXD, PIN_PULLUP, 1);
-    HAL_PIN_Set(PAD_PA31, USART1_TXD, PIN_PULLUP, 1);
-#else
     HAL_PIN_Set(PAD_PA18, USART1_RXD, PIN_PULLUP, 1);
     HAL_PIN_Set(PAD_PA19, USART1_TXD, PIN_PULLUP, 1);
-#endif
 
 
     // Key1 - Power key
@@ -170,13 +161,38 @@ static void BSP_PIN_Common(void)
 
 void BSP_PIN_Touch(void)
 {
+#ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
+    /* bc_601: touch shares I2C1 (PA10/PA11) with FP9931 PMIC; INT = PA26 */
+    HAL_PIN_Set(PAD_PA10, I2C1_SCL, PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA11, I2C1_SDA, PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA00 + TOUCH_IRQ_PIN, GPIO_A0 + TOUCH_IRQ_PIN, PIN_PULLUP, 1);   // CTP_INT
+#else
     // Touch
-    
-    HAL_PIN_Set(PAD_PA00 + TOUCH_IRQ_PIN, GPIO_A0 + TOUCH_IRQ_PIN, PIN_NOPULL, 1);       
-    HAL_PIN_Set(PAD_PA00 + TOUCH_RESET_PIN, GPIO_A0 + TOUCH_RESET_PIN, PIN_NOPULL, 1); 
+    HAL_PIN_Set(PAD_PA00 + TOUCH_IRQ_PIN, GPIO_A0 + TOUCH_IRQ_PIN, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA00 + TOUCH_RESET_PIN, GPIO_A0 + TOUCH_RESET_PIN, PIN_NOPULL, 1);
+#endif
 }
 void BSP_PIN_LCD(void)
 {
+#ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
+    /* bc_601: EPD driven over LCDC1 8080 8-bit bus (official firmware map) */
+    HAL_PIN_Set(PAD_PA04, LCDC1_8080_WR,   PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA06, LCDC1_8080_DC,   PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA07, LCDC1_8080_DIO0, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA08, LCDC1_8080_DIO1, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA37, LCDC1_8080_DIO2, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA39, LCDC1_8080_DIO3, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA40, LCDC1_8080_DIO4, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA41, LCDC1_8080_DIO5, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA42, LCDC1_8080_DIO6, PIN_NOPULL, 1);
+    HAL_PIN_Set(PAD_PA43, LCDC1_8080_DIO7, PIN_NOPULL, 1);
+
+    /* shared I2C1 for touch + PMIC */
+    HAL_PIN_Set(PAD_PA10, I2C1_SCL, PIN_PULLUP, 1);
+    HAL_PIN_Set(PAD_PA11, I2C1_SDA, PIN_PULLUP, 1);
+
+    BSP_PIN_Touch();
+#else
     //edp gpio pin
     const uint32_t pin_out[] =
     {
@@ -190,22 +206,14 @@ void BSP_PIN_LCD(void)
         EPD_GMODE,
     };
     int pin_num = sizeof(pin_out) / sizeof(pin_out[0]);
-#ifdef BSP_USING_BOARD_SF32_OED_EPD_BC601
-    /* BC-601 has no TPS power chip: its rails are switched through AW9523B
-     * (bit-banged I2C on PA38/PA20, see bc601_epd_power.c) and PA44 is the
-     * hall-sensor input, so the three TPS_* entries must not be driven. */
-    int first = 3;
-#else
-    int first = 0;
-#endif
     //epd pin init
-    for (int i = first; i < pin_num; i++)
+    for (int i = 0; i < pin_num; i++)
     {
         HAL_PIN_Set(PAD_PA00 + pin_out[i], GPIO_A0 + pin_out[i], PIN_NOPULL, 1);
     }
     HAL_RCC_EnableModule(RCC_MOD_GPIO1); // GPIO clock enable
     GPIO_InitTypeDef GPIO_InitStruct;
-    for (int i = first; i < pin_num; i++)
+    for (int i = 0; i < pin_num; i++)
     {
         GPIO_InitStruct.Pin = pin_out[i];
         GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT;
@@ -225,6 +233,7 @@ void BSP_PIN_LCD(void)
     HAL_PIN_Set(PAD_PA00 + EPD_D7,  LCDC1_8080_DIO7, PIN_NOPULL, 1);
     HAL_PIN_Set(PAD_PA00 + TPS_SCL, I2C1_SCL, PIN_NOPULL, 1); // CTP
     HAL_PIN_Set(PAD_PA00 + TPS_SDA, I2C1_SDA, PIN_NOPULL, 1);
+#endif
 }
 void BSP_PIN_Init(void)
 {

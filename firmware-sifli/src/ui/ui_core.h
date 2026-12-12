@@ -10,23 +10,23 @@ namespace UiTheme
 {
   const int SCREEN_W = 758;
   const int SCREEN_H = 1024;
-  const int STATUS_H = 48;          // 与原型一致：48 状态栏 + 题头 + 内容 + 底栏
-  const int NAV_SAFE_BOTTOM = 12;   // 屏幕下边缘遮挡带，底栏不要贴边
-  const int NAV_H = 72;
-  const int NAV_Y = SCREEN_H - 84;  // 940：与原型 NAV_Y 完全对齐
+  const int STATUS_H = 56;          // 顶部状态栏（Kiikoread 焕新版：56px）
+  const int NAV_SAFE_BOTTOM = 16;   // 屏幕下边缘遮挡带，底栏不要贴边
+  const int NAV_H = 84;
+  const int NAV_Y = SCREEN_H - 100; // 924：底部胶囊导航
   const int CONTENT_Y = STATUS_H;
   const int CONTENT_H = NAV_Y - STATUS_H;
   const int PAD = 12;
-  const int MARGIN = 32;            // 页面左右留白（与原型 MARGIN 32 对齐）
+  const int MARGIN = 40;            // 页面左右留白
   /* 圆角梯：只有三级，任何元素的转角都必须落在其中一级（ADR-11 修订 2）。
    *   R_LG  32  主容器（书架面板 / 设置容器 / 阅读菜单 / 首页分区框 / 票根）
    *   R_MD  20  内层卡片（列表行 / 按钮 / 目录行 / 底栏当前项）
    *   R_XS  10  封面 / 缩略图 / 小色块
-   * 旧别名 RADIUS 已删除：留着它会让新代码继续写「差不多」的圆角，
-   * 四级梯就白定了。 */
+   * 旧名 RADIUS 保留为 R_MD 别名，既有调用点跟随到 20。 */
   const int R_LG = 32;
   const int R_MD = 20;
   const int R_XS = 10;
+  const int RADIUS = R_MD;
   const int TAB_COUNT = 4;          // 首页 / 书架 / 文件 / 设置
   const uint8_t BLACK = 0;
   const uint8_t WHITE = 255;
@@ -38,10 +38,7 @@ namespace UiTheme
   // 「整屏 GL16 刷新」的场合；底栏/状态栏这类高频局刷区域必须保持纯黑白。
   const uint8_t G_BLACK   = 0;     // 纯黑：仅文字
   const uint8_t G_ACCENT  = 68;    // 深灰 G4：图标 / 描边 / 进度
-  /* 三级灰从 G9(153) 提到 G6(102)：G9 在白纸上只有 2.85:1，
-   * 16 px 注记在 212 PPI 的墨水屏上读不清。G6 白底 5.74:1、
-   * 承托框 G12 上 4.2:1，仍明显轻于 G_ACCENT(68) 的正文灰。 */
-  const uint8_t G_AUX     = 102;   // 三级灰 G6：注记
+  const uint8_t G_AUX     = 153;   // 三级灰 G9：注记
   const uint8_t G_HAIR    = 187;   // 发丝线 G11
   // 承托框：实测 221(G13) 在白纸旁边几乎看不见，真机对比度不足。
   // 取 204(G12)：与白纸差 20%，肉眼下能明确读成「一块浅灰底」。
@@ -86,32 +83,10 @@ void ui_hairline(Renderer *r, int x, int y, int w);
 void ui_round_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color);
 void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int thickness = 2,
                      uint8_t color = 0);
-// 同上，但圆角按四级梯钳到最近一级（R_LG/R_MD/R_XS）。
-// 页面上任何元素的转角都应走这两个封装，避免出现第四种圆角。
-void ui_round_fill_ladder(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color);
-void ui_round_stroke_ladder(Renderer *r, int x, int y, int w, int h, int radius,
-                            int thickness = 2, uint8_t color = 0);
-int  ui_ladder_radius(int radius);
-// 胶囊：只用于「高度即圆角」的情形（开关、百分比徽标），
-// 结构容器一律走四级梯，不要再出现 96×44 和 166×52 两种选中块并存的旧问题。
 void ui_pill_fill(Renderer *r, int x, int y, int w, int h);
 void ui_pill_stroke(Renderer *r, int x, int y, int w, int h);
-// 圆形返回键：56×56 圆 + 左向 chevron（全站题头统一用这一个）
-void ui_back_key(Renderer *r, int x, int y, int size = 56);
-// 底部抽屉的拖手柄：64×6 G11 胶囊（快捷面板 / 阅读菜单共用）
-void ui_drag_handle(Renderer *r, int center_x, int y);
-// 分段控件：G14 容器 + G4 实心当前项，返回各段宽度（调用方自行注册控件）
-void ui_segment_bar(Renderer *r, int x, int y, int w, int h,
-                    const char *const *labels, int count, int selected);
-// 细进度条：G11 轨道 + G4 已读
-void ui_progress(Renderer *r, int x, int y, int w, int h, int pct);
-// 滑条：G11 轨道 + G4 已选 + 实心旋钮 + 白心
-void ui_slider(Renderer *r, int x, int cy, int w, int pct);
-// 环形进度：G11 轨道环 + G4 已读弧
-void ui_ring(Renderer *r, int cx, int cy, int rad, int thick, int pct);
 // 右向 chevron（列表 ›）
 void ui_chevron(Renderer *r, int x, int y, int size);
-void ui_chevron_left(Renderer *r, int x, int y, int size);
 // 细密黑点抖动遮罩：在指定矩形铺黑白网点，用于压暗背景（纯黑白，快速局刷安全）
 void ui_dither_mask(Renderer *r, int x, int y, int w, int h);
 // 圆环按钮：外圈描边 + 中心文字
@@ -186,6 +161,12 @@ extern "C"
   extern volatile int ui_request_sleep;
   extern volatile int ui_request_redraw;
   extern volatile int ui_request_shutdown;   /* 电源键长按：退出主循环→关机页→休眠 */
+  extern volatile int ui_usb_mode_request;  /* 手动请求进入 USB 存储模式（文件页「U 盘模式」） */
+  /* 电源键长按状态（按键线程写、主循环读） */
+  extern volatile int g_pwr_down;
+  extern volatile rt_tick_t g_pwr_down_ms;
+  extern volatile int g_pwr_dialog_open;
+  extern volatile int g_pwr_dialog_done;
   // EPD 刷新会经电源时序复位 LM3630A，刷新完成后需重申用户前光亮度
   extern void ui_backlight_reassert(void);
 }

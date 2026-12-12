@@ -15,6 +15,13 @@ bool ui_cover_blit_fit(Renderer *r, int book_index, int x, int y,
                        int box_w, int box_h,
                        int *out_x, int *out_y, int *out_w, int *out_h);
 
+// 非阻塞版本：仅在缩略图已缓存时绘制，否则返回 false（调用方画占位）。
+bool ui_cover_blit_fit_cached(Renderer *r, int book_index, int x, int y,
+                              int box_w, int box_h,
+                              int *out_x, int *out_y, int *out_w, int *out_h);
+// 请求后台提取封面（同一时间只处理一个，完成后触发重绘）
+void ui_cover_prefetch(int book_index);
+
 // P1-4：清空全部封面槽并释放缩略图。USB 退出/书架重载（索引→书映射
 // 可能变化）时调用，避免旧封面贴到新书上。
 void ui_covers_invalidate(void);
