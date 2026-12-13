@@ -113,9 +113,7 @@ int font_manager_select(int index, int pixel_size)
     rt_kprintf("[font_mgr] Switching to font [%d] %s\n",
                index, g_font_list[index].name);
 
-    /* 清缓存 + 释放旧 FT_Face */
-    epd_font_ft_cache_clear();
-    epd_font_ft_deinit();
+    /* 两个字体常驻：这里只切换“当前字体”，不清字形缓存（见 font_ft.c） */
 
     if (g_font_list[index].is_builtin) {
         /* 内置字体：Flash XIP，通过 FT_New_Memory_Face */

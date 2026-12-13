@@ -10,44 +10,28 @@ namespace UiTheme
 {
   const int SCREEN_W = 758;
   const int SCREEN_H = 1024;
-  const int STATUS_H = 56;          // 顶部状态栏（Kiikoread 焕新版：56px）
-  const int NAV_SAFE_BOTTOM = 16;   // 屏幕下边缘遮挡带，底栏不要贴边
-  const int NAV_H = 84;
-  const int NAV_Y = SCREEN_H - 100; // 924：底部胶囊导航
+  const int STATUS_H = 44;          // 顶部状态栏
+  const int NAV_H = 88;             // 底部浮动标签栏
+  const int NAV_Y = 887;            // 止于局刷安全边界 975
   const int CONTENT_Y = STATUS_H;
   const int CONTENT_H = NAV_Y - STATUS_H;
   const int PAD = 12;
-  const int MARGIN = 40;            // 页面左右留白
-  /* 圆角梯：只有三级，任何元素的转角都必须落在其中一级（ADR-11 修订 2）。
-   *   R_LG  32  主容器（书架面板 / 设置容器 / 阅读菜单 / 首页分区框 / 票根）
-   *   R_MD  20  内层卡片（列表行 / 按钮 / 目录行 / 底栏当前项）
-   *   R_XS  10  封面 / 缩略图 / 小色块
-   * 旧名 RADIUS 保留为 R_MD 别名，既有调用点跟随到 20。 */
-  const int R_LG = 32;
-  const int R_MD = 20;
-  const int R_XS = 10;
+  const int MARGIN = 32;            // 页面左右留白
+  const int R_LG = 40;
+  const int R_MD = 24;
+  const int R_XS = 14;
   const int RADIUS = R_MD;
-  const int TAB_COUNT = 4;          // 首页 / 书架 / 文件 / 设置
+  const int TAB_COUNT = 3;          // 书库 / 文件 / 设置
   const uint8_t BLACK = 0;
   const uint8_t WHITE = 255;
   const uint8_t GRAY = 120;
-
-  // ---- 墨芯灰阶令牌（16 级，4bpp）----
-  // 与原型 TOKEN 表对齐。**注意硬件约束**：快速局刷波形只驱动纯黑/白，
-  // 灰阶像素不更新（见下方 GRAY_TEXT 说明），所以灰阶只能出现在
-  // 「整屏 GL16 刷新」的场合；底栏/状态栏这类高频局刷区域必须保持纯黑白。
-  const uint8_t G_BLACK   = 0;     // 纯黑：仅文字
-  const uint8_t G_ACCENT  = 68;    // 深灰 G4：图标 / 描边 / 进度
-  const uint8_t G_AUX     = 153;   // 三级灰 G9：注记
-  const uint8_t G_HAIR    = 187;   // 发丝线 G11
-  // 承托框：实测 221(G13) 在白纸旁边几乎看不见，真机对比度不足。
-  // 取 204(G12)：与白纸差 20%，肉眼下能明确读成「一块浅灰底」。
-  const uint8_t G_FRAME   = 204;   // 承托框 G12
-  const uint8_t G_CARD    = 238;   // 容器 G14
-  const uint8_t G_PAPER   = 255;   // 纸白 G15
-
-  // 快速局刷波形只驱动纯黑/白，灰阶像素不更新；故 UI 文字统一纯黑，
-  // 层次靠字号/字重/字距区分。阅读页走 GL16 仍可用灰阶。
+  const uint8_t G_BLACK   = 0;
+  const uint8_t G_ACCENT  = 68;
+  const uint8_t G_AUX     = 153;
+  const uint8_t G_HAIR    = 187;
+  const uint8_t G_FRAME   = 204;
+  const uint8_t G_CARD    = 238;
+  const uint8_t G_PAPER   = 255;
   const uint8_t GRAY_TEXT = 0;
   const uint8_t GRAY_TEXT_LIGHT = 0;
 }
@@ -160,7 +144,8 @@ extern "C"
   extern volatile int ui_new_input_enabled;
   extern volatile int ui_request_sleep;
   extern volatile int ui_request_redraw;
-  extern volatile int ui_request_shutdown;   /* 电源键长按：退出主循环→关机页→休眠 */
+  extern volatile int ui_request_shutdown;
+  extern volatile int ui_freeze;   /* 电源键长按：退出主循环→关机页→休眠 */
   extern volatile int ui_usb_mode_request;  /* 手动请求进入 USB 存储模式（文件页「U 盘模式」） */
   /* 电源键长按状态（按键线程写、主循环读） */
   extern volatile int g_pwr_down;
@@ -206,3 +191,5 @@ void ui_draw_status_bar(Renderer *renderer);
 // 底栏 4 Tab 绘制（绝对坐标）；返回各 Tab 的矩形便于注册控件
 void ui_draw_bottom_nav(Renderer *renderer, int selected);
 void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h);
+// 状态栏 + 标签栏；内容不变时复用上次的像素
+void ui_draw_chrome(Renderer *renderer, int selected);

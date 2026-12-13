@@ -4,8 +4,8 @@
 
 class PageReader;
 
-// 阅读工具栏：底部呼出面板，内联常用阅读设置（字号/行距/边距/字重/字体）、
-// 刷新模式分段直选、全刷、跳页、返回书架。设置改动即时生效并落盘。
+// 阅读工具栏：盖在正文上的底部面板（Apple Books 式）。
+// 上半是本章进度滑条（两侧翻页钮，可拖动跳页），下半是目录 / 书签 / 排版 / 统计 / 书库。
 class ReaderToolbarPage : public UiPage
 {
 public:
@@ -19,6 +19,7 @@ public:
   void draw(UiApp &app, Renderer *renderer) override;
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
   UiEventResult onInput(UiApp &app, const UiInput &input) override;
+  void onDragEnd(UiApp &app, int id, int x, int y) override;
 
 private:
   PageReader *m_page;

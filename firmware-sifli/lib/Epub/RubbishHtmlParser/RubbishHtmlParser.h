@@ -62,10 +62,13 @@ public:
   void layout(Renderer *renderer, Epub *epub, int target_pages = 0);
   void layout_continue(int target_pages = 0);
   bool is_layout_done() { return m_layout_done; }
+  bool page_has_image(int page_index);   /* 该页含插图（需要灰阶刷新） */
+  bool page_is_blank(int page_index);    /* 该页没有可见内容：无插图且每行只有空白 */
 
   int get_page_count()
   {
     rt_mutex_take(m_pages_mutex, RT_WAITING_FOREVER);
+
     int count = pages.size();
     rt_mutex_release(m_pages_mutex);
     return count;

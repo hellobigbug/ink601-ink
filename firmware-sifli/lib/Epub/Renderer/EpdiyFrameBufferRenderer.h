@@ -181,6 +181,7 @@ public:
     epd_draw_circle(x, y, r, color, m_frame_buffer);
   }
   virtual void flush_display() = 0;
+  uint8_t *raw_framebuffer() override { return m_frame_buffer; }
   virtual void flush_area(int x, int y, int width, int height) = 0;
 
   virtual void clear_screen()

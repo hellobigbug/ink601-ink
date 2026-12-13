@@ -11,35 +11,33 @@
 
 namespace Kk
 {
+static bool g_bw = false;
+void set_bw(bool on) { g_bw = on; epd_font_ft_set_bw(on ? 1 : 0); }
+bool is_bw() { return g_bw; }
+static inline uint8_t snap(uint8_t c) { return (g_bw && c != PAPER) ? INK : c; }
 
-void line(Renderer *r, int x0, int y0, int x1, int y1, int thick, uint8_t color)
+/* 字重：标题用最粗档，正文/说明用常规档。以前全局字重固定在最粗，
+ * 所有文字一样粗，没有层次。 */
+enum { WEIGHT_REG = 0, WEIGHT_BOLD = 2 };
+
+// ---------------------------------------------------------------------------
+// 基础图元
+// ---------------------------------------------------------------------------
+static void stroke_line(Renderer *r, int x0, int y0, int x1, int y1, int thick, uint8_t color)
 {
-  if (thick < 1) thick = 1;
   int dx = x1 - x0, dy = y1 - y0;
   int steps = (dx < 0 ? -dx : dx);
   if ((dy < 0 ? -dy : dy) > steps) steps = (dy < 0 ? -dy : dy);
-  if (steps == 0)
-  {
-    r->fill_rect(x0 - thick / 2, y0 - thick / 2, thick, thick, color);
-    return;
-  }
-  int half = thick / 2;
+  const int half = thick / 2;
   for (int i = 0; i <= steps; i++)
   {
-    int x = x0 + dx * i / steps;
-    int y = y0 + dy * i / steps;
-    r->fill_rect(x - half, y - half, thick, thick, color);
+    r->fill_rect(x0 + dx * i / steps - half, y0 + dy * i / steps - half, thick, thick, color);
   }
-}
-
-void ring(Renderer *r, int cx, int cy, int radius, int thick, uint8_t color)
-{
-  ui_round_stroke(r, cx - radius, cy - radius, radius * 2, radius * 2, radius, thick, color);
 }
 
 static void arc(Renderer *r, int cx, int cy, int radius, int thick, int a0, int a1, uint8_t color)
 {
-  for (int a = a0; a <= a1; a += 4)
+  for (int a = a0; a <= a1; a += 3)
   {
     float rad = a * 3.14159265f / 180.0f;
     r->fill_circle(cx + (int)lroundf(cosf(rad) * radius),
@@ -49,179 +47,239 @@ static void arc(Renderer *r, int cx, int cy, int radius, int thick, int a0, int 
 
 void icon(Renderer *r, Icon ic, int cx, int cy, int size, uint8_t color)
 {
+  color = snap(color);
   const float s = size / 24.0f;
-  /* 统一线宽：小图标 2px、中/大 3px、超大 4px。
-   * 旧公式 2.4*s 在 20–26px 时会落到 2px 以下或与圆点粘连。 */
-  const int t = (size >= 42) ? 4 : (size >= 28 ? 3 : 2);
+  /* 线宽随图标尺寸分档：小 2px、中 3px、大 4px */
+  const int t = (size >= 48) ? 4 : (size >= 28) ? 3 : 2;
   auto X = [&](float v) { return cx + (int)lroundf((v - 12.0f) * s); };
   auto Y = [&](float v) { return cy + (int)lroundf((v - 12.0f) * s); };
-  auto L = [&](float x0, float y0, float x1, float y1) { line(r, X(x0), Y(y0), X(x1), Y(y1), t, color); };
+  auto L = [&](float x0, float y0, float x1, float y1) { stroke_line(r, X(x0), Y(y0), X(x1), Y(y1), t, color); };
+  auto C = [&](float x, float y, float rad) { r->fill_circle(X(x), Y(y), (int)lroundf(rad * s), color); };
+  auto R = [&](float x, float y, float w, float h, float rad) {
+    ui_round_fill(r, X(x), Y(y), (int)lroundf(w * s), (int)lroundf(h * s), (int)lroundf(rad * s), color);
+  };
 
   switch (ic)
   {
-  case IC_HOME:
-    L(3, 11, 12, 3); L(12, 3, 21, 11);
-    L(5, 10, 5, 20); L(19, 10, 19, 20);
-    L(5, 20, 19, 20);
-    L(10, 20, 10, 14); L(10, 14, 14, 14); L(14, 14, 14, 20);
+  case IC_SHELF:   // 三本并排的书
+    R(4, 3, 4, 18, 1.2f);
+    R(10, 3, 4, 18, 1.2f);
+    R(16, 6.5f, 4, 14.5f, 1.2f);
     break;
-  case IC_SHELF: // 实心书
-    ui_round_fill(r, X(6), Y(3), (int)lroundf(12 * s), (int)lroundf(18 * s),
-                  (int)lroundf(2 * s), color);
-    r->fill_rect(X(9), Y(3), (int)lroundf(2 * s), (int)lroundf(4 * s), 255);
+  case IC_FILES:   // 文件夹
+    L(3, 19, 3, 6); L(3, 6, 9, 6); L(9, 6, 11, 8); L(11, 8, 21, 8);
+    L(21, 8, 21, 19); L(21, 19, 3, 19);
     break;
-  case IC_FILES:
-    L(3, 7, 3, 20); L(3, 20, 21, 20); L(21, 20, 21, 9); L(21, 9, 11, 9);
-    L(11, 9, 9, 7); L(9, 7, 3, 7);
-    L(12, 17, 12, 11); L(9, 14, 12, 11); L(15, 14, 12, 11);
-    break;
-  case IC_SETTINGS:
-    /* 两行滑杆（上下错位），避免小尺寸下三个圆点把三根线糊在一起 */
-    L(4, 8, 20, 8); L(4, 16, 20, 16);
-    r->fill_circle(X(9), Y(8), (int)lroundf(3.0f * s), color);
-    r->fill_circle(X(15), Y(16), (int)lroundf(3.0f * s), color);
+  case IC_SETTINGS:  // 两条滑杆
+    L(3, 8, 21, 8); L(3, 16, 21, 16);
+    r->fill_circle(X(9), Y(8), (int)lroundf(3.6f * s), PAPER);
+    C(9, 8, 2.6f);
+    r->fill_circle(X(15), Y(16), (int)lroundf(3.6f * s), PAPER);
+    C(15, 16, 2.6f);
     break;
   case IC_SEARCH:
-    ring(r, X(10.5f), Y(10.5f), (int)lroundf(6.5f * s), t, color);
-    L(15.5f, 15.5f, 21, 21);
+    ui_round_stroke(r, X(4), Y(4), (int)lroundf(13 * s), (int)lroundf(13 * s),
+                    (int)lroundf(6.5f * s), t, color);
+    L(16.2f, 16.2f, 21, 21);
     break;
-  case IC_CHEVRON_R:
-    L(9, 5, 16, 12); L(16, 12, 9, 19);
-    break;
-  case IC_CHEVRON_L:
-    L(15, 5, 8, 12); L(8, 12, 15, 19);
-    break;
-  case IC_CHEVRON_U:
-    L(5, 15, 12, 8); L(12, 8, 19, 15);
-    break;
-  case IC_CHEVRON_D:
-    L(5, 9, 12, 16); L(12, 16, 19, 9);
-    break;
+  case IC_CHEVRON_R: L(9, 5, 16, 12); L(16, 12, 9, 19); break;
+  case IC_CHEVRON_L: L(15, 5, 8, 12); L(8, 12, 15, 19); break;
+  case IC_CHEVRON_U: L(5, 15, 12, 8); L(12, 8, 19, 15); break;
+  case IC_CHEVRON_D: L(5, 9, 12, 16); L(12, 16, 19, 9); break;
   case IC_PLAY:
-    r->fill_triangle(X(9), Y(5), X(9), Y(19), X(19), Y(12), color);
+    r->fill_triangle(X(8), Y(5), X(8), Y(19), X(19), Y(12), color);
     break;
   case IC_GRID:
-    ui_round_fill(r, X(4), Y(4), (int)lroundf(7 * s), (int)lroundf(7 * s), (int)lroundf(2 * s), color);
-    ui_round_fill(r, X(13), Y(4), (int)lroundf(7 * s), (int)lroundf(7 * s), (int)lroundf(2 * s), color);
-    ui_round_fill(r, X(4), Y(13), (int)lroundf(7 * s), (int)lroundf(7 * s), (int)lroundf(2 * s), color);
-    ui_round_fill(r, X(13), Y(13), (int)lroundf(7 * s), (int)lroundf(7 * s), (int)lroundf(2 * s), color);
+    R(3.5f, 3.5f, 7.5f, 7.5f, 2); R(13, 3.5f, 7.5f, 7.5f, 2);
+    R(3.5f, 13, 7.5f, 7.5f, 2); R(13, 13, 7.5f, 7.5f, 2);
     break;
   case IC_LIST:
     for (int i = 0; i < 3; i++)
     {
-      r->fill_rect(X(4), Y(5 + i * 6), (int)lroundf(3 * s), (int)lroundf(3 * s), color);
-      L(9, 6.5f + i * 6, 20, 6.5f + i * 6);
+      C(5, 6.5f + i * 5.5f, 1.3f);
+      L(9.5f, 6.5f + i * 5.5f, 21, 6.5f + i * 5.5f);
     }
     break;
   case IC_BOOK:
   case IC_READER:
-    L(3, 6, 12, 8); L(12, 8, 21, 6); L(21, 6, 21, 18); L(21, 18, 12, 20);
-    L(12, 20, 3, 18); L(3, 18, 3, 6); L(12, 8, 12, 20);
+    L(3, 6.5f, 12, 8.5f); L(12, 8.5f, 21, 6.5f); L(21, 6.5f, 21, 18);
+    L(21, 18, 12, 20); L(12, 20, 3, 18); L(3, 18, 3, 6.5f);
+    L(12, 8.5f, 12, 20);
     break;
-  case IC_FONT:
-    L(5, 5, 19, 5); L(12, 5, 12, 19); L(9, 19, 15, 19);
+  case IC_FONT:   // 大 A 小 a
+    L(3, 19, 8.5f, 5); L(8.5f, 5, 14, 19); L(5.3f, 13, 11.7f, 13);
+    ui_round_stroke(r, X(14.5f), Y(10), (int)lroundf(6.5f * s), (int)lroundf(9 * s),
+                    (int)lroundf(3.2f * s), t, color);
+    L(21, 11, 21, 15.5f);
     break;
   case IC_IMAGE:
     ui_round_stroke(r, X(3), Y(4), (int)lroundf(18 * s), (int)lroundf(16 * s),
                     (int)lroundf(3 * s), t, color);
     L(6, 17, 11, 11); L(11, 11, 16, 17); L(14, 14, 17, 11); L(17, 11, 19, 13);
-    r->fill_circle(X(16), Y(8), (int)lroundf(1.8f * s), color);
+    C(16, 8, 1.6f);
     break;
-  case IC_WIFI:
-    arc(r, X(12), Y(18), (int)lroundf(11 * s), t, 205, 335, color);
-    arc(r, X(12), Y(18), (int)lroundf(7 * s), t, 210, 330, color);
-    r->fill_circle(X(12), Y(18), (int)lroundf(2.0f * s), color);
+  case IC_TOC:   // 目录：三条长短不一的线
+    for (int i = 0; i < 3; i++)
+    {
+      C(4.5f, 6 + i * 6, 1.3f);
+      L(9, 6 + i * 6, 21, 6 + i * 6);
+    }
     break;
-  case IC_HOTSPOT:
-    arc(r, X(12), Y(13), (int)lroundf(8 * s), t, 120, 240, color);
-    arc(r, X(12), Y(13), (int)lroundf(4.5f * s), t, 125, 235, color);
-    r->fill_circle(X(12), Y(13), (int)lroundf(2.0f * s), color);
-    L(12, 16, 12, 21);
+  case IC_BOOKMARK:
+    L(6, 4, 6, 21); L(18, 4, 18, 21); L(6, 4, 18, 4);
+    L(6, 21, 12, 15); L(12, 15, 18, 21);
+    break;
+  case IC_STATS:
+    L(3, 20, 21, 20);
+    R(5, 13, 3.2f, 7, 0.8f); R(10.4f, 7, 3.2f, 13, 0.8f); R(15.8f, 10, 3.2f, 10, 0.8f);
+    break;
+  case IC_CLOCK:
+    ui_round_stroke(r, X(3), Y(3), (int)lroundf(18 * s), (int)lroundf(18 * s),
+                    (int)lroundf(9 * s), t, color);
+    L(12, 12, 12, 7); L(12, 12, 16, 14);
+    break;
+  case IC_PLUS: L(12, 5, 12, 19); L(5, 12, 19, 12); break;
+  case IC_MINUS: L(5, 12, 19, 12); break;
+  case IC_MORE:
+    C(5, 12, 1.6f); C(12, 12, 1.6f); C(19, 12, 1.6f);
+    break;
+  case IC_CHECK: L(4, 12.5f, 9.5f, 18); L(9.5f, 18, 20, 5.5f); break;
+  case IC_BT:
+    L(7, 7.5f, 17, 16.5f); L(17, 16.5f, 12, 21.5f); L(12, 2.5f, 12, 21.5f);
+    L(12, 2.5f, 17, 7.5f); L(17, 7.5f, 7, 16.5f);
     break;
   case IC_USB:
-    L(12, 3, 12, 20); L(12, 8, 7, 12); L(7, 12, 7, 15); L(12, 11, 17, 15);
-    r->fill_circle(X(7), Y(16), (int)lroundf(1.8f * s), color);
-    L(17, 15, 17, 18);
-    r->fill_rect(X(15), Y(18), (int)lroundf(4 * s), (int)lroundf(3 * s), color);
-    r->fill_triangle(X(9), Y(3), X(15), Y(3), X(12), Y(6), color);
+    L(12, 3, 12, 20); L(12, 9, 7, 12.5f); L(7, 12.5f, 7, 15); L(12, 10.5f, 17, 14.5f);
+    C(7, 16.5f, 1.6f);
+    L(17, 14.5f, 17, 17);
+    R(15, 17, 4, 3, 0.6f);
+    r->fill_triangle(X(9.5f), Y(3), X(14.5f), Y(3), X(12), Y(5.5f), color);
     break;
   case IC_IMPORT:
     L(4, 14, 4, 20); L(4, 20, 20, 20); L(20, 20, 20, 14);
     L(12, 4, 12, 14); L(8, 10, 12, 14); L(16, 10, 12, 14);
     break;
-  case IC_TOC:
-    for (int i = 0; i < 3; i++)
+  case IC_WIFI:
+    arc(r, X(12), Y(18), (int)lroundf(11 * s), t, 205, 335, color);
+    arc(r, X(12), Y(18), (int)lroundf(6.5f * s), t, 210, 330, color);
+    C(12, 18, 1.6f);
+    break;
+  case IC_HOTSPOT:
+    arc(r, X(12), Y(13), (int)lroundf(8 * s), t, 120, 240, color);
+    arc(r, X(12), Y(13), (int)lroundf(4.5f * s), t, 125, 235, color);
+    C(12, 13, 1.6f);
+    L(12, 16, 12, 21);
+    break;
+  case IC_SUN:
+    ui_round_stroke(r, X(8), Y(8), (int)lroundf(8 * s), (int)lroundf(8 * s),
+                    (int)lroundf(4 * s), t, color);
+    for (int k = 0; k < 8; k++)
     {
-      r->fill_circle(X(5), Y(6 + i * 6), (int)lroundf(1.4f * s), color);
-      L(9, 6 + i * 6, 20, 6 + i * 6);
+      float a = k * 45 * 3.14159265f / 180.0f;
+      stroke_line(r, X(12 + cosf(a) * 9), Y(12 + sinf(a) * 9), X(12 + cosf(a) * 10.8f),
+                  Y(12 + sinf(a) * 10.8f), t, color);
     }
     break;
-  case IC_BOOKMARK:
-    L(7, 4, 7, 20); L(17, 4, 17, 20); L(7, 4, 17, 4);
-    L(7, 20, 12, 16); L(12, 16, 17, 20);
+  case IC_MOON:
+    arc(r, X(12), Y(12), (int)lroundf(8.5f * s), t, 200, 340, color);
+    arc(r, X(17), Y(9), (int)lroundf(6.5f * s), t, 110, 250, color);
     break;
-  case IC_STATS:
-    L(4, 20, 20, 20);
-    r->fill_rect(X(6), Y(12), (int)lroundf(3 * s), (int)lroundf(8 * s), color);
-    r->fill_rect(X(11), Y(7), (int)lroundf(3 * s), (int)lroundf(13 * s), color);
-    r->fill_rect(X(16), Y(14), (int)lroundf(3 * s), (int)lroundf(6 * s), color);
+  case IC_LOCK:
+    ui_round_fill(r, X(5), Y(10), (int)lroundf(14 * s), (int)lroundf(11 * s),
+                  (int)lroundf(2.5f * s), color);
+    ui_round_stroke(r, X(7.5f), Y(3), (int)lroundf(9 * s), (int)lroundf(11 * s),
+                    (int)lroundf(4.5f * s), t, color);
+    r->fill_rect(X(7.5f), Y(9), (int)lroundf(9 * s), (int)lroundf(5 * s), PAPER);
+    ui_round_fill(r, X(5), Y(10), (int)lroundf(14 * s), (int)lroundf(11 * s),
+                  (int)lroundf(2.5f * s), color);
+    r->fill_circle(X(12), Y(15), (int)lroundf(1.5f * s), PAPER);
     break;
-  case IC_CLOCK:
-    ring(r, X(12), Y(12), (int)lroundf(9 * s), t, color);
-    L(12, 12, 12, 7); L(12, 12, 16, 14);
+  case IC_REFRESH:
+    arc(r, X(12), Y(12), (int)lroundf(8.5f * s), t, -60, 200, color);
+    r->fill_triangle(X(19.5f), Y(3), X(20.5f), Y(10), X(14), Y(7), color);
     break;
-  case IC_PLUS:
-    L(12, 5, 12, 19); L(5, 12, 19, 12);
+  case IC_INFO:
+    ui_round_stroke(r, X(3), Y(3), (int)lroundf(18 * s), (int)lroundf(18 * s),
+                    (int)lroundf(9 * s), t, color);
+    L(12, 11, 12, 17); C(12, 7.5f, 1.3f);
     break;
-  case IC_MINUS:
-    L(5, 12, 19, 12);
+  case IC_TRASH:
+    L(4, 7, 20, 7); L(9.5f, 7, 9.5f, 4); L(9.5f, 4, 14.5f, 4); L(14.5f, 4, 14.5f, 7);
+    L(6, 7, 7, 20); L(7, 20, 17, 20); L(17, 20, 18, 7);
+    L(10.3f, 10.5f, 10.3f, 17); L(13.7f, 10.5f, 13.7f, 17);
     break;
-  case IC_MORE:
-    r->fill_circle(X(5), Y(12), (int)lroundf(2 * s), color);
-    r->fill_circle(X(12), Y(12), (int)lroundf(2 * s), color);
-    r->fill_circle(X(19), Y(12), (int)lroundf(2 * s), color);
-    break;
-  case IC_CHECK:
-    L(4, 12, 9, 18); L(9, 18, 20, 5);
-    break;
-  case IC_BT:
-    L(7, 7, 17, 17); L(17, 17, 12, 21); L(12, 3, 12, 21);
-    L(12, 3, 17, 7); L(17, 7, 7, 17);
+  case IC_HOME:
+  default:
+    L(3, 11, 12, 3); L(12, 3, 21, 11);
+    L(5, 10, 5, 20); L(19, 10, 19, 20);
+    L(5, 20, 19, 20);
+    L(10, 20, 10, 14); L(10, 14, 14, 14); L(14, 14, 14, 20);
     break;
   }
 }
 
-void set_size(int px)
+// ---------------------------------------------------------------------------
+// 文字
+// ---------------------------------------------------------------------------
+static void enter_text(int px, int bold, int *ps, int *pb)
 {
-  if (epd_font_ft_get_size() != px) epd_font_ft_set_size(px);
+  *ps = epd_font_ft_get_size();
+  *pb = epd_font_ft_get_bold();
+  if (*ps != px) epd_font_ft_set_size(px);
+  const int wb = bold ? WEIGHT_BOLD : WEIGHT_REG;
+  if (*pb != wb) epd_font_ft_set_bold(wb);
+}
+static void leave_text(int ps, int pb)
+{
+  if (epd_font_ft_get_bold() != pb) epd_font_ft_set_bold(pb);
+  if (epd_font_ft_get_size() != ps) epd_font_ft_set_size(ps);
 }
 
 void text(Renderer *r, int x, int y_top, const char *s, int px, bool bold, uint8_t color)
 {
-  set_size(px);
+  if (!s || !s[0]) return;
+  int ps, pb;
+  enter_text(px, bold, &ps, &pb);
+  color = snap(color);
   r->set_text_fg(color >> 4);
-  ui_text(r, x, y_top, s, bold);
+  ui_text(r, x, y_top, s, false);
   r->set_text_fg(0);
+  leave_text(ps, pb);
+}
+
+int text_width(Renderer *r, const char *s, int px, bool bold)
+{
+  if (!s || !s[0]) return 0;
+  int ps, pb;
+  enter_text(px, bold, &ps, &pb);
+  const int w = r->get_text_width(s, false);
+  leave_text(ps, pb);
+  return w;
 }
 
 void text_c(Renderer *r, int cx, int y_top, const char *s, int px, bool bold, uint8_t color)
 {
-  set_size(px);
-  int w = r->get_text_width(s, bold);
-  text(r, cx - w / 2, y_top, s, px, bold, color);
+  text(r, cx - text_width(r, s, px, bold) / 2, y_top, s, px, bold, color);
 }
 
 void text_r(Renderer *r, int right_x, int y_top, const char *s, int px, bool bold, uint8_t color)
 {
-  set_size(px);
-  int w = r->get_text_width(s, bold);
-  text(r, right_x - w, y_top, s, px, bold, color);
+  text(r, right_x - text_width(r, s, px, bold), y_top, s, px, bold, color);
 }
 
-void text_fit(Renderer *r, int x, int y_top, int max_w, const char *s, int px, bool bold, uint8_t color)
+static int utf8_len(unsigned char c)
 {
-  set_size(px);
-  if (r->get_text_width(s, bold) <= max_w)
+  if ((c & 0xE0) == 0xC0) return 2;
+  if ((c & 0xF0) == 0xE0) return 3;
+  if ((c & 0xF8) == 0xF0) return 4;
+  return 1;
+}
+
+void text_fit(Renderer *r, int x, int y_top, int max_w, const char *s, int px, bool bold,
+              uint8_t color)
+{
+  if (!s) return;
+  if (text_width(r, s, px, bold) <= max_w)
   {
     text(r, x, y_top, s, px, bold, color);
     return;
@@ -231,12 +289,11 @@ void text_fit(Renderer *r, int x, int y_top, int max_w, const char *s, int px, b
   buf[0] = '\0';
   while (s[n] && n < (int)sizeof(buf) - 4)
   {
-    unsigned char c = (unsigned char)s[n];
-    int len = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+    int len = utf8_len((unsigned char)s[n]);
     memcpy(buf + n, s + n, len);
     n += len;
     buf[n] = '\0';
-    if (r->get_text_width(buf, bold) > max_w)
+    if (text_width(r, buf, px, bold) > max_w)
     {
       buf[last] = '\0';
       break;
@@ -245,191 +302,326 @@ void text_fit(Renderer *r, int x, int y_top, int max_w, const char *s, int px, b
   }
   if (last)
   {
+    const int ew = text_width(r, "…", px, bold);
+    while (last > 0 && text_width(r, buf, px, bold) + ew > max_w)
+    {
+      last--;
+      while (last > 0 && ((unsigned char)buf[last] & 0xC0) == 0x80) last--;
+      buf[last] = '\0';
+    }
     strncat(buf, "…", sizeof(buf) - strlen(buf) - 1);
   }
   text(r, x, y_top, buf, px, bold, color);
 }
 
-void card(Renderer *r, int x, int y, int w, int h, int radius)
+int wrap_lines(Renderer *r, const char *s, int max_w, int px, int bold, int *starts,
+               int max_lines, int *lens)
 {
-  /* 线框卡片：白底 + 黑色圆角实线（与电源菜单同款），不再用浅灰实底。 */
-  ui_round_fill(r, x, y, w, h, radius, PAPER);
-  ui_round_stroke(r, x, y, w, h, radius, 2, INK);
-}
-
-void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size,
-                 bool filled, uint8_t color)
-{
-  if (filled)
+  if (!s) return 0;
+  int ps, pb;
+  enter_text(px, bold, &ps, &pb);
+  const int n = (int)strlen(s);
+  char tmp[160];
+  int pos = 0, li = 0;
+  while (pos < n && li < max_lines)
   {
-    r->fill_circle(cx, cy, diameter / 2, PAPER);
-    ui_round_stroke(r, cx - diameter / 2, cy - diameter / 2, diameter, diameter,
-                    diameter / 2, 2, INK);
+    int end = pos, last = pos;
+    while (end < n)
+    {
+      const int len = utf8_len((unsigned char)s[end]);
+      const int cand = end + len - pos;
+      if (cand >= (int)sizeof(tmp)) break;
+      memcpy(tmp, s + pos, cand);
+      tmp[cand] = '\0';
+      if (r->get_text_width(tmp, false) > max_w) break;
+      end += len;
+      last = end;
+    }
+    if (last == pos)   // 单个字都放不下：强制放一个
+    {
+      int len = utf8_len((unsigned char)s[pos]);
+      if (pos + len > n) len = n - pos;
+      last = pos + len;
+    }
+    starts[li] = pos;
+    lens[li] = last - pos;
+    li++;
+    pos = last;
   }
-  icon(r, ic, cx, cy, icon_size, color);
+  leave_text(ps, pb);
+  return li;
 }
 
+// ---------------------------------------------------------------------------
+// 形状
+// ---------------------------------------------------------------------------
+void fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color)
+{
+  ui_round_fill(r, x, y, w, h, radius, snap(color));
+}
+
+void outline(Renderer *r, int x, int y, int w, int h, int radius, int thick)
+{
+  ui_round_stroke(r, x, y, w, h, radius, thick, INK);
+}
+
+/* 圆角矩形内判定（用于在圆角内铺网点） */
+static bool in_round(int px, int py, int x, int y, int w, int h, int rad)
+{
+  int dx = 0, dy = 0;
+  if (px < x + rad) dx = x + rad - px;
+  else if (px > x + w - 1 - rad) dx = px - (x + w - 1 - rad);
+  if (py < y + rad) dy = y + rad - py;
+  else if (py > y + h - 1 - rad) dy = py - (y + h - 1 - rad);
+  return dx * dx + dy * dy <= rad * rad;
+}
+
+void fill_gray(Renderer *r, int x, int y, int w, int h, int radius, int level)
+{
+  if (radius * 2 > h) radius = h / 2;
+  if (radius * 2 > w) radius = w / 2;
+  if (!g_bw && level == 1)
+  {
+    r->needs_gray(221);
+    ui_round_fill(r, x, y, w, h, radius, 221);
+    return;
+  }
+  const int grid = (level == 1) ? 3 : 4;
+  const int dot = (level == 1) ? 1 : 2;
+  for (int row = 0, py = y; py < y + h; row++, py += grid)
+  {
+    for (int col = 0, px = x + ((row & 1) ? grid / 2 : 0); px < x + w; col++, px += grid)
+    {
+      bool ok = true;
+      for (int j = 0; j < dot && ok; j++)
+        for (int i = 0; i < dot && ok; i++)
+          if (!in_round(px + i, py + j, x, y, w, h, radius)) ok = false;
+      if (ok) r->fill_rect(px, py, dot, dot, INK);
+    }
+  }
+}
+
+void icon_tile(Renderer *r, int x, int y, Icon ic, int size)
+{
+  fill_gray(r, x, y, size, size, R_SMALL, 1);
+  icon(r, ic, x + size / 2, y + size / 2 - 1, size * 3 / 5, INK);
+}
+
+void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size)
+{
+  r->fill_circle(cx, cy, diameter / 2, PAPER);
+  ui_round_stroke(r, cx - diameter / 2, cy - diameter / 2, diameter, diameter, diameter / 2,
+                  HAIR, INK);
+  icon(r, ic, cx, cy, icon_size, INK);
+}
+
+void separator(Renderer *r, int x, int y, int w, int inset_left)
+{
+  r->fill_rect(x + inset_left, y, w - inset_left - SP_5, HAIR, INK);
+}
+
+// ---------------------------------------------------------------------------
+// 控件
+// ---------------------------------------------------------------------------
 void toggle(Renderer *r, int right_x, int cy, bool on)
 {
-  const int w = 56, h = 32, rad = h / 2;
-  int x = right_x - w;
-  int y = cy - h / 2;
+  const int w = 92, h = 56, rad = h / 2;
+  const int x = right_x - w, y = cy - rad;
+  const int kr = rad - 4;   // 圆钮半径
   if (on)
   {
-    ui_round_fill(r, x, y, w, h, rad, INK);
-    r->fill_circle(x + w - rad, cy, rad - 4, PAPER);
+    fill(r, x, y, w, h, rad, INK);
+    r->fill_circle(x + w - rad, cy, kr, PAPER);
   }
   else
   {
-    ui_round_fill(r, x, y, w, h, rad, PAPER);
-    ui_round_stroke(r, x, y, w, h, rad, 2, INK);
-    r->fill_circle(x + rad, cy, rad - 4, INK);
+    fill_gray(r, x, y, w, h, rad, 1);
+    r->fill_circle(x + rad, cy, kr, PAPER);
+    ui_round_stroke(r, x + rad - kr, cy - kr, kr * 2, kr * 2, kr, HAIR, INK);
   }
+}
+
+void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int n, int sel,
+               int id_base)
+{
+  const int rad = h / 2;
+  fill_gray(r, x, y, w, h, rad, 1);
+  ui_round_stroke(r, x, y, w, h, rad, HAIR, INK);
+  const int cell = w / n;
+  for (int i = 0; i < n; i++)
+  {
+    const int cx = x + cell * i + cell / 2;
+    const int ty = y + (h - T_SUBHEAD) / 2;
+    if (i == sel)
+    {
+      fill(r, x + cell * i + SP_1, y + SP_1, cell - SP_1 * 2, h - SP_1 * 2, rad - SP_1, INK);
+      text_c(r, cx, ty, labels[i], T_SUBHEAD, true, PAPER);
+    }
+    else
+    {
+      text_c(r, cx, ty, labels[i], T_SUBHEAD, false, INK);
+    }
+    g_ui_controls.add(x + cell * i, y, cell, h, id_base + i, UI_CTL_TAP);
+  }
+}
+
+void slider(Renderer *r, int x, int cy, int w, int value, int id)
+{
+  if (value < 0) value = 0;
+  if (value > 100) value = 100;
+  const int kx = x + w * value / 100;
+  /* 未选段细线、已选段粗条：不依赖灰色也能区分 */
+  r->fill_rect(kx, cy - SP_2, x + w - kx, SP_2 * 2, INK);
+  if (kx - x > 0)
+  {
+    fill(r, x, cy - 5, kx - x, 10, 5, INK);
+  }
+  r->fill_circle(kx, cy, 22, INK);
+  r->fill_circle(kx, cy, 9, PAPER);
+  r->fill_circle(kx, cy, 4, INK);
+  g_ui_controls.add(x - 24, cy - 44, w + 48, 88, id, UI_CTL_DRAG);
+}
+
+void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, int plus_id)
+{
+  const int d = 56, gap = 108;
+  const int px = right_x - d / 2, mx = px - d - gap;
+  r->fill_circle(mx, cy, d / 2, PAPER);
+  ui_round_stroke(r, mx - d / 2, cy - d / 2, d, d, d / 2, HAIR, INK);
+  icon(r, IC_MINUS, mx, cy, 28, INK);
+  fill(r, px - d / 2, cy - d / 2, d, d, d / 2, INK);
+  icon(r, IC_PLUS, px, cy, 28, PAPER);
+  text_c(r, (mx + px) / 2, cy - T_CALLOUT / 2, value, T_CALLOUT, false, INK);
+  g_ui_controls.add(mx - d / 2, cy - d / 2, d, d, minus_id, UI_CTL_TAP);
+  g_ui_controls.add(px - d / 2, cy - d / 2, d, d, plus_id, UI_CTL_TAP);
+}
+
+void button(Renderer *r, int x, int y, int w, int h, const char *label, bool filled)
+{
+  if (filled)
+  {
+    fill(r, x, y, w, h, R_CONTROL, INK);
+    text_c(r, x + w / 2, y + (h - T_HEADLINE) / 2, label, T_HEADLINE, true, PAPER);
+  }
+  else
+  {
+    fill(r, x, y, w, h, R_CONTROL, PAPER);
+    outline(r, x, y, w, h, R_CONTROL, HAIR);
+    text_c(r, x + w / 2, y + (h - T_HEADLINE) / 2, label, T_HEADLINE, false, INK);
+  }
+}
+
+void grabber(Renderer *r, int y)
+{
+  fill(r, W / 2 - 36, y, 72, 8, 4, INK);
+}
+
+void page_dots(Renderer *r, int cy, int count, int current, int id_base)
+{
+  if (count <= 1) return;
+  const int d = 16, gap = 14, max_dots = 9;
+  int first = current - max_dots / 2;
+  if (first < 0) first = 0;
+  if (first + max_dots > count) first = count - max_dots;
+  const int shown = (count - first) < max_dots ? (count - first) : max_dots;
+  const int total = shown * d + (shown - 1) * gap;
+  const int x0 = W / 2 - total / 2;
+  for (int k = 0; k < shown; k++)
+  {
+    const int idx = first + k;
+    const int cx = x0 + k * (d + gap) + d / 2;
+    if (idx == current)
+      r->fill_circle(cx, cy, d / 2, INK);
+    else
+    {
+      r->fill_circle(cx, cy, 3, INK);
+    }
+    g_ui_controls.add(cx - 22, cy - 22, 44, 44, id_base + k, UI_CTL_TAP);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 导航
+// ---------------------------------------------------------------------------
+void large_title(Renderer *r, const char *title)
+{
+  text(r, MARGIN, LARGETITLE_Y, title, T_LARGETITLE, true, INK);
+}
+
+void nav_bar(Renderer *r, const char *title, int back_id)
+{
+  const int cy = NAV_H / 2;
+  const int bx = MARGIN + 4;
+  icon(r, IC_CHEVRON_L, bx + 14, cy, 38, INK);
+  text(r, bx + 44, cy - T_BODY / 2, "返回", T_BODY, false, INK);
+  text_c(r, W / 2, cy - T_TITLE3 / 2, title, T_TITLE3, true, INK);
+  if (back_id) g_ui_controls.add(0, 0, 190, NAV_H, back_id, UI_CTL_TAP);
+}
+
+void group_header(Renderer *r, int y, const char *title)
+{
+  if (!title || !title[0]) return;
+  text(r, MARGIN + SP_4, y, title, T_FOOTNOTE, false, INK);
+}
+
+void group_footer(Renderer *r, int y, const char *text)
+{
+  if (!text || !text[0]) return;
+  int starts[4], lens[4];
+  char line[192];
+  int n = wrap_lines(r, text, CONTENT_W - SP_5 * 2, T_FOOTNOTE, false, starts, 3, lens);
+  for (int i = 0; i < n; i++)
+  {
+    int len = lens[i];
+    if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
+    memcpy(line, text + starts[i], len);
+    line[len] = 0;
+    Kk::text(r, MARGIN + SP_4, y + i * 34, line, T_FOOTNOTE, false, INK);
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// 兼容旧调用
+// ---------------------------------------------------------------------------
+void card(Renderer *r, int x, int y, int w, int h, int radius)
+{
+  outline(r, x, y, w, h, radius, HAIR);
+}
+
+void progress(Renderer *r, int x, int y, int w, int h, int pct)
+{
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  const int fw = w * pct / 100;
+  r->fill_rect(x + fw, y + h / 2 - 1, w - fw, 2, INK);
+  if (fw > 0) fill(r, x, y, fw < h ? h : fw, h, h / 2, INK);
 }
 
 void progress(Renderer *r, int x, int y, int w, int h, int pct, uint8_t fg, uint8_t bg)
 {
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
+  (void)fg;
   (void)bg;
-  /* 线框轨道：白底 + 黑描边，已读段实心。 */
-  ui_round_fill(r, x, y, w, h, h / 2, PAPER);
-  int fw = w * pct / 100;
-  if (fw > 0)
-  {
-    if (fw < h) fw = h;
-    ui_round_fill(r, x, y, fw, h, h / 2, fg);
-  }
-  ui_round_stroke(r, x, y, w, h, h / 2, 2, INK);
-}
-
-void row(Renderer *r, int x, int y, int w, int h, Icon ic, const char *label,
-         const char *value, bool chevron, bool icon_ring)
-{
-  (void)icon_ring;
-  int cy = y + h / 2;
-  icon(r, ic, x + 26, cy, IC_MD, INK);
-  set_size(PX_BODY);
-  int right = x + w - (chevron ? 26 : 16);
-  if (value && value[0])
-  {
-    text_r(r, right, y + (h - 24) / 2 - 2, value, 24, false, SUBTLE);
-    right -= r->get_text_width(value, false) + 14;
-  }
-  int label_max = right - (x + 54);
-  text_fit(r, x + 60, y + (h - 24) / 2 - 2, label_max > 40 ? label_max : 40,
-           label, 24, false, INK);
-  if (chevron)
-  {
-    icon(r, IC_CHEVRON_R, x + w - 16, cy, IC_SM, SUBTLE);
-  }
-}
-
-void page_dots(Renderer *r, int cx, int cy, int count, int current)
-{
-  if (count <= 0) return;
-  const int d = 36, gap = 10;
-  int total = count * d + (count - 1) * gap;
-  int x0 = cx - total / 2;
-  for (int i = 0; i < count; i++)
-  {
-    int x = x0 + i * (d + gap);
-    if (i == current)
-    {
-      r->fill_circle(x + d / 2, cy, d / 2, INK);
-      char b[8];
-      rt_snprintf(b, sizeof(b), "%d", i + 1);
-      set_size(20);
-      int tw = r->get_text_width(b);
-      r->set_text_fg(15);
-      ui_text(r, x + d / 2 - tw / 2, cy - 20 + (20 - r->get_line_height()) / 2 + 2, b);
-      r->set_text_fg(0);
-    }
-    else
-    {
-      r->fill_circle(x + d / 2, cy, d / 2, PAPER);
-      ui_round_stroke(r, x, cy - d / 2, d, d, d / 2, 2, INK);
-      char b[8];
-      rt_snprintf(b, sizeof(b), "%d", i + 1);
-      set_size(20);
-      int tw = r->get_text_width(b);
-      ui_text(r, x + d / 2 - tw / 2, cy - 20 + (20 - r->get_line_height()) / 2 + 2, b);
-    }
-  }
-}
-
-static const uint8_t kDigits[10][7] = {
-    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
-    {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
-    {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
-    {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E},
-    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
-    {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
-    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E},
-    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
-    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
-    {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
-};
-
-void dot_clock(Renderer *r, int x, int y, int w, int h, int hh, int mm)
-{
-  const int d[4] = {hh / 10, hh % 10, mm / 10, mm % 10};
-  /* 2x2 布局：宽 11 拍、高 15.6 拍 */
-  int p = (int)((w - 40) / 11.2f);
-  int ph = (int)((h - 36) / 15.6f);
-  if (ph < p) p = ph;
-  if (p < 8) p = 8;
-  int dot = (int)(p * 0.62f);
-  if (dot < 4) dot = 4;
-  int gw = 5 * p, gh = 7 * p, gap = 2 * p;
-  int total_w = gw * 2 + gap, total_h = gh * 2 + gap;
-  int x0 = x + (w - total_w) / 2;
-  int y0 = y + (h - total_h) / 2;
-
-  for (int n = 0; n < 4; n++)
-  {
-    int col = n & 1, row = n >> 1;
-    int bx = x0 + col * (gw + gap);
-    int by = y0 + row * (gh + gap);
-    for (int ry = 0; ry < 7; ry++)
-    {
-      for (int rx = 0; rx < 5; rx++)
-      {
-        int cx = bx + rx * p + p / 2;
-        int cy = by + ry * p + p / 2;
-        bool lit = (kDigits[d[n]][ry] >> (4 - rx)) & 1;
-        r->needs_gray(lit ? INK : GHOST);
-        r->fill_circle(cx, cy, dot / 2, lit ? INK : GHOST);
-      }
-    }
-  }
+  progress(r, x, y, w, h, pct);
 }
 
 void battery_pill(Renderer *r, int right_x, int cy, int pct, bool charging)
 {
-  /* 线框电池：白底 + 2px 黑圆角描边 + 右侧触点，与全 UI 的线框卡片统一。
-   * 内部电量块实心；充电时在电量块上用反色闪电。 */
-  const int w = 58, h = 26, rad = 8;
-  int x = right_x - w - 5;   /* 留出右侧触点 */
-  int y = cy - h / 2;
-  ui_round_fill(r, x, y, w, h, rad, PAPER);
-  ui_round_stroke(r, x, y, w, h, rad, 2, INK);
-  ui_round_fill(r, x + w + 1, cy - 5, 4, 10, 2, INK);
-
-  int ix = x + 5, iy = y + 5, iw = w - 10, ih = h - 10;
-  int p = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
-  int fw = iw * p / 100;
-  if (fw > 0)
-  {
-    if (fw < ih) fw = ih;
-    ui_round_fill(r, ix, iy, fw, ih, ih / 2, INK);
-  }
+  /* iOS 电池图标：36x18pt 圆角外壳 + 正极凸起，电量实心 */
+  const int w = 72, h = 36, rad = 10;
+  const int x = right_x - w - 6, y = cy - h / 2;
+  fill(r, x, y, w, h, rad, PAPER);
+  outline(r, x, y, w, h, rad, HAIR);
+  fill(r, x + w + 1, cy - 7, 5, 14, 2, INK);
+  const int p = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+  const int iw = w - 10, fw = iw * p / 100;
+  if (fw > 0) fill(r, x + 5, y + 5, fw < 6 ? 6 : fw, h - 10, 3, INK);
   if (charging)
   {
-    int cx = x + w / 2;
-    uint8_t bolt = (fw > w / 2) ? PAPER : INK;
-    line(r, cx - 4, cy - 7, cx + 2, cy - 1, 3, bolt);
-    line(r, cx + 2, cy - 1, cx - 2, cy + 1, 3, bolt);
-    line(r, cx - 2, cy + 1, cx + 4, cy + 7, 3, bolt);
+    const int cx = x + w / 2;
+    stroke_line(r, cx + 2, cy - 9, cx - 4, cy + 1, 3, PAPER);
+    stroke_line(r, cx - 4, cy + 1, cx + 1, cy, 3, PAPER);
+    stroke_line(r, cx + 1, cy, cx - 2, cy + 9, 3, PAPER);
   }
-}}
+}
+}

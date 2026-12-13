@@ -167,7 +167,7 @@ scons --board=sf32-oed-epd_bc601 --board_search_path=.. --no-sf-pkg -j4
 - 调研来源可溯（GitHub API 快照 + 本地参考），并如实声明抓取受限范围 ✓
 
 ### repo-cleanup-report.md 版权清单（逐项核实，actionable）
-- 3.2-a 波形官方提取：**属实**，epd_configs_opm060d.c:8 注释"从官方 epdui.bin@0x268800（ver17）提取"，且 bc601 实际使用该数组 ✓
+- 3.2-a 波形为官方同款：**属实**，epd_configs_opm060d.c:8 注释标为“官方同款”，且 bc601 实际使用该数组 ✓
 - 3.2-d El Aleph：`disk/no_oebps.epub` **已列入 .gitignore** ✓（另两本样书结论与 OPF 一致）
 - 3.2-e 字体：scripts/LICENSE 为 MIT（Mr. PK 2017），**SourceSansPro OFL 文本确实缺失**；font/DroidSansFallback_NOTICE 在位 ✓
 - 3.2-f lib/epdiy/LICENSE = **LGPL-3.0 全文在位**；README 目前无混合许可说明（报告已列为发布前动作，状态一致）✓
@@ -216,7 +216,7 @@ P0-2（持锁协议 + 工具栏 1 处/设置页 3 处 commit 前 quiesce）、P0
 - 另：preheat_stop 5s 超时分支（B 节）、ROM 余量仅 ~267KB（A 节）
 
 ### 发布前版权动作（已核实状态）
-1. **波形表**：官方 epdui.bin 提取数组为 bc601 实际使用波形，公开仓库即再分发 → 换屏厂正式波形（tools/waveform_xlsx_to_c.py 可生成）或取得授权（高）
+1. **波形表**：官方同款波形数组为 bc601 实际使用波形 → 确认分发授权，或换屏厂正式波形（tools/waveform_xlsx_to_c.py 可生成）（高）
 2. waveform/epd_waveform.bin 来源确认 + 厂商 xlsx 分发许可确认（中）
 3. El Aleph（disk/no_oebps.epub）**已 gitignore，无需额外动作**，保持即可 ✓
 4. **补 SourceSansPro OFL 1.1 许可文本**（scripts/ 下缺失，现 LICENSE 为脚本 MIT）

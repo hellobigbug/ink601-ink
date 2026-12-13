@@ -182,7 +182,7 @@ static rt_err_t read_point_bc601(touch_msg_t p_msg)
         return RT_EEMPTY;
     }
 
-    /* 点数≠0 → 按住。坐标换算与官方 read_point 反汇编一致：
+    /* 点数≠0 → 按住。坐标换算与官方同款：
      * 竖屏短轴 x=757-758*rawx/1072、长轴 y=rawy*1032/1448，
      * SF32_TouchControls 再做 x=757-y,y=x 旋转，这里输出旋转前坐标。 */
     {

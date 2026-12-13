@@ -1,5 +1,6 @@
 #pragma once
 #include "ui_app.h"
+#include <vector>
 
 class PageReader;
 
@@ -18,6 +19,11 @@ public:
 private:
   PageReader *m_reader;
   int m_page = 0;
+  bool m_init = false;
+  int m_hit = -1;               /* 当前阅读位置对应的目录条目 */
+  int m_expanded = -1;          /* 当前展开的卷（目录条目号） */
+  std::vector<int> m_visible;   /* 当前显示的条目号（卷 + 展开卷里的章） */
+  void rebuild();
 };
 
 class BookmarksPage : public UiPage

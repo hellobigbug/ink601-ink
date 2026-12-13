@@ -16,6 +16,10 @@ private:
   Renderer *renderer = nullptr;
   RubbishHtmlParser *parser = nullptr;
   int m_layout_batch_size = 1;
+  int m_busy_shown = 0;   /* 忙碌标记每章只画一次，避免重复刷屏 */
+  int m_busy_on_screen = 0;   /* 沙漏已画进帧缓冲：下次画正文前要先清屏 */
+  volatile int m_pending_turn = 0;   /* 目标页还没排出来：排出来后自动翻过去 */
+  int m_layout_done_reported = 0;    /* 排版完成只通知一次重绘 */
 
   // --- 后台排版线程 ---
   rt_thread_t  m_layout_thread = RT_NULL;
@@ -27,8 +31,23 @@ private:
 
   static void layout_thread_entry(void *param);
   void        layout_thread_func();
+
+  // --- 下一章预取：读到本章最后 5 页时，后台把下一章读出、解析并预热用到的字 ---
+  RubbishHtmlParser *m_next_parser = nullptr;
+  int m_next_section = -1;          // 已尝试预取的章节号（失败也不反复重试）
+  rt_thread_t  m_prefetch_thread = RT_NULL;
+  volatile int m_prefetch_running = 0;
+  rt_sem_t     m_prefetch_exit_sem = RT_NULL;
+  static void prefetch_thread_entry(void *param);
+  void prefetch_thread_func();
+  void maybe_prefetch_next();
+  void wait_prefetch();
   void        stop_layout_thread();
   void        start_layout_thread();
+public:
+  void        show_busy_once();
+  bool        current_page_has_image();
+private:
 
   // 阅读页半屏覆盖操作层状态
   bool overlay_active = false;
@@ -49,6 +68,7 @@ private:
   int overlay_rect_count = 0;
 
   void parse_and_layout_current_section();
+  void skip_blank_pages();      /* 越过没有可见内容的页（如只剩空白的封面页） */
   void update_page_count();
   void render_overlay();
 
@@ -56,6 +76,7 @@ public:
   EpubReader(EpubListItem &state, Renderer *renderer) : state(state), renderer(renderer)
   {
     m_layout_exit_sem = rt_sem_create("ly_exit", 0, RT_IPC_FLAG_PRIO);
+    m_prefetch_exit_sem = rt_sem_create("pf_exit", 0, RT_IPC_FLAG_PRIO);
   }
   ~EpubReader();
   bool load();
@@ -81,6 +102,7 @@ public:
   // 目录（来自 EPUB NCX/TOC）：条目名 + 对应 spine 章节号
   int toc_count();
   const char *toc_title(int index);
+  int toc_level(int index);
   int toc_spine(int index);
 
   // 字体/排版变更后，根据锚点重新定位页码（排完全部后调用）

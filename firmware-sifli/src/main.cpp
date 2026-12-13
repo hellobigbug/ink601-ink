@@ -1042,6 +1042,7 @@ void main_task(void *param)
   bool last_battery_charging = battery ? battery->is_charging() : false;
   g_bluetooth_connected = pan_service_is_bt_connected() ? 1 : 0;
   int last_bluetooth_connected = g_bluetooth_connected;
+  static int s_charge_flap = 0;
 
   screen_init(ui_settings().timeout_min);   /* 单位是分钟；从 /ui.cfg 恢复，默认 30 */
   screen_load_full_refresh_period();          /* 读取上次选择的刷新模式 */
@@ -1078,11 +1079,12 @@ void main_task(void *param)
         epd_font_ft_preheat_stop();
         ui_reader_persist();
         /* New-1：文件字体的 FT face 持有 dfs fd，卸载后悬垂 → 先切内置内存字体 */
-        if (font_manager_get_current() > 0)
         {
+          /* 用户字体的 FT face 可能仍常驻（即使当前显示的是内置字体） */
           int sz = epd_font_ft_get_size();
           epd_font_ft_deinit();
           epd_font_ft_init_builtin(sz > 0 ? sz : 32);
+          reading_settings_use_reader_face(0);   /* 同步“当前为 UI 字体”状态 */
         }
         /* New-2：MSC 后端可能是 TF（sd0 优先），双卷同卸，避免陈旧 FAT 回写 */
         rt_kprintf("[usbmode] enter: unmount sdcard+root\n");
@@ -1171,8 +1173,15 @@ void main_task(void *param)
 
       if (ui_action == MSG_UPDATE_CHARGE_STATUS)
       {
-        g_ui->markDirty();
-        g_ui->tick();
+        /* 充电芯片的状态回调会频繁触发且标志来回翻转：只有电量百分比或
+         * （稳定后的）充电状态与屏上已显示的不同时才重画，否则不做整屏刷新。 */
+        int pct_now = battery ? battery->get_percentage() : -1;
+        if (battery && pct_now != last_battery_percent)
+        {
+          last_battery_percent = pct_now;
+          g_ui->markDirty();
+          g_ui->tick();
+        }
         continue;
       }
       if (ui_action == MSG_BATTERY_CHECK)
@@ -1398,11 +1407,22 @@ void main_task(void *param)
       last_bluetooth_connected = current_bluetooth_connected;
     }
 
-    // 电池状态 + 刷屏（仅在电量百分比或充电状态变化时才刷新）
+    // 电池状态 + 刷屏：百分比变化立即刷新；充电标志在设备上会来回跳
+    // （实测 0→1→0 连续翻转），每次翻转都重画整页会带来一次多余的全屏刷新，
+    // 因此充电标志要连续 3 次采样一致才认为真的变了。
     if (battery) {
       int cur_percent = battery->get_percentage();
       bool cur_charging = battery->is_charging();
-      if (cur_percent != last_battery_percent || cur_charging != last_battery_charging) {
+      bool changed = (cur_percent != last_battery_percent);
+      if (cur_charging != last_battery_charging)
+      {
+        if (++s_charge_flap >= 3) { s_charge_flap = 0; changed = true; }
+      }
+      else
+      {
+        s_charge_flap = 0;
+      }
+      if (changed) {
         ulog_i("main", "Battery changed: %d%%->%d%%, charging=%d->%d",
                last_battery_percent, cur_percent,
                last_battery_charging, cur_charging);
@@ -1414,23 +1434,36 @@ void main_task(void *param)
     }
     if (ui_request_redraw)
     {
+      int why = ui_request_redraw;
       ui_request_redraw = 0;
-      g_ui->markDirty();
-      g_ui->tick();
+      /* 封面就绪(2)只影响书架/首页：阅读页或弹层打开时忽略；
+       * 且多个封面连续就绪时合并成一次重绘（至少间隔 1.5 秒），
+       * 否则每张封面都触发一次整页重画+刷屏，回到书架会连续闪好几下。 */
+      static rt_tick_t s_last_cover_redraw = 0;
+      bool cover_ok = (why != 2);
+      if (why == 2 && g_ui->depth() == 1)
+      {
+        rt_tick_t now = rt_tick_get_millisecond();
+        if (now - s_last_cover_redraw >= 1500) { s_last_cover_redraw = now; cover_ok = true; }
+        else ui_request_redraw = 2;   /* 稍后再画 */
+      }
+      if (cover_ok && (why == 1 || g_ui->depth() == 1))
+      {
+        g_ui->markDirty();
+        g_ui->tick();
+      }
     }
     /* 扫描忙时被推迟的刷屏在这里补交，主循环全程不被 EPD 扫描阻塞 */
     if (renderer)
     {
       renderer->poll_rescan();
     }
-    /* 交互停顿 450ms 后补一次 GL16：把快速黑白局刷没驱动的 16 级灰阶
-     * （字体抗锯齿、细线条）真正写到面板上，兼顾“跟手”和“清晰”。 */
-    if (g_ui && g_ui->grayPolishPending() &&
-        (rt_tick_get_millisecond() - last_user_interaction) > 450)
+    /* 界面停顿后自动清一次残影 */
+    if (g_ui)
     {
-      g_ui->grayPolish();
+      g_ui->idleClean();
+      if (g_ui->isDirty()) g_ui->tick();
     }
-
     // 空闲时才长延时；有消息时仅短让出，避免积压唤醒每条空转 50ms 造成滚雪球延迟
     rt_thread_mdelay(got_msg ? 2 : 50);
   }

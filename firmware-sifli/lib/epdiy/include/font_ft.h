@@ -95,6 +95,11 @@ void epd_font_ft_preheat_stop(void);
  */
 int epd_font_ft_preheat_is_running(void);
 
+/* 前台开始/结束绘制文字期间通知字体引擎：预热线程在此期间暂停，避免与前台抢锁 */
+void epd_font_ft_fg_drawing(int on);
+/* 纯黑白界面：文字不做抗锯齿（覆盖率过半为黑），刷新更快且不留灰阶残影 */
+void epd_font_ft_set_bw(int on);
+
 /*==========================================================================
  * Glyph cache statistics
  *========================================================================*/

@@ -29,6 +29,8 @@ private:
   std::string m_cover_image_item;
   // the ncx file
   std::string m_toc_ncx_item;
+  // EPUB3 的导航文档（含 toc 的 nav）
+  std::string m_nav_item;
   // where is the EPUBfile?
   std::string m_path;
   // the spine of the EPUB file
@@ -37,14 +39,18 @@ private:
   std::vector<EpubTocEntry> m_toc;
   // the base path for items in the EPUB file
   std::string m_base_path;
+  void *m_zip = nullptr;   /* ZipFile*：本书的压缩包目录只解析一次 */
   // find the path for the content.opf file
   bool find_content_opf_file(ZipFile &zip, std::string &content_opf_file);
   bool parse_content_opf(ZipFile &zip, std::string &content_opf_file);
   bool parse_toc_ncx_file(ZipFile &zip);
+  bool parse_toc_nav_file(ZipFile &zip);
 
 public:
   Epub(const std::string &path);
-  ~Epub() {}
+  ~Epub();
+  Epub(const Epub &) = delete;
+  Epub &operator=(const Epub &) = delete;
   std::string &get_base_path() { return m_base_path; }
   bool load();
 

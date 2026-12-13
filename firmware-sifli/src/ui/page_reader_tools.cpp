@@ -18,71 +18,146 @@ const int ID_BM_ADD = 2320;
 const int ID_BM_ROW_BASE = 2330;
 const int ID_BM_DEL_BASE = 2350;
 
-const int TOC_ROWS = 10;
-const int BM_ROWS = 7;
+const int TOC_ROWS = 7;
+const int BM_ROWS = 5;
 
-void draw_header(Renderer *r, const char *title)
+const int LIST_Y = Kk::NAV_H + Kk::SP_4;
+
+void begin_page(Renderer *r)
 {
-  const int M = Kk::MARGIN;
-  Kk::icon_button(r, M + 26, 88, 52, Kk::IC_CHEVRON_L, 24, true, Kk::INK);
-  g_ui_controls.add(M, 62, 52, 52, ID_TOOL_BACK, UI_CTL_TAP);
-  Kk::text_c(r, Kk::W / 2, 70, title, 30, false, Kk::INK);
+  r->set_margin_top(0);
+  r->set_margin_left(0);
+  r->set_margin_right(0);
+  r->set_margin_bottom(0);
+  r->clear_screen();
+  ui_gray_begin();
 }
 
-void draw_pager_text(Renderer *r, int page, int pages)
+void end_page()
 {
-  char pg[24];
-  rt_snprintf(pg, sizeof(pg), "%d / %d", page + 1, pages < 1 ? 1 : pages);
-  Kk::text_c(r, Kk::W / 2, 892, pg, Kk::PX_SMALL, false, Kk::SUBTLE);
+  ui_gray_end();
+}
+
+void draw_empty(Renderer *r, Kk::Icon ic, const char *msg, const char *hint)
+{
+  Kk::icon(r, ic, Kk::W / 2, 380, 120, Kk::INK);
+  Kk::text_c(r, Kk::W / 2, 490, msg, Kk::T_TITLE2, true, Kk::INK);
+  if (hint) Kk::text_c(r, Kk::W / 2, 558, hint, Kk::T_FOOTNOTE, false, Kk::INK);
 }
 }
 
 /* ============================ 目录 ============================ */
+/* 长篇小说的目录是“卷 > 章”两层甚至更多层。全部平铺会有上千行没法翻，
+ * 所以默认只列出卷，点开一卷再显示其中的章；打开目录时自动定位并展开当前所在的卷。 */
+void TocPage::rebuild()
+{
+  m_visible.clear();
+  if (!m_reader) return;
+  const int n = m_reader->tocCount();
+  int volume = -1;
+  for (int i = 0; i < n; i++)
+  {
+    if (m_reader->tocLevel(i) <= 0)
+    {
+      volume = i;
+      m_visible.push_back(i);
+    }
+    else if (volume == m_expanded)
+    {
+      m_visible.push_back(i);
+    }
+  }
+}
+
 void TocPage::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
-  renderer->set_margin_top(0);
-  renderer->set_margin_left(0);
-  renderer->set_margin_right(0);
-  renderer->set_margin_bottom(0);
-  renderer->clear_screen();
-  const int saved = epd_font_ft_get_size();
-  ui_gray_begin();
-  const int M = Kk::MARGIN;
-  const int CW = Kk::W - M * 2;
+  begin_page(renderer);
+  const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
+  Kk::nav_bar(renderer, "目录", ID_TOOL_BACK);
 
-  draw_header(renderer, "目录");
   int count = m_reader ? m_reader->tocCount() : 0;
   if (count == 0)
   {
-    Kk::text_c(renderer, Kk::W / 2, 420, "这本书没有目录信息", Kk::PX_BODY, false, Kk::SUBTLE);
-    epd_font_ft_set_size(saved);
-    ui_gray_end();
+    draw_empty(renderer, Kk::IC_TOC, "这本书没有目录", nullptr);
+    end_page();
     return;
   }
-  int pages = (count + TOC_ROWS - 1) / TOC_ROWS;
+
+  if (!m_init)
+  {
+    /* 首次打开：展开当前阅读位置所在的卷，并翻到那一页 */
+    m_init = true;
+    const int cur = m_reader->currentSection();
+    m_hit = -1;
+    for (int i = 0; i < count && m_hit < 0; i++)
+      if (m_reader->tocSpine(i) == cur) m_hit = i;
+    if (m_hit >= 0)
+    {
+      int v = m_hit;
+      while (v > 0 && m_reader->tocLevel(v) > 0) v--;
+      m_expanded = v;
+    }
+  }
+  rebuild();
+  if (m_hit >= 0)
+  {
+    for (int k = 0; k < (int)m_visible.size(); k++)
+      if (m_visible[k] == m_hit) { m_page = k / 7; break; }
+    m_hit = -1;
+  }
+
+  const int TOC_ROWS = 7;
+  int pages = ((int)m_visible.size() + TOC_ROWS - 1) / TOC_ROWS;
+  if (pages < 1) pages = 1;
   if (m_page >= pages) m_page = pages - 1;
   if (m_page < 0) m_page = 0;
 
-  const int LY = 150, RH = 72, GAPY = 6;
-  int start = m_page * TOC_ROWS;
-  for (int i = 0; i < TOC_ROWS; i++)
+  const int cur = m_reader->currentSection();
+  const int rh = Kk::ROW_H_PLAIN;
+  const int shown = (int)m_visible.size() - m_page * TOC_ROWS;
+  const int rows = shown < TOC_ROWS ? shown : TOC_ROWS;
+  Kk::outline(renderer, M, LIST_Y, CW, rh * rows, Kk::R_CARD, Kk::HAIR);
+  for (int r = 0; r < rows; r++)
   {
-    int idx = start + i;
-    if (idx >= count) break;
-    int ry = LY + i * (RH + GAPY);
-    Kk::card(renderer, M, ry, CW, RH, Kk::R_ROW);
-    Kk::text_fit(renderer, M + 24, ry + 22, CW - 100, m_reader->tocTitle(idx), 22, false,
-                 Kk::INK);
-    char sub[32];
-    rt_snprintf(sub, sizeof(sub), "第 %d 节", idx + 1);
-    Kk::text_r(renderer, Kk::W - M - 24, ry + (RH - 22) / 2 - 2, sub, 22,
-               false, Kk::SUBTLE);
-    g_ui_controls.add(M, ry, CW, RH, ID_TOC_ROW_BASE + i, UI_CTL_TAP);
+    const int idx = m_visible[m_page * TOC_ROWS + r];
+    const int ry = LIST_Y + r * rh;
+    const int cy = ry + rh / 2;
+    const int level = m_reader->tocLevel(idx);
+    const bool here = (m_reader->tocSpine(idx) == cur);
+    int x = M + Kk::SP_4;
+    if (here)
+    {
+      renderer->fill_circle(x + 6, cy, 6, Kk::INK);
+      x += Kk::SP_3;
+    }
+    else
+    {
+      x += Kk::SP_3;
+    }
+    x += level * 40;
+    const bool has_children = (level == 0 && idx + 1 < count && m_reader->tocLevel(idx + 1) > 0);
+    int right = M + CW - 40;
+    if (has_children)
+    {
+      Kk::icon(renderer, idx == m_expanded ? Kk::IC_CHEVRON_D : Kk::IC_CHEVRON_R, right, cy, 30,
+               Kk::INK);
+      right -= 44;
+    }
+    Kk::text_fit(renderer, x, cy - Kk::T_CALLOUT / 2, right - x, m_reader->tocTitle(idx),
+                 Kk::T_CALLOUT, level == 0, Kk::INK);
+    if (r < rows - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 40);
+    g_ui_controls.add(M, ry, CW, rh, ID_TOC_ROW_BASE + r, UI_CTL_TAP);
   }
-  draw_pager_text(renderer, m_page, pages);
-  epd_font_ft_set_size(saved);
-  ui_gray_end();
+  Kk::page_dots(renderer, LIST_Y + rh * rows + 40, pages, m_page, 0);
+  if (pages > 1)
+  {
+    char pg[32];
+    rt_snprintf(pg, sizeof(pg), "第 %d / %d 页", m_page + 1, pages);
+    Kk::text_r(renderer, Kk::W - M, (Kk::NAV_H - Kk::T_FOOTNOTE) / 2, pg, Kk::T_FOOTNOTE, false,
+               Kk::INK);
+  }
+  end_page();
 }
 
 UiEventResult TocPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -93,15 +168,28 @@ UiEventResult TocPage::onControl(UiApp &app, int id, UiGesture gesture, int x, i
     app.requestPop(1);
     return UiEventResult::HANDLED;
   }
-  if (id >= ID_TOC_ROW_BASE && id < ID_TOC_ROW_BASE + TOC_ROWS)
+  if (id >= ID_TOC_ROW_BASE && id < ID_TOC_ROW_BASE + 7 && m_reader)
   {
-    int idx = m_page * TOC_ROWS + (id - ID_TOC_ROW_BASE);
-    int spine = m_reader ? m_reader->tocSpine(idx) : -1;
-    if (spine >= 0)
+    const int k = m_page * 7 + (id - ID_TOC_ROW_BASE);
+    if (k < 0 || k >= (int)m_visible.size()) return UiEventResult::HANDLED;
+    const int idx = m_visible[k];
+    const int n = m_reader->tocCount();
+    const bool has_children = (m_reader->tocLevel(idx) == 0 && idx + 1 < n &&
+                               m_reader->tocLevel(idx + 1) > 0);
+    if (has_children)
     {
-      m_reader->jumpToSection(spine);
-      app.requestFullRefresh();
-      app.requestPop(1);
+      m_expanded = (idx == m_expanded) ? -1 : idx;
+    }
+    else
+    {
+      int spine = m_reader->tocSpine(idx);
+      if (spine >= 0)
+      {
+        m_reader->jumpToSection(spine);
+        app.requestFullRefresh();
+        app.requestPop(1);
+        return UiEventResult::HANDLED;
+      }
     }
     return UiEventResult::HANDLED;
   }
@@ -111,18 +199,10 @@ UiEventResult TocPage::onControl(UiApp &app, int id, UiGesture gesture, int x, i
 UiEventResult TocPage::onInput(UiApp &app, const UiInput &input)
 {
   (void)app;
-  int count = m_reader ? m_reader->tocCount() : 0;
-  int pages = (count + TOC_ROWS - 1) / TOC_ROWS;
-  if (input.gesture == UiGesture::SWIPE_UP)
-  {
-    if (m_page + 1 < pages) m_page++;
-    return UiEventResult::HANDLED;
-  }
-  if (input.gesture == UiGesture::SWIPE_DOWN)
-  {
-    if (m_page > 0) m_page--;
-    return UiEventResult::HANDLED;
-  }
+  rebuild();
+  const int pages = ((int)m_visible.size() + 6) / 7;
+  if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages) { m_page++; return UiEventResult::HANDLED; }
+  if (input.gesture == UiGesture::SWIPE_DOWN && m_page > 0) { m_page--; return UiEventResult::HANDLED; }
   return UiEventResult::IGNORED;
 }
 
@@ -147,37 +227,19 @@ void BookmarksPage::rebuild()
 void BookmarksPage::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
-  renderer->set_margin_top(0);
-  renderer->set_margin_left(0);
-  renderer->set_margin_right(0);
-  renderer->set_margin_bottom(0);
-  renderer->clear_screen();
-  const int saved = epd_font_ft_get_size();
-  ui_gray_begin();
-  const int M = Kk::MARGIN;
-  const int CW = Kk::W - M * 2;
-
-  draw_header(renderer, "书签");
-
-  /* 右侧「添加当前页」胶囊 */
-  {
-    const int w = 128, h = 48;
-    int x = Kk::W - M - w, y = 64;
-    renderer->needs_gray(Kk::INK);
-    ui_round_fill(renderer, x, y, w, h, h / 2, Kk::INK);
-    Kk::text_c(renderer, x + w / 2, y + (h - 24) / 2 - 2, "添加书签", 22, false, Kk::PAPER);
-    g_ui_controls.add(x, y, w, h, ID_BM_ADD, UI_CTL_TAP);
-  }
+  begin_page(renderer);
+  const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
+  Kk::nav_bar(renderer, "书签", ID_TOOL_BACK);
+  /* 导航栏右侧“添加当前页” */
+  Kk::text_r(renderer, Kk::W - M, (Kk::NAV_H - Kk::T_BODY) / 2, "添加当前页", Kk::T_BODY, false,
+             Kk::INK);
+  g_ui_controls.add(Kk::W - M - 220, 0, 220, Kk::NAV_H, ID_BM_ADD, UI_CTL_TAP);
 
   rebuild();
   if (m_count == 0)
   {
-    Kk::icon(renderer, Kk::IC_BOOKMARK, Kk::W / 2, 390, 76, Kk::GHOST);
-    Kk::text_c(renderer, Kk::W / 2, 460, "还没有书签", Kk::PX_BODY, false, Kk::SUBTLE);
-    Kk::text_c(renderer, Kk::W / 2, 498, "阅读时点右上角「添加书签」", Kk::PX_SMALL, false,
-               Kk::SUBTLE);
-    epd_font_ft_set_size(saved);
-    ui_gray_end();
+    draw_empty(renderer, Kk::IC_BOOKMARK, "还没有书签", "点右上角“添加当前页”");
+    end_page();
     return;
   }
 
@@ -185,30 +247,28 @@ void BookmarksPage::draw(UiApp &app, Renderer *renderer)
   if (m_page >= pages) m_page = pages - 1;
   if (m_page < 0) m_page = 0;
 
-  const int LY = 150, RH = 84, GAPY = 8;
-  int start = m_page * BM_ROWS;
-  for (int i = 0; i < BM_ROWS; i++)
+  const int rh = 120;
+  const int shown = m_count - m_page * BM_ROWS;
+  const int n = shown < BM_ROWS ? shown : BM_ROWS;
+  Kk::outline(renderer, M, LIST_Y, CW, rh * n, Kk::R_CARD, Kk::HAIR);
+  for (int i = 0; i < n; i++)
   {
-    int k = start + i;
-    if (k >= m_count) break;
+    const int k = m_page * BM_ROWS + i;
     const BookmarkEntry &e = bookmark_at(m_map[k]);
-    int ry = LY + i * (RH + GAPY);
-    Kk::card(renderer, M, ry, CW, RH, Kk::R_ROW);
-    Kk::text_fit(renderer, M + 24, ry + 12, CW - 130, e.title[0] ? e.title : "未命名", 22,
-                 false, Kk::INK);
+    const int ry = LIST_Y + i * rh;
+    Kk::icon_tile(renderer, M + 24, ry + 30, Kk::IC_BOOKMARK);
+    Kk::text_fit(renderer, M + 108, ry + 20, CW - 108 - 96, e.title[0] ? e.title : "未命名",
+                 Kk::T_CALLOUT, false, Kk::INK);
     char sub[64];
     rt_snprintf(sub, sizeof(sub), "第 %d 章 · 第 %d 页", e.section + 1, e.page + 1);
-    Kk::text(renderer, M + 24, ry + 48, sub, 22, false, Kk::SUBTLE);
-    /* 右侧删除 */
-    renderer->fill_circle(Kk::W - M - 34, ry + RH / 2, 18, Kk::PAPER);
-    Kk::icon(renderer, Kk::IC_MINUS, Kk::W - M - 34, ry + RH / 2, 18, Kk::SUBTLE);
-    g_ui_controls.add(Kk::W - M - 52, ry + RH / 2 - 18, 36, 36, ID_BM_DEL_BASE + i,
-                      UI_CTL_TAP);
-    g_ui_controls.add(M, ry, CW - 64, RH, ID_BM_ROW_BASE + i, UI_CTL_TAP);
+    Kk::text(renderer, M + 108, ry + 68, sub, Kk::T_FOOTNOTE, false, Kk::INK);
+    Kk::icon_button(renderer, M + CW - 52, ry + rh / 2, 56, Kk::IC_MINUS, 26);
+    g_ui_controls.add(M + CW - 88, ry, 88, rh, ID_BM_DEL_BASE + i, UI_CTL_TAP);
+    g_ui_controls.add(M, ry, CW - 88, rh, ID_BM_ROW_BASE + i, UI_CTL_TAP);
+    if (i < n - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 108);
   }
-  draw_pager_text(renderer, m_page, pages);
-  epd_font_ft_set_size(saved);
-  ui_gray_end();
+  Kk::page_dots(renderer, LIST_Y + rh * n + 40, pages, m_page, 0);
+  end_page();
 }
 
 UiEventResult BookmarksPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -263,16 +323,8 @@ UiEventResult BookmarksPage::onInput(UiApp &app, const UiInput &input)
 {
   (void)app;
   int pages = (m_count + BM_ROWS - 1) / BM_ROWS;
-  if (input.gesture == UiGesture::SWIPE_UP)
-  {
-    if (m_page + 1 < pages) m_page++;
-    return UiEventResult::HANDLED;
-  }
-  if (input.gesture == UiGesture::SWIPE_DOWN)
-  {
-    if (m_page > 0) m_page--;
-    return UiEventResult::HANDLED;
-  }
+  if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages) { m_page++; return UiEventResult::HANDLED; }
+  if (input.gesture == UiGesture::SWIPE_DOWN && m_page > 0) { m_page--; return UiEventResult::HANDLED; }
   return UiEventResult::IGNORED;
 }
 
@@ -280,27 +332,11 @@ UiEventResult BookmarksPage::onInput(UiApp &app, const UiInput &input)
 void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
-  renderer->set_margin_top(0);
-  renderer->set_margin_left(0);
-  renderer->set_margin_right(0);
-  renderer->set_margin_bottom(0);
-  renderer->clear_screen();
-  const int saved = epd_font_ft_get_size();
-  ui_gray_begin();
-  const int M = Kk::MARGIN;
-  const int CW = Kk::W - M * 2;
-  draw_header(renderer, "阅读统计");
+  begin_page(renderer);
+  const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
+  Kk::nav_bar(renderer, "阅读统计", ID_TOOL_BACK);
 
-  const char *title = m_reader ? m_reader->bookTitle() : "";
-  Kk::text_fit(renderer, M, 150, CW, title, 30, true, Kk::INK);
-  char sub[64];
-  rt_snprintf(sub, sizeof(sub), "第 %d 章 · 第 %d 页", m_reader ? m_reader->currentSection() + 1 : 0,
-              m_reader ? m_reader->currentPage() + 1 : 0);
-  Kk::text(renderer, M, 196, sub, Kk::PX_SMALL, false, Kk::SUBTLE);
-
-  /* 三张数据卡 */
-  const int CY = 250, CH = 150, GAP = 14;
-  const int w = (CW - GAP * 2) / 3;
+  /* 三个大数字 */
   struct Stat { const char *label; char value[24]; };
   Stat st[3];
   rt_snprintf(st[0].value, sizeof(st[0].value), "%d", m_reader ? m_reader->sessionMinutes() : 0);
@@ -309,33 +345,42 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   st[0].label = "分钟";
   st[1].label = "次翻页";
   st[2].label = "本章进度";
+  const int CY = LIST_Y, CH = 200;
+  Kk::outline(renderer, M, CY, CW, CH, Kk::R_CARD, Kk::HAIR);
+  const int cw = CW / 3;
   for (int i = 0; i < 3; i++)
   {
-    int x = M + i * (w + GAP);
-    Kk::card(renderer, x, CY, w, CH, Kk::R_CARD);
-    Kk::text_c(renderer, x + w / 2, CY + 30, st[i].value, 44, true, Kk::INK);
-    Kk::text_c(renderer, x + w / 2, CY + 96, st[i].label, Kk::PX_SMALL, false, Kk::SUBTLE);
+    const int cx = M + cw * i + cw / 2;
+    if (i) renderer->fill_rect(M + cw * i, CY + Kk::SP_4, Kk::HAIR, CH - Kk::SP_5, Kk::INK);
+    Kk::text_c(renderer, cx, CY + 44, st[i].value, Kk::T_TITLE1, true, Kk::INK);
+    Kk::text_c(renderer, cx, CY + 124, st[i].label, Kk::T_FOOTNOTE, false, Kk::INK);
   }
 
-  /* 进度条 */
-  Kk::text(renderer, M, 438, "阅读进度", Kk::PX_SMALL, false, Kk::SUBTLE);
-  Kk::progress(renderer, M, 470, CW, 14, m_reader ? m_reader->bookProgressPct() : 0);
-
-  /* 列表 */
-  const int LY = 530, RH = 76;
-  Kk::card(renderer, M, LY, CW, RH * 3, Kk::R_CARD);
+  /* 明细 */
   char v[32];
+  const int LY = CY + CH + Kk::SP_6;
+  const int rh = Kk::ROW_H_PLAIN;
+  Kk::group_header(renderer, LY - Kk::SP_4, "本次阅读");
+  Kk::outline(renderer, M, LY, CW, rh * 3, Kk::R_CARD, Kk::HAIR);
+  struct { const char *label; const char *value; } rows[3];
   rt_snprintf(v, sizeof(v), "%d", m_reader ? m_reader->currentSection() + 1 : 0);
-  Kk::row(renderer, M, LY, CW, RH, Kk::IC_TOC, "当前章节", v, false, false);
-  rt_snprintf(v, sizeof(v), "%d", bookmarks_count());
-  Kk::row(renderer, M, LY + RH, CW, RH, Kk::IC_BOOKMARK, "书签数量", v, false, false);
-  rt_snprintf(v, sizeof(v), "%d", m_reader ? m_reader->pagesTurned() + 1 : 0);
-  Kk::row(renderer, M, LY + RH * 2, CW, RH, Kk::IC_STATS, "本次已读页数", v, false, false);
-
-  Kk::text_c(renderer, Kk::W / 2, 830, "统计为本次打开本书的会话数据", Kk::PX_TINY, false,
-             Kk::SUBTLE);
-  epd_font_ft_set_size(saved);
-  ui_gray_end();
+  rows[0] = {"当前章节", v};
+  char v2[32];
+  rt_snprintf(v2, sizeof(v2), "%d", bookmarks_count());
+  rows[1] = {"书签数量", v2};
+  char v3[32];
+  rt_snprintf(v3, sizeof(v3), "%d", m_reader ? m_reader->pagesTurned() + 1 : 0);
+  rows[2] = {"本次已读页数", v3};
+  for (int i = 0; i < 3; i++)
+  {
+    const int ry = LY + i * rh;
+    const int cy = ry + rh / 2;
+    Kk::text(renderer, M + 40, cy - Kk::T_BODY / 2, rows[i].label, Kk::T_BODY, false, Kk::INK);
+    Kk::text_r(renderer, M + CW - 40, cy - Kk::T_CALLOUT / 2, rows[i].value, Kk::T_CALLOUT,
+               false, Kk::INK);
+    if (i < 2) Kk::separator(renderer, M, ry + rh - 2, CW, 40);
+  }
+  end_page();
 }
 
 UiEventResult ReaderStatsPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)

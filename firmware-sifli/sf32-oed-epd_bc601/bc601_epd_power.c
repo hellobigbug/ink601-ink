@@ -395,7 +395,9 @@ static void bl_ch_set(int warm, int pct)
             bc601_frontlight_init();
         else
             bl_gpio_drive(1);   /* 别处可能把 PA33 改回输入，这里每次重申输出使能 */
-        level = (uint8_t)((v * 255) / 100);
+        /* 这块前光在寄存器约 130 以上就到亮度上限，线性映射到 255 会让滑条上半段全在饱和区。
+         * 用 b = p*(256-p)/100：100% 对应 156，滑条全程都有可见变化。 */
+        level = (uint8_t)((v * (256 - v)) / 100);
         if ((level & 0xFC) == 0)
             level = 4;
         i2c3_lock_take();

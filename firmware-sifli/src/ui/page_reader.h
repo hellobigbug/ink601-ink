@@ -45,8 +45,14 @@ public:
   void quiesceLayout();
   // 呼出旧版跳页覆盖层
   void startJumpOverlay();
+  // 工具栏：翻页 / 跳到本章第 page 页（0 起）
+  void toolbarTurn(int delta);
+  void toolbarJump(int page);
+  int pagesInSection() const;
+  int tocLevel(int index);   // 目录条目的层级：0 = 卷（或无层级的一级条目）
 
 private:
+  void applyReaderMargins();   /* 排版/显示前统一设置阅读页边距 */
   void openReader(uint16_t section);
   void afterTurn();
   void handleOverlay(UiApp &app, int button);

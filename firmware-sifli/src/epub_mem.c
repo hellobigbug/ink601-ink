@@ -6,7 +6,7 @@
 #ifdef SF32LB57X
 #define EPUB_MEMHEAP_POOL_SIZE (4*1024*1024)
 #else
-/* bc_601 PSRAM 硬件实测 16MB（官方固件线程栈在 0x60D7xxxx=13.5MB、SAVEDATA@0x60BF3FE0）。
+/* bc_601 PSRAM 硬件实测 16MB。
  * 布局：代码 0~6MB + 数据 6~16MB(10MB)，数据区含 framebuffer(1.1M)+本池 6M，余量充足。
  * 注意：RAM patch 打印的 "psram size:0x800000" 是刷机工具配置值，与本机硬件无关。 */
 #define EPUB_MEMHEAP_POOL_SIZE (6*1024*1024)

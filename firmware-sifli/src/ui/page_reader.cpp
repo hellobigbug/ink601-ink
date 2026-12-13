@@ -12,6 +12,7 @@
 #include "overlay_quick.h"
 #include "overlay_reader_toolbar.h"
 #include "ui_board.h"
+#include "ui_settings.h"
 
 extern EpubListState epub_list_state;
 extern int g_last_read_index;
@@ -134,7 +135,15 @@ void PageReader::enter(UiApp &app)
   g_last_read_index = m_index;
   m_session_start = rt_tick_get_millisecond();
   m_turns = 0;
+  applyReaderMargins();
   openReader(epub_list_state.epub_list[m_index].current_section);
+  /* 记住打开时的位置：否则开书后第一次翻页会被误判成“换了章节”而做 GC16 全刷 */
+  {
+    const EpubListItem &it0 = epub_list_state.epub_list[m_index];
+    m_turn_sec = it0.current_section;
+    m_turn_page = it0.current_page;
+  }
+  /* 进入书籍直接全刷：把书架/设置留下的残影彻底清掉再显示正文 */
   app.requestFullRefresh();
 }
 
@@ -264,8 +273,25 @@ void ui_reader_mark_settings_changed(void)
   s_settings_changed = true;
 }
 
+/* 排版和显示必须用同一套边距。从设置页返回时会在绘制之前重新排版整章，
+ * 而那时渲染器的边距还是设置页留下的 0，不先设好就会按“无边距”排版，
+ * 回到阅读页后文字冲出右边界。 */
+void PageReader::applyReaderMargins()
+{
+  Renderer *r = UiServices::renderer();
+  if (!r) return;
+  r->set_margin_top(kReaderTopInset);
+  /* 左右边距由 reading_settings 统一管理（get_page_width 依赖它排版/页码居中） */
+  const int reader_margin = reading_settings_get_margin();
+  r->set_margin_left(reader_margin);
+  r->set_margin_right(reader_margin);
+  r->set_margin_bottom(40);
+}
+
 void PageReader::resume(UiApp &app)
 {
+  applyReaderMargins();
+  const bool s_settings_changed_relayout = s_settings_changed;
   if (s_settings_changed)
   {
     s_settings_changed = false;
@@ -283,6 +309,9 @@ void PageReader::resume(UiApp &app)
     s_active_reader = m_reader;
     m_need_clear = true;
   }
+  /* 只有排版真的变了（改字号/边距/字体）才做 GC16 全刷清屏；
+   * 单纯从工具栏/快捷面板返回只需 GL16 把被遮住的正文补回来，快约一倍且不闪。 */
+  /* 从阅读设置回到阅读页：一律全刷，把设置页留下的残影清干净 */
   app.requestFullRefresh();
   app.markDirty();
 }
@@ -306,8 +335,16 @@ void PageReader::afterTurn()
     int period = screen_get_full_refresh_period();
     bool need_full = sec_changed || period == 0 ||
                      (period > 0 ? (m_turns % period == 0) : (m_turns % 10 == 0));
-    if (need_full)
-      ui_board_epd_request_full();
+    if (sec_changed)
+      ui_board_epd_request_full();         /* 换到新章节：全刷一次清残影 */
+    else if (need_full)
+      ui_board_epd_request_reinforce();   /* 周期清屏：隐形全刷，不黑屏 */
+    else if (ui_settings().official_refresh)
+      ui_board_epd_request_gl16();      /* 全局官方刷新：翻页一律用官方局刷波形 */
+    else if (period < 0 && !m_reader->current_page_has_image())
+      ui_board_epd_request_partial();   /* “极速黑白”：12 帧局刷翻页，最快 */
+    else if (period < 0)
+      ui_board_epd_request_gl16();      /* 极速模式下遇插图页：黑白波形不刷新灰色像素，改用 GL16 */
     else
       ui_board_epd_request_gl16();
   }
@@ -374,6 +411,36 @@ void PageReader::startJumpOverlay()
   }
 }
 
+int PageReader::tocLevel(int index)
+{
+  EpubReader *r = ui_reader_active();
+  return r ? r->toc_level(index) : 0;
+}
+
+int PageReader::pagesInSection() const
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
+  return epub_list_state.epub_list[m_index].pages_in_current_section;
+}
+
+void PageReader::toolbarTurn(int delta)
+{
+  if (!m_reader) return;
+  for (int i = 0; i < (delta < 0 ? -delta : delta); i++)
+  {
+    if (delta > 0) m_reader->next();
+    else m_reader->prev();
+  }
+  afterTurn();
+}
+
+void PageReader::toolbarJump(int page)
+{
+  if (!m_reader || page < 0) return;
+  m_reader->jump_to_page(page);
+  afterTurn();
+}
+
 UiEventResult PageReader::onKey(UiApp &app, UIAction key)
 {
   if (!m_reader)
@@ -407,13 +474,7 @@ void PageReader::draw(UiApp &app, Renderer *renderer)
   (void)app;
   /* 沉浸全屏：无状态栏/返回栏。顶部小留白，底部留页码区。
    * 返回与设置只在呼出工具栏时出现。 */
-  renderer->set_margin_top(kReaderTopInset);
-  /* 左右边距由 reading_settings 统一管理（get_page_width 依赖它排版/页码居中）。
-   * 旧实现每帧清零，覆盖了设置里的边距，导致"边距"调节实际失效。 */
-  const int reader_margin = reading_settings_get_margin();
-  renderer->set_margin_left(reader_margin);
-  renderer->set_margin_right(reader_margin);
-  renderer->set_margin_bottom(40);
+  applyReaderMargins();
 
   if (!m_reader)
   {
@@ -439,6 +500,9 @@ void PageReader::draw(UiApp &app, Renderer *renderer)
 
   m_reader->render();
 
+  /* 显示时自动跳过了空白章节（没有经过翻页流程）：这里补上换章的刷新处理 */
+  if (currentSection() != m_turn_sec) afterTurn();
+
   if (m_reader->is_overlay_active())
   {
     // 跳页覆盖层：点击浮层外区域关闭
@@ -459,12 +523,17 @@ void PageReader::draw(UiApp &app, Renderer *renderer)
   // 页码由 EpubReader 统一绘制（"x页/y页"，位于版心内）。
   // 此处不再重复画页码：旧实现画在 SCREEN_H-34 叠加 margin_top 后被底部裁切。
 
-  // 三分区：左=上一页，中=呼出工具栏，右=下一页
+  /* 点击分区：
+   *   上面 2/3 —— 左 / 中 / 右三栏：左=上一页，中=阅读设置，右=下一页；
+   *   下面 1/3 —— 整条只按左右两半划分：左半=上一页，右半=下一页（没有中间区）。 */
   const int w = UiTheme::SCREEN_W;
   const int h = UiTheme::SCREEN_H;
-  g_ui_controls.add(0, 0, w / 3, h, ID_PREV, UI_CTL_TAP);
-  g_ui_controls.add(w / 3, 0, w / 3, h, ID_MENU, UI_CTL_TAP);
-  g_ui_controls.add(w * 2 / 3, 0, w - w * 2 / 3, h, ID_NEXT, UI_CTL_TAP);
+  const int split = h * 2 / 3;
+  g_ui_controls.add(0, 0, w / 3, split, ID_PREV, UI_CTL_TAP);
+  g_ui_controls.add(w / 3, 0, w / 3, split, ID_MENU, UI_CTL_TAP);
+  g_ui_controls.add(w * 2 / 3, 0, w - w * 2 / 3, split, ID_NEXT, UI_CTL_TAP);
+  g_ui_controls.add(0, split, w / 2, h - split, ID_PREV, UI_CTL_TAP);
+  g_ui_controls.add(w / 2, split, w - w / 2, h - split, ID_NEXT, UI_CTL_TAP);
 }
 
 void PageReader::handleOverlay(UiApp &app, int button)
@@ -573,7 +642,8 @@ UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x
     }
     else
     {
-      app.push(new ReaderToolbarPage(this));
+      /* 上半部分中间：直接进入阅读设置（工具栏仍可用“上滑”呼出） */
+      app.push(new ReadingSettingsPage(reading_settings_get_size()));
     }
     return UiEventResult::HANDLED;
   }

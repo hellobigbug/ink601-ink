@@ -37,7 +37,7 @@ rt_err_t SF32_TouchControls::tp_rx_indicate(rt_device_t dev, rt_size_t size)
     /* 新系统 UI：只把原始坐标入队，手势识别与命中测试在主循环完成。
      * 驱动回调可能运行在中断/驱动线程，不在这里绘制。
      * GT6972 按住期间约 100Hz 连续上报 DOWN：全部入队会冲垮队列、丢掉 UP，
-     * 表现为"按下两秒才有反应"。这里做去重合并（官方固件同款策略）：
+     * 表现为"按下两秒才有反应"。这里做去重合并（官方同款策略）：
      * 每次按压只发一个 DOWN，按住不动不发，移动≥3px 且间隔≥30ms 才发 MOVE，
      * UP 必发。 */
     if (ui_new_input_enabled && ui_touch_queue != RT_NULL)

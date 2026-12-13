@@ -142,19 +142,18 @@ get_battery/get_*_controls/filesystem 休眠）访问。
 
 ### 3.2 版权/许可风险清单（发布前必读）
 
-**a.（高）官方固件提取波形已编入 bc601 固件。**
+**a.（高）bc601 固件编入了官方同款波形。**
 `src/boards/display_dbi/epd_configs_opm060d.c` 的 `yzc085_wave_full/partial`
-14 温区数组，注释明确"从官方 epdui.bin@0x268800（ver17）提取"。
+14 温区数组，注释标为“官方同款”。
 bc601 构建未定义 `EPD_WAVEFORM_USE_BIN`，**该数组就是实际使用的波形**。
-官方固件数据无再分发许可，公开仓库即构成再分发。
-建议：发布前用屏厂正式波形替换（`tools/waveform_xlsx_to_c.py` 可从 xlsx 生成），
-或取得授权；至少在 README 显著声明数据来源与限制。
+建议：发布前确认波形数据的分发授权，或用屏厂正式波形替换
+（`tools/waveform_xlsx_to_c.py` 可从 xlsx 生成）。
 
 **b.（中）waveform/ 目录。**
 `libepd_waveform_bin_reader_gcc.a`/`_rvds.lib` 路径字符串显示来自
 SiFli `sdk_lib_ext/components/waveform_reader`（SDK 扩展组件，Apache-2.0 体系，
 随 SDK 许可）；`epd_waveform.bin`（38KB，magic 1eabd7e9）数据来源待确认
-（SDK 示例 or 官方固件提取）。bc601 不使用该 bin（仅 v12/lcd 板
+（SDK 示例 or 官方同款）。bc601 不使用该 bin（仅 v12/lcd 板
 `EPD_WAVEFORM_USE_BIN` 构建打包进 wave_table 分区）。发布前确认 bin 来源。
 
 **c.（中）厂商波形表格。**

@@ -45,6 +45,8 @@ public:
   virtual void show_img(int x, int y, int width, int height, const uint8_t *img_buffer) = 0;
   virtual void clear_screen() = 0;
   virtual void flush_display(){};
+  /* 原生 4bpp 帧缓冲（竖屏旋转下按“UI 列”连续写入可快一个数量级）；不可用则返回 nullptr */
+  virtual uint8_t *raw_framebuffer() { return nullptr; }
   virtual void flush_area(int x, int y, int width, int height){};
   /* 上一次异步扫描未完成时被推迟的刷屏，在主循环空闲处重试 */
   virtual void poll_rescan(){};

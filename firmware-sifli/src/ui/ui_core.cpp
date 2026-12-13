@@ -9,6 +9,8 @@
 #include "boards/controls/Actions.h"
 #include "kk_ui.h"
 #include "ui_settings.h"
+#include "epub_mem.h"
+#include "epd_driver.h"
 
 UiControls g_ui_controls;
 
@@ -17,6 +19,7 @@ volatile int ui_new_input_enabled = 0;
 volatile int ui_request_sleep = 0;
 volatile int ui_request_redraw = 0;
 volatile int ui_request_shutdown = 0;
+volatile int ui_freeze = 0;   /* 1 = 暂停重绘（导出帧缓冲期间保证画面完整） */
 volatile int ui_usb_mode_request = 0;
 volatile int g_pwr_down = 0;
 volatile rt_tick_t g_pwr_down_ms = 0;
@@ -298,11 +301,19 @@ void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int th
   int r2 = radius - thickness;
   if (r2 < 0) r2 = 0;
   int w2 = w - 2 * thickness, h2 = h - 2 * thickness;
+  /* 直边段用整条 fill_rect；只有两端各 radius 列的转角需要逐列扫描
+   * （旧实现整条边逐列画，710px 宽的底栏一帧多出上万次 PSRAM 单字节写）。 */
+  r->fill_rect(x + radius, y, w - 2 * radius, thickness, color);
+  r->fill_rect(x + radius, y + h - thickness, w - 2 * radius, thickness, color);
+  r->fill_rect(x, y + radius, thickness, h - 2 * radius, color);
+  r->fill_rect(x + w - thickness, y + radius, thickness, h - 2 * radius, color);
+  r->fill_rect(x + thickness, y + thickness, w2, h2, 255);
   /* 按列扫描：外轮廓垂直跨度填黑、内轮廓填白，环厚径向均匀（旧嵌套填充法
    * 角部环厚 1-3px 抖动 → "歪歪扭扭"）。w=1 的 fill_rect 在帧缓冲是单行
    * 连续 memset，不触发 PSRAM 跨步写。 */
   for (int c = 0; c < w; c++)
   {
+    if (c >= radius && c < w - radius) continue;
     int t, b;
     ui_round_span(h, w, radius, c, &t, &b);
     if (t > b) continue;
@@ -524,6 +535,21 @@ static void draw_bluetooth(Renderer *r)
   r->show_img(x, y, (int)bluetooth_icon_width, (int)bluetooth_icon_height, icon);
 }
 
+static void chrome_time(int *hh, int *mm)
+{
+  static rt_device_t rtc = RT_NULL;
+  static int looked = 0;
+  if (!looked) { rtc = rt_device_find("rtc"); looked = 1; }
+  *hh = -1; *mm = 0;
+  if (!rtc) return;
+  rt_uint32_t raw = 0;
+  if (rt_device_control(rtc, RT_DEVICE_CTRL_RTC_GET_TIME, &raw) != RT_EOK) return;
+  time_t local = (time_t)raw + 8 * 3600;   // 东八区
+  *hh = (int)((local / 3600) % 24);
+  *mm = (int)((local / 60) % 60);
+}
+
+/* iOS 式状态栏：左侧时间，右侧电池（可选百分比、蓝牙状态） */
 void ui_draw_status_bar(Renderer *renderer)
 {
   renderer->set_margin_top(0);
@@ -533,102 +559,135 @@ void ui_draw_status_bar(Renderer *renderer)
 
   renderer->fill_rect(0, 0, UiTheme::SCREEN_W, UiTheme::STATUS_H, UiTheme::WHITE);
 
-  /* 焕新版状态栏：左侧时间，右侧电量胶囊，无其它图标。 */
-  static rt_device_t rtc = RT_NULL;
-  static int rtc_looked = 0;
-  time_t ts = 0;
-  if (!rtc_looked)
-  {
-    rtc = rt_device_find("rtc");
-    rtc_looked = 1;
-  }
-  if (rtc)
-  {
-    rt_uint32_t raw = 0;
-    if (rt_device_control(rtc, RT_DEVICE_CTRL_RTC_GET_TIME, &raw) == RT_EOK) ts = (time_t)raw;
-  }
-  char clock[8];
-  if (ts > 0)
-  {
-    time_t local = ts + 8 * 3600;
-    rt_snprintf(clock, sizeof(clock), "%02d:%02d", (int)((local / 3600) % 24),
-                (int)((local / 60) % 60));
-  }
-  else
-  {
-    rt_snprintf(clock, sizeof(clock), "--:--");
-  }
-  Kk::text(renderer, UiTheme::MARGIN, (UiTheme::STATUS_H - 30) / 2 - 2, clock, 30, false,
-           UiTheme::BLACK);
+  int hh = -1, mm = 0;
+  chrome_time(&hh, &mm);
+  char clock[12];
+  if (hh >= 0) rt_snprintf(clock, sizeof(clock), "%d:%02d", hh, mm);
+  else rt_snprintf(clock, sizeof(clock), "--:--");
+  Kk::text(renderer, UiTheme::MARGIN, (UiTheme::STATUS_H - 28) / 2, clock, 28, true, UiTheme::BLACK);
 
   Battery *b = UiServices::battery();
-  int pct = b ? b->get_percentage() : -1;
+  const int pct = b ? b->get_percentage() : -1;
+  const bool chg = b && b->is_charging();
+  const int cy = UiTheme::STATUS_H / 2;
   const int right = UiTheme::SCREEN_W - UiTheme::MARGIN;
-  Kk::battery_pill(renderer, right, UiTheme::STATUS_H / 2, pct,
-                   b && b->is_charging());
-
-  /* 电量百分比（可选）与蓝牙联网状态：从右往左依次排布，统一 10px 间距。 */
-  int cursor = right - 63 - 10;
+  Kk::battery_pill(renderer, right, cy, pct, chg);
+  int cursor = right - 84;
   if (ui_settings().batt_pct && pct >= 0)
   {
     char pb[8];
     rt_snprintf(pb, sizeof(pb), "%d%%", pct > 100 ? 100 : pct);
-    Kk::set_size(20);
-    int pw = renderer->get_text_width(pb, false);
-    Kk::text_r(renderer, cursor, (UiTheme::STATUS_H - 20) / 2 - 1, pb, 20, false,
-               UiTheme::BLACK);
-    cursor -= pw + 10;
+    Kk::text_r(renderer, cursor, (UiTheme::STATUS_H - 26) / 2, pb, 26, false, UiTheme::BLACK);
+    cursor -= 72;
   }
   if (bluetooth_ui_enabled)
   {
-    int icx = cursor - 12;
-    Kk::icon(renderer, Kk::IC_BT, icx, UiTheme::STATUS_H / 2, 20, UiTheme::BLACK);
+    Kk::icon(renderer, Kk::IC_BT, cursor - 14, cy, 26, UiTheme::BLACK);
     if (g_bluetooth_connected)
-      renderer->fill_circle(icx + 9, UiTheme::STATUS_H / 2 + 8, 3, UiTheme::BLACK);
+      renderer->fill_circle(cursor - 4, cy + 11, 4, UiTheme::BLACK);
   }
 }
 
 void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
 {
-  const int bx = Kk::NAV_MARGIN;
-  const int bw = Kk::W - Kk::NAV_MARGIN * 2;   /* 710 */
+  const int bx = Kk::MARGIN;
+  const int bw = Kk::W - Kk::MARGIN * 2;
   const int slot = bw / UiTheme::TAB_COUNT;
   x = bx + index * slot;
   w = (index == UiTheme::TAB_COUNT - 1) ? (bx + bw - x) : slot;
-  y = Kk::NAV_Y;
-  h = Kk::NAV_H;   /* 仅底栏主体；底部安全带不参与排布 */
+  y = Kk::TAB_Y;
+  h = Kk::TAB_H;
 }
 
+/* 浮动标签栏：白底胶囊轮廓；选中项黑色胶囊（反白图标 + 文字），未选中为黑色图标 + 文字 */
 void ui_draw_bottom_nav(Renderer *renderer, int selected)
 {
   static const Kk::Icon kIcons[UiTheme::TAB_COUNT] = {
-      Kk::IC_HOME, Kk::IC_SHELF, Kk::IC_FILES, Kk::IC_SETTINGS};
+      Kk::IC_SHELF, Kk::IC_FILES, Kk::IC_SETTINGS};
+  static const char *kLabels[UiTheme::TAB_COUNT] = {"书库", "文件", "设置"};
   renderer->set_margin_top(0);
   renderer->set_margin_left(0);
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  renderer->fill_rect(0, UiTheme::NAV_Y - 24, UiTheme::SCREEN_W,
-                      UiTheme::SCREEN_H - UiTheme::NAV_Y + 24, UiTheme::WHITE);
-
-  const int bx = Kk::NAV_MARGIN;
-  const int by = Kk::NAV_Y;
-  const int bw = Kk::W - Kk::NAV_MARGIN * 2;
-  const int bh = Kk::NAV_H;
-
-  /* 线框胶囊：白底 + 黑描边（不再用浅灰实底）。 */
-  ui_round_fill(renderer, bx, by, bw, bh, bh / 2, UiTheme::WHITE);
-  ui_round_stroke(renderer, bx, by, bw, bh, bh / 2, 2, Kk::INK);
-
+  const int bx = Kk::MARGIN;
+  const int by = Kk::TAB_Y;
+  const int bw = Kk::W - Kk::MARGIN * 2;
+  const int bh = Kk::TAB_H;
   const int slot = bw / UiTheme::TAB_COUNT;
+
+  Kk::fill(renderer, bx, by, bw, bh, bh / 2, Kk::PAPER);
+  Kk::outline(renderer, bx, by, bw, bh, bh / 2, Kk::HAIR);
+
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
-    int sx = bx + slot * i;
-    int sw = (i == UiTheme::TAB_COUNT - 1) ? (bx + bw - sx) : slot;
-    int cx = sx + sw / 2;
-    int cy = by + bh / 2;
-    Kk::icon(renderer, kIcons[i], cx, cy, 40,
-             i == selected ? Kk::INK : Kk::MID);
+    int x, y, w, h;
+    ui_get_bottom_nav_rect(i, x, y, w, h);
+    const int cx = x + w / 2;
+    const bool sel = (i == selected);
+    if (sel) Kk::fill(renderer, x + Kk::SP_1, y + 6, w - Kk::SP_1 * 2, h - 12, (h - 12) / 2, Kk::INK);
+    Kk::icon(renderer, kIcons[i], cx, y + 27, 34, sel ? Kk::PAPER : Kk::INK);
+    Kk::text_c(renderer, cx, y + 47, kLabels[i], Kk::T_CAPTION, sel, sel ? Kk::PAPER : Kk::INK);
+  }
+}
+
+// ---- 状态栏 / 标签栏像素缓存：内容没变时直接整块拷回，省掉每帧约 28ms 的重绘 ----
+static uint8_t *s_chrome_status = nullptr;
+static uint8_t *s_chrome_tabs = nullptr;
+static uint32_t s_chrome_key = 0xFFFFFFFFu;
+static const int CHROME_TAB_Y0 = 871;
+
+/* 竖屏帧缓冲：屏幕的一列 x 对应一段连续字节；按列整段拷贝。
+ * save：帧缓冲 → 紧凑缓存；load：紧凑缓存 → 帧缓冲 */
+static void fb_region_save(uint8_t *dst, const uint8_t *fb, int y0, int y1)
+{
+  const int stride = EPD_WIDTH / 2;
+  const size_t len = (size_t)((y1 - y0) / 2);
+  for (int x = 0; x < EPD_HEIGHT; x++)
+  {
+    memcpy(dst + (size_t)x * len, fb + (size_t)(EPD_HEIGHT - 1 - x) * stride + y0 / 2, len);
+  }
+}
+
+static void fb_region_load(uint8_t *fb, const uint8_t *src, int y0, int y1)
+{
+  const int stride = EPD_WIDTH / 2;
+  const size_t len = (size_t)((y1 - y0) / 2);
+  for (int x = 0; x < EPD_HEIGHT; x++)
+  {
+    memcpy(fb + (size_t)(EPD_HEIGHT - 1 - x) * stride + y0 / 2, src + (size_t)x * len, len);
+  }
+}
+
+void ui_draw_chrome(Renderer *renderer, int selected)
+{
+  if (!s_chrome_status)
+  {
+    s_chrome_status = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * (Kk::STATUS_H / 2));
+    s_chrome_tabs = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * ((Kk::SAFE_BOTTOM - CHROME_TAB_Y0) / 2 + 1));
+  }
+  int hh = -1, mm = 0;
+  chrome_time(&hh, &mm);
+  Battery *b = UiServices::battery();
+  const int pct = b ? b->get_percentage() : -1;
+  uint8_t *fb = renderer->raw_framebuffer();
+  uint32_t key = ((uint32_t)(selected + 1) << 27) ^ ((uint32_t)(hh + 1) << 22) ^ ((uint32_t)mm << 16) ^
+                 ((uint32_t)(pct + 1) << 8) ^ ((b && b->is_charging()) ? 0x80u : 0u) ^
+                 ((bluetooth_ui_enabled ? 1u : 0u) << 6) ^ ((g_bluetooth_connected ? 1u : 0u) << 5) ^
+                 ((ui_settings().batt_pct ? 1u : 0u) << 4) ^ (Kk::is_bw() ? 1u : 0u);
+  if (fb && s_chrome_status && s_chrome_tabs && key == s_chrome_key)
+  {
+    fb_region_load(fb, s_chrome_status, 0, Kk::STATUS_H);
+    fb_region_load(fb, s_chrome_tabs, CHROME_TAB_Y0, Kk::SAFE_BOTTOM);
+    return;
+  }
+  ui_draw_status_bar(renderer);
+  ui_draw_bottom_nav(renderer, selected);
+  if (fb && s_chrome_status && s_chrome_tabs)
+  {
+    fb_region_save(s_chrome_status, fb, 0, Kk::STATUS_H);
+    fb_region_save(s_chrome_tabs, fb, CHROME_TAB_Y0, Kk::SAFE_BOTTOM);
+    s_chrome_key = key;
   }
 }
 
@@ -787,3 +846,36 @@ void ui_gray_begin(void)
 }
 void ui_gray_end(void)   { s_gray_enabled = false; }
 bool ui_gray_enabled(void) { return s_gray_enabled; }
+
+// ---------------------------------------------------------------------------
+// msh fbdump：把界面帧缓冲按十六进制导出（电脑端 project/shot.py 还原成图片）
+// ---------------------------------------------------------------------------
+static int uishot(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  ui_freeze = 1;
+  rt_thread_mdelay(80);   /* 等主线程把正在画的一帧画完 */
+  Renderer *r = UiServices::renderer();
+  uint8_t *fb = r ? r->raw_framebuffer() : nullptr;
+  if (!fb) ui_freeze = 0;
+  if (!fb)
+  {
+    rt_kprintf("fbdump: no framebuffer\n");
+    return 0;
+  }
+  const int total = EPD_HEIGHT * EPD_WIDTH / 2;
+  char line[80];
+  rt_kprintf("FBDUMP %d\n", total);
+  for (int i = 0; i < total; i += 32)
+  {
+    int n = rt_snprintf(line, sizeof(line), "FB%06X:", i);
+    const int end = (i + 32 < total) ? i + 32 : total;
+    for (int j = i; j < end; j++) n += rt_snprintf(line + n, sizeof(line) - n, "%02X", fb[j]);
+    rt_kprintf("%s\n", line);
+    rt_thread_mdelay(1);   /* 串口 1Mbps 每行约 0.7ms：避免发送快于链路而丢字符 */
+  }
+  rt_kprintf("FBDUMP END\n");
+  ui_freeze = 0;
+  return 0;
+}
+MSH_CMD_EXPORT(uishot, dump UI framebuffer as hex);

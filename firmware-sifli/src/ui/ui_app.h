@@ -89,6 +89,8 @@ public:
 
   void markDirty() { m_dirty = true; }
   bool isDirty() const { return m_dirty; }
+  // 界面停顿后清一次残影（主循环空闲时调用）
+  void idleClean();
   void requestFullRefresh() { m_full_once = true; }
   // 下一次刷新走 GL16 灰阶差分（不闪、清灰阶残影）：tab 切换等大面积变化
   void requestGl16() { m_gl16_once = true; }
@@ -123,7 +125,9 @@ private:
   bool m_dirty;
   bool m_full_once;
   bool m_gl16_once = false;
-  bool m_gray_pending = false;   // 快速局刷后欠一次 GL16 抗锯齿润色
+  bool m_gray_pending = false;
+  bool m_reinforce_once = false;   /* 下一次刷新做隐形全刷 */   // 快速局刷后欠一次 GL16 抗锯齿润色
   int m_drag_id;
   int m_fast_count;   // 快速局刷计数，周期性插一次 GC16 清残影
+  rt_tick_t m_last_tick = 0;   // 最近一次刷屏时刻
 };

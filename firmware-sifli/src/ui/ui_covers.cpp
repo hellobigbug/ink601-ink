@@ -10,6 +10,7 @@
 #include "Renderer/PNGHelper.h"
 #include "EpubList/Epub.h"
 #include "EpubList/EpubList.h"
+#include "epd_driver.h"
 #include "epub_mem.h"
 #include "ui_core.h"
 
@@ -160,6 +161,67 @@ namespace
     close(fd);
   }
 
+  /* 竖屏(INVERTED_PORTRAIT)下，UI 的同一列 x 在帧缓冲里是【连续】的一行字节；
+   * 而 UI 的同一行 y 是跨 512B 步长的散点（PSRAM 每点约 1µs）。
+   * 所以按列整段写：一张 150x200 封面从 ~30ms 降到 ~2ms。 */
+  void blit_dither(Renderer *r, const CoverSlot &slot, int px, int py, int w, int h)
+  {
+    const int bw = (slot.tw + 1) / 2;
+    uint8_t *fb = r->raw_framebuffer();
+    if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT && h > 0 && h <= 520 && w > 0)
+    {
+      uint8_t pat[520];
+      for (int dx = 0; dx < w; dx++)
+      {
+        int sx = dx * slot.tw / w;
+        if (sx >= slot.tw) sx = slot.tw - 1;
+        const uint8_t *bay = kBayer8[(px + dx) & 7];
+        for (int dy = 0; dy < h; dy++)
+        {
+          int sy = dy * slot.th / h;
+          if (sy >= slot.th) sy = slot.th - 1;
+          uint8_t byte = slot.thumb[sy * bw + sx / 2];
+          int v = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
+          pat[dy] = ((v * 4) > bay[(py + dy) & 7]) ? 0 : 15;
+        }
+        int by = EPD_HEIGHT - 1 - (px + dx);
+        if (by < 0 || by >= EPD_HEIGHT) continue;
+        int c0 = py, c1 = py + h - 1;
+        if (c0 < 0) c0 = 0;
+        if (c1 >= EPD_WIDTH) c1 = EPD_WIDTH - 1;
+        if (c0 > c1) continue;
+        uint8_t *row = fb + (size_t)by * (EPD_WIDTH / 2);
+        int c = c0, i = c0 - py;
+        if (c & 1) { row[c / 2] = (uint8_t)((row[c / 2] & 0x0F) | (pat[i] << 4)); c++; i++; }
+        while (c + 1 <= c1) { row[c / 2] = (uint8_t)(pat[i] | (pat[i + 1] << 4)); c += 2; i += 2; }
+        if (c <= c1) row[c / 2] = (uint8_t)((row[c / 2] & 0xF0) | pat[i]);
+      }
+      return;
+    }
+    /* 其它旋转/无原生缓冲：退回逐行黑色游程填充 */
+    for (int dy = 0; dy < h; dy++)
+    {
+      int sy = dy * slot.th / h;
+      if (sy >= slot.th) sy = slot.th - 1;
+      const uint8_t *bay = kBayer8[(py + dy) & 7];
+      int run0 = -1;
+      for (int dx = 0; dx <= w; dx++)
+      {
+        bool on = false;
+        if (dx < w)
+        {
+          int sx = dx * slot.tw / w;
+          if (sx >= slot.tw) sx = slot.tw - 1;
+          uint8_t byte = slot.thumb[sy * bw + sx / 2];
+          int v = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
+          on = (v * 4) > bay[(px + dx) & 7];
+        }
+        if (on && run0 < 0) run0 = dx;
+        else if (!on && run0 >= 0) { r->fill_rect(px + run0, py + dy, dx - run0, 1, 0); run0 = -1; }
+      }
+    }
+  }
+
   bool extract(int idx, CoverSlot &slot)
   {
     slot.tried = true;
@@ -284,7 +346,7 @@ static void cover_worker(void *param)
       s_slots[idx].tried = true;
       s_slots[idx].ok = false;
     }
-    ui_request_redraw = 1;
+    ui_request_redraw = 2;   /* 2 = 封面就绪：只在主页/书架时需要重绘 */
   }
 }
 
@@ -327,21 +389,7 @@ bool ui_cover_blit_fit_cached(Renderer *r, int book_index, int x, int y,
   if (out_w) *out_w = w;
   if (out_h) *out_h = h;
 
-  const int bw = (slot.tw + 1) / 2;
-  for (int dy = 0; dy < h; dy++)
-  {
-    int sy = dy * slot.th / h;
-    if (sy >= slot.th) sy = slot.th - 1;
-    for (int dx = 0; dx < w; dx++)
-    {
-      int sx = dx * slot.tw / w;
-      if (sx >= slot.tw) sx = slot.tw - 1;
-      uint8_t byte = slot.thumb[sy * bw + sx / 2];
-      int v = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
-      bool on = (v * 4) > kBayer8[(py + dy) & 7][(px + dx) & 7];
-      r->draw_pixel(px + dx, py + dy, on ? 255 : 0);
-    }
-  }
+  blit_dither(r, slot, px, py, w, h);
   return true;
 }
 
@@ -390,20 +438,6 @@ bool ui_cover_blit_fit(Renderer *r, int book_index, int x, int y,
   if (out_w) *out_w = w;
   if (out_h) *out_h = h;
 
-  const int bw = (slot.tw + 1) / 2;
-  for (int dy = 0; dy < h; dy++)
-  {
-    int sy = dy * slot.th / h;
-    if (sy >= slot.th) sy = slot.th - 1;
-    for (int dx = 0; dx < w; dx++)
-    {
-      int sx = dx * slot.tw / w;
-      if (sx >= slot.tw) sx = slot.tw - 1;
-      uint8_t byte = slot.thumb[sy * bw + sx / 2];
-      int v = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
-      bool on = (v * 4) > kBayer8[(py + dy) & 7][(px + dx) & 7];
-      r->draw_pixel(px + dx, py + dy, on ? 255 : 0);
-    }
-  }
+  blit_dither(r, slot, px, py, w, h);
   return true;
 }

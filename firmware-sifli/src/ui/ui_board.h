@@ -33,6 +33,7 @@ void ui_board_frontlight_resume(void);
 void ui_board_epd_request_full(void);     /* GC16 全刷（清残影，会闪） */
 void ui_board_epd_request_gl16(void);     /* GL16 灰阶差分（不闪） */
 void ui_board_epd_request_partial(void);  /* 快速局刷（纯黑白） */
+void ui_board_epd_request_reinforce(void); /* 隐形全刷：清残影但不黑屏 */
 /* 空闲下电（唤醒刷新时重新上电） */
 void ui_board_epd_power_down(void);
 /* 全刷周期 → 驱动局刷计数：N>0 每 N 次局刷插一次全刷；0 每次全刷；-1 极速黑白 */

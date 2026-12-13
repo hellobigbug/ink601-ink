@@ -28,8 +28,8 @@
  *========================================================================*/
 
 #define FT_BUF_LO_SIZE    (128 * 1024)    /* 预读低区 */
-#define FT_SLOT_SIZE        (4 * 1024)     /* 4KB：大字体随机字形访问更划算 */
-#define FT_SLOT_COUNT      32              /* 32 槽 ×4KB（+128KB 低区）来自 PSRAM */
+#define FT_SLOT_SIZE        (512)           /* 一个扇区：随机取字时每次 miss 只读 512B(~2ms) 而不是 4KB(~16ms) */
+#define FT_SLOT_COUNT     128              /* 128 槽 ×512B（+128KB 低区）来自 PSRAM */
 
 typedef struct {
     long     start;                /* 缓冲的文件起始偏移，-1 = 空槽 */
@@ -46,6 +46,10 @@ typedef struct {
     /* 低区：文件头部固定预读 */
     uint8_t    buf_lo[FT_BUF_LO_SIZE];
     int        buf_lo_valid;
+
+    /* 索引表整表镜像（loca/hmtx/cmap）：查每个字都要随机访问这几张表，
+     * 整表读进 PSRAM 后，取一个新字只剩读 glyf 一次。 */
+    struct { long start, len; uint8_t *buf; } shadow[3];
 
     /* 高区：LRU 多槽 */
     FtBufSlot  slots[FT_SLOT_COUNT];
@@ -109,10 +113,37 @@ struct dfs_fd* ft_fopen(const char* name, const char* mode)
     f->buf_lo_valid = read(fd, f->buf_lo, lo_to_read);
     if (f->buf_lo_valid < 0) f->buf_lo_valid = 0;
 
-    rt_kprintf("[ft_io] Opened: size=%ld, preloaded=%d, slots=%dx%dKB\n",
-               f->file_size, f->buf_lo_valid,
-               FT_SLOT_COUNT, FT_SLOT_SIZE / 1024);
-
+    /* 解析 sfnt 表目录，把 loca / hmtx / cmap 整表读入 PSRAM（合计上限 2MB） */
+    {
+        static const char want[3][4] = {{'l','o','c','a'}, {'h','m','t','x'}, {'c','m','a','p'}};
+        long budget = 2L * 1024 * 1024;
+        for (int t = 0; t < 3; t++) { f->shadow[t].start = -1; f->shadow[t].len = 0; f->shadow[t].buf = NULL; }
+        if (f->buf_lo_valid >= 12)
+        {
+            int ntab = (f->buf_lo[4] << 8) | f->buf_lo[5];
+            for (int t = 0; t < 3; t++)
+            {
+                for (int i = 0; i < ntab; i++)
+                {
+                    int e = 12 + i * 16;
+                    if (e + 16 > f->buf_lo_valid) break;
+                    if (memcmp(f->buf_lo + e, want[t], 4) != 0) continue;
+                    long off = ((long)f->buf_lo[e + 8] << 24) | ((long)f->buf_lo[e + 9] << 16) | ((long)f->buf_lo[e + 10] << 8) | f->buf_lo[e + 11];
+                    long len = ((long)f->buf_lo[e + 12] << 24) | ((long)f->buf_lo[e + 13] << 16) | ((long)f->buf_lo[e + 14] << 8) | f->buf_lo[e + 15];
+                    if (len <= 0 || len > budget || off + len > f->file_size) break;
+                    uint8_t *b = (uint8_t *)epub_mem_malloc((size_t)len);
+                    if (!b) break;
+                    if (lseek(fd, off, SEEK_SET) < 0 || read(fd, b, len) != len) { epub_mem_free(b); break; }
+                    f->shadow[t].start = off; f->shadow[t].len = len; f->shadow[t].buf = b;
+                    budget -= len;
+                    break;
+                }
+            }
+        }
+        rt_kprintf("[ft_io] Opened: size=%ld, preloaded=%d, slots=%dx%dKB, shadow=%ldK\n",
+                   f->file_size, f->buf_lo_valid, FT_SLOT_COUNT, FT_SLOT_SIZE / 1024,
+                   (f->shadow[0].len + f->shadow[1].len + f->shadow[2].len) / 1024);
+    }
     return (struct dfs_fd *)f;
 }
 
@@ -121,6 +152,8 @@ int ft_fclose(struct dfs_fd* fp)
     if (!fp) return -1;
     ft_file_t *f = (ft_file_t *)fp;
     close(f->fd);
+    for (int i = 0; i < 3; i++)
+        if (f->shadow[i].buf) epub_mem_free(f->shadow[i].buf);
     epub_mem_free(f);
     return 0;
 }
@@ -222,6 +255,25 @@ size_t ft_fread(void* ptr, size_t size, size_t nitems, struct dfs_fd* fp)
     while (done < total) {
         size_t remain = total - done;
         long   pos    = f->file_pos;
+        int shadow_hit = 0;
+
+        /* ---- 优先级 0: 索引表镜像命中（无 I/O） ---- */
+        for (int i = 0; i < 3; i++)
+        {
+            if (f->shadow[i].buf && pos >= f->shadow[i].start &&
+                pos < f->shadow[i].start + f->shadow[i].len)
+            {
+                int soff = (int)(pos - f->shadow[i].start);
+                int avail = (int)(f->shadow[i].len - soff);
+                int to_copy = (int)remain < avail ? (int)remain : avail;
+                memcpy(dst + done, f->shadow[i].buf + soff, to_copy);
+                done += to_copy;
+                f->file_pos += to_copy;
+                shadow_hit = 1;
+                break;
+            }
+        }
+        if (shadow_hit) continue;
 
         /* ---- 优先级 1: 低区缓冲命中 ---- */
         if (pos >= 0 && pos < f->buf_lo_valid) {

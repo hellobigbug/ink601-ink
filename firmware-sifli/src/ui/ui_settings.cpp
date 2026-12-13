@@ -8,7 +8,7 @@
 #define UI_CFG_PATH "/ui.cfg"
 #define UI_CFG_BUF  1024
 
-static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, "/sdcard/Documents"};
+static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, 0, "/sdcard/Documents"};
 static char s_cfg_buf[UI_CFG_BUF];
 
 UiSettingsData &ui_settings(void)
@@ -48,6 +48,10 @@ void ui_settings_load(void)
       if (!strcmp(key, "shelf_path")) {
         strncpy(s_settings.shelf_path, eq + 1, sizeof(s_settings.shelf_path) - 1);
         s_settings.shelf_path[sizeof(s_settings.shelf_path) - 1] = '\0';
+        /* 行尾可能带 \r 等杂散字符（曾导致书架目录失效、扫描结果为空） */
+        for (int i = (int)strlen(s_settings.shelf_path) - 1;
+             i >= 0 && (unsigned char)s_settings.shelf_path[i] <= ' '; i--)
+          s_settings.shelf_path[i] = '\0';
       }
       else if (!strcmp(key, "timeout_min")) s_settings.timeout_min = val;
       else if (!strcmp(key, "bt_enabled")) s_settings.bt_enabled = val ? 1 : 0;
@@ -61,6 +65,8 @@ void ui_settings_load(void)
       else if (!strcmp(key, "turn_sec")) s_settings.turn_sec = val;
       else if (!strcmp(key, "lock_style")) s_settings.lock_style = val;
       else if (!strcmp(key, "shelf_list")) s_settings.shelf_list = val ? 1 : 0;
+      else if (!strcmp(key, "ui_gray_aa")) s_settings.ui_gray_aa = val ? 1 : 0;
+      else if (!strcmp(key, "official_refresh")) s_settings.official_refresh = val ? 1 : 0;
     }
     line = nl ? nl + 1 : NULL;
   }
@@ -70,6 +76,8 @@ void ui_settings_load(void)
   if (s_settings.warm < 0) s_settings.warm = 0;
   if (s_settings.warm > 100) s_settings.warm = 100;
   if (s_settings.timeout_min < 0) s_settings.timeout_min = 0;
+  if (!s_settings.shelf_path[0])
+    strncpy(s_settings.shelf_path, "/sdcard/Documents", sizeof(s_settings.shelf_path) - 1);
 }
 
 void ui_settings_save(void)
@@ -79,6 +87,7 @@ void ui_settings_save(void)
                         "timeout_min=%d\nbt_enabled=%d\ncold=%d\nwarm=%d\n"
                         "pct_badge=%d\nbatt_pct=%d\nsound=%d\ndouble_unlock=%d\n"
                         "auto_turn=%d\nturn_sec=%d\nlock_style=%d\nshelf_list=%d\n"
+                        "ui_gray_aa=%d\nofficial_refresh=%d\n"
                         "shelf_path=%s\n",
                         s_settings.timeout_min,
                         s_settings.bt_enabled,
@@ -92,6 +101,8 @@ void ui_settings_save(void)
                         s_settings.turn_sec,
                         s_settings.lock_style,
                         s_settings.shelf_list,
+                        s_settings.ui_gray_aa,
+                        s_settings.official_refresh ? 1 : 0,
                         s_settings.shelf_path);
   int fd = open(UI_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
   if (fd < 0)

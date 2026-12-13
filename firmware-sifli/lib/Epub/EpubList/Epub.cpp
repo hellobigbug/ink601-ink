@@ -126,11 +126,16 @@ bool Epub::parse_content_opf(ZipFile &zip, std::string &content_opf_file)
     {
       m_cover_image_item = href;
     }
-    // grab the ncx file
-    if (item_id == "ncx")
-    {
+    // 目录文件：按媒体类型找（很多书的 id 并不叫 ncx），兼容旧写法
+    const char *media_type = item->Attribute("media-type");
+    const char *props = item->Attribute("properties");
+    if (media_type && strcmp(media_type, "application/x-dtbncx+xml") == 0)
       m_toc_ncx_item = href;
-    }
+    else if (item_id == "ncx" && m_toc_ncx_item.empty())
+      m_toc_ncx_item = href;
+    // EPUB3 导航文档
+    if (props && strstr(props, "nav"))
+      m_nav_item = href;
     items[item_id] = href;
     item = item->NextSiblingElement("item");
   }
@@ -155,15 +160,110 @@ bool Epub::parse_content_opf(ZipFile &zip, std::string &content_opf_file)
   return true;
 }
 
+namespace
+{
+void toc_push_trimmed(std::vector<EpubTocEntry> &toc, std::string &title,
+                      const std::string &href, const std::string &anchor, int level);
+std::string toc_trim(const char *s)
+{
+  if (!s) return std::string();
+  const char *p = s;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+  std::string r = p;
+  while (!r.empty() && (r.back() == ' ' || r.back() == '\t' || r.back() == '\r' || r.back() == '\n'))
+    r.pop_back();
+  return r;
+}
+
+/* 去掉链接里的 #锚点（章内定位暂不支持），返回文件部分 */
+std::string toc_href_file(const char *src, std::string &anchor)
+{
+  std::string h = src ? src : "";
+  size_t pos = h.find('#');
+  if (pos != std::string::npos)
+  {
+    anchor = h.substr(pos + 1);
+    h = h.substr(0, pos);
+  }
+  return h;
+}
+
+/* 收集一个元素下的全部文字（标题可能被 span 等标签拆开） */
+void toc_collect_text(tinyxml2::XMLElement *el, std::string &out)
+{
+  if (!el) return;
+  for (auto node = el->FirstChild(); node; node = node->NextSibling())
+  {
+    auto t = node->ToText();
+    if (t && t->Value()) out += t->Value();
+    auto e = node->ToElement();
+    if (e) toc_collect_text(e, out);
+  }
+}
+
+/* NCX：navPoint 可以嵌套（卷 -> 章 -> 节），逐层读取并记录层级 */
+void toc_walk_navpoint(tinyxml2::XMLElement *np, int level, const std::string &base,
+                       std::vector<EpubTocEntry> &toc)
+{
+  for (; np; np = np->NextSiblingElement("navPoint"))
+  {
+    std::string title;
+    auto label = np->FirstChildElement("navLabel");
+    if (label)
+    {
+      auto text = label->FirstChildElement("text");
+      if (text) toc_collect_text(text, title);
+    }
+    std::string href, anchor;
+    auto content = np->FirstChildElement("content");
+    if (content) href = toc_href_file(content->Attribute("src"), anchor);
+    toc_push_trimmed(toc, title, base + href, anchor, level);
+    if (level < 8)
+    {
+      auto child = np->FirstChildElement("navPoint");
+      if (child) toc_walk_navpoint(child, level + 1, base, toc);
+    }
+  }
+}
+
+void toc_push_trimmed(std::vector<EpubTocEntry> &toc, std::string &title, const std::string &href,
+                      const std::string &anchor, int level)
+{
+  title = toc_trim(title.c_str());
+  if (title.empty()) title = "(未命名)";
+  toc.push_back(EpubTocEntry(title, href, anchor, level));
+}
+
+/* EPUB3 导航文档：<nav epub:type="toc"> 里的嵌套 <ol>/<li>/<a> */
+void toc_walk_ol(tinyxml2::XMLElement *ol, int level, const std::string &base,
+                 std::vector<EpubTocEntry> &toc)
+{
+  for (auto li = ol->FirstChildElement("li"); li; li = li->NextSiblingElement("li"))
+  {
+    auto a = li->FirstChildElement("a");
+    if (a)
+    {
+      std::string title, anchor;
+      toc_collect_text(a, title);
+      std::string href = toc_href_file(a->Attribute("href"), anchor);
+      toc_push_trimmed(toc, title, base + href, anchor, level);
+    }
+    if (level < 8)
+    {
+      auto child = li->FirstChildElement("ol");
+      if (child) toc_walk_ol(child, level + 1, base, toc);
+    }
+  }
+}
+}
+
 bool Epub::parse_toc_ncx_file(ZipFile &zip)
 {
   // the ncx file should have been specified in the content.opf file
   if (m_toc_ncx_item.empty())
   {
-    ulog_e(TAG, "No ncx file specified");
     return false;
   }
-  ulog_i(TAG, "toc path: %s\n", m_toc_ncx_item.c_str());
 
   char *ncx_data = (char *)zip.read_file_to_memory(m_toc_ncx_item.c_str());
   if (!ncx_data)
@@ -171,7 +271,6 @@ bool Epub::parse_toc_ncx_file(ZipFile &zip)
     ulog_e(TAG, "Could not find %s", m_toc_ncx_item.c_str());
     return false;
   }
-  // Parse the Toc contents
   tinyxml2::XMLDocument doc;
   auto result = doc.Parse(ncx_data);
   epub_mem_free(ncx_data);
@@ -181,43 +280,42 @@ bool Epub::parse_toc_ncx_file(ZipFile &zip)
     return false;
   }
   auto ncx = doc.FirstChildElement("ncx");
-  if (!ncx)
-  {
-    ulog_e(TAG, "Could not find first child ncx in toc");
-    return false;
-  }
-
+  if (!ncx) return false;
   auto navMap = ncx->FirstChildElement("navMap");
-  if (!navMap)
+  if (!navMap) return false;
+
+  /* 链接相对于 OPF 所在目录 */
+  toc_walk_navpoint(navMap->FirstChildElement("navPoint"), 0, m_base_path, m_toc);
+  ulog_i(TAG, "toc(ncx): %d entries", (int)m_toc.size());
+  return !m_toc.empty();
+}
+
+bool Epub::parse_toc_nav_file(ZipFile &zip)
+{
+  if (m_nav_item.empty()) return false;
+
+  char *data = (char *)zip.read_file_to_memory(m_nav_item.c_str());
+  if (!data) return false;
+  tinyxml2::XMLDocument doc;
+  auto result = doc.Parse(data);
+  epub_mem_free(data);
+  if (result != tinyxml2::XML_SUCCESS) return false;
+
+  /* 找到目录用的那个 nav：epub:type="toc"，找不到就用第一个带 <ol> 的 nav */
+  tinyxml2::XMLElement *toc_nav = nullptr;
+  for (auto nav = doc.FirstChildElement("nav"); nav; nav = nav->NextSiblingElement("nav"))
   {
-    ulog_e(TAG, "Could not find navMap child in ncx");
-    return false;
+    const char *t = nav->Attribute("epub:type");
+    if (t && strstr(t, "toc")) { toc_nav = nav; break; }
+    if (!toc_nav && nav->FirstChildElement("ol")) toc_nav = nav;
   }
+  auto ol = toc_nav ? toc_nav->FirstChildElement("ol") : nullptr;
+  if (!ol) return false;
 
-  auto navPoint = navMap->FirstChildElement("navPoint");
-
-  // Fills toc_index map
-  while (navPoint)
-  {
-    // navPoint has also an id & playOrder element: navPoint->Attribute("id");
-    auto navLabel = navPoint->FirstChildElement("navLabel")->FirstChildElement("text")->FirstChild();
-    std::string title = navLabel->Value();
-    auto content = navPoint->FirstChildElement("content");
-    std::string href = m_base_path + content->Attribute("src");
-    // split the href on the # to get the href and the anchor
-    size_t pos = href.find('#');
-    std::string anchor = "";
-
-    if (pos != std::string::npos)
-    {
-      anchor = href.substr(pos + 1);
-      href = href.substr(0, pos);
-    }
-    m_toc.push_back(EpubTocEntry(title, href, anchor, 0));
-    // ulog_i(TAG, "%s -> %s#%s", title.c_str(), href.c_str(), anchor.c_str());
-    navPoint = navPoint->NextSiblingElement("navPoint");
-  }
-  return true;
+  const std::string base = m_nav_item.substr(0, m_nav_item.find_last_of('/') + 1);
+  toc_walk_ol(ol, 0, base, m_toc);
+  ulog_i(TAG, "toc(nav): %d entries", (int)m_toc.size());
+  return !m_toc.empty();
 }
 
 Epub::Epub(const std::string &path) : m_path(path)
@@ -253,6 +351,10 @@ bool Epub::load()
   if (!parse_toc_ncx_file(zip))
   {
     m_toc.clear();
+    parse_toc_nav_file(zip);
+  }
+  if (m_toc.empty())
+  {
     LOG_W(TAG, "TOC unavailable, continue without TOC: %s", m_path.c_str());
   }
   return true;
@@ -313,11 +415,18 @@ std::string normalise_path(const std::string &path)
   return result;
 }
 
+Epub::~Epub()
+{
+  delete (ZipFile *)m_zip;
+}
+
 uint8_t *Epub::get_item_contents(const std::string &item_href, size_t *size)
 {
-  ZipFile zip(m_path.c_str());
+  /* 复用同一个 ZipFile：压缩包目录只在第一次读正文时解析一次 */
+  if (!m_zip) m_zip = new ZipFile(m_path.c_str());
+  ZipFile *zip = (ZipFile *)m_zip;
   std::string path = normalise_path(item_href);
-  auto content = zip.read_file_to_memory(path.c_str(), size);
+  auto content = zip->read_file_to_memory(path.c_str(), size);
   if (!content)
   {
     ulog_e(TAG, "Failed to read item %s", path.c_str());
@@ -375,7 +484,7 @@ int Epub::get_spine_index_for_toc_index(int toc_index)
   // so we can find the spine index by looking for the href
   for (int i = 0; i < m_spine.size(); i++)
   {
-    if (m_spine[i].second == m_toc[toc_index].href)
+    if (normalise_path(m_spine[i].second) == normalise_path(m_toc[toc_index].href))
     {
       return i;
     }

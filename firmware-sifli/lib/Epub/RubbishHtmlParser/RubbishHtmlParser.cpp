@@ -252,6 +252,65 @@ void RubbishHtmlParser::layout_one_block(Block *block)
 /*==========================================================================
  * layout
  *========================================================================*/
+bool RubbishHtmlParser::page_has_image(int page_index)
+{
+    rt_mutex_take(m_pages_mutex, RT_WAITING_FOREVER);
+    bool has = false;
+    if (page_index >= 0 && page_index < (int)pages.size())
+    {
+        for (auto elem : pages[page_index]->elements)
+        {
+            if (dynamic_cast<PageImage *>(elem)) { has = true; break; }
+        }
+    }
+    rt_mutex_release(m_pages_mutex);
+    return has;
+}
+
+bool RubbishHtmlParser::page_is_blank(int page_index)
+{
+    rt_mutex_take(m_pages_mutex, RT_WAITING_FOREVER);
+    bool blank = true;
+    if (page_index < 0 || page_index >= (int)pages.size())
+    {
+        blank = false;
+    }
+    else
+    {
+        for (auto elem : pages[page_index]->elements)
+        {
+            if (dynamic_cast<PageImage *>(elem))
+            {
+                if (reading_settings_get_book_images()) { blank = false; break; }
+                continue;   /* 书内图片已关闭：图片不会被画出来 */
+            }
+            PageLine *line = dynamic_cast<PageLine *>(elem);
+            if (!line) continue;
+            if (line->line_break_index < 0 ||
+                line->line_break_index >= (int)line->block->line_breaks.size()) continue;
+            const line_desc_type &desc = line->block->line_breaks[line->line_break_index];
+            /* 按 Unicode 码点判断：普通空白、全角空格、不间断空格、零宽字符都算空白 */
+            for (const char *p = desc.words_start; p && p < desc.words_end && blank; )
+            {
+                uint32_t cp = *p++ & 0xFF;
+                int extra = 0;
+                if ((cp & 0xE0) == 0xC0) { extra = 1; cp &= 0x1F; }
+                else if ((cp & 0xF0) == 0xE0) { extra = 2; cp &= 0x0F; }
+                else if ((cp & 0xF8) == 0xF0) { extra = 3; cp &= 0x07; }
+                for (int k = 0; k < extra && p < desc.words_end; k++)
+                    cp = (cp << 6) | (*p++ & 0x3F);
+                bool ws = cp <= 0x20 || (cp >= 0x80 && cp <= 0xA0) || cp == 0x3000 ||
+                         (cp >= 0x2000 && cp <= 0x200F) || cp == 0x2060 || cp == 0xFEFF ||
+                         cp == 0x180E || cp == 0x3164;
+                if (!ws) blank = false;
+            }
+            if (!blank) break;
+        }
+    }
+    rt_mutex_release(m_pages_mutex);
+    return blank;
+}
+
 void RubbishHtmlParser::layout(Renderer *renderer, Epub *epub, int target_pages)
 {
     m_layout_renderer = renderer;

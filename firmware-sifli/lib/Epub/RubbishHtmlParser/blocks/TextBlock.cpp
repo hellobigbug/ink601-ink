@@ -178,6 +178,13 @@ void TextBlock::layout(Renderer *renderer, Epub *epub, int max_width)
         indent_width = 0;
     }
 
+    if (spans.size() > 1)
+    {
+        ulog_i(TAG, "block spans=%d", (int)spans.size());
+        for (size_t si = 0; si < spans.size() && si < 8; si++)
+            ulog_i(TAG, "  span[%d] len=%u head=%-.24s", (int)si, span_attr[si] >> 8, spans[si]);
+    }
+
     for (int i = 0; i < spans.size(); i++)
     {
         uint32_t span_length = span_attr[i] >> 8;
@@ -225,7 +232,9 @@ void TextBlock::layout(Renderer *renderer, Epub *epub, int max_width)
             desc.words_styles = span_style;
 
             bool need_spare = (style == JUSTIFIED && p_end != p_span_end);
+            /* 行尾标点悬挂时 width 会略超版心，不能再拉开字距 */
             desc.spare_width = need_spare ? (current_max_width - width) : 0;
+            if (desc.spare_width < 0) desc.spare_width = 0;
 
             line_breaks.push_back(desc);
 

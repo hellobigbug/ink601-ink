@@ -15,7 +15,9 @@ struct UiSettingsData
   int turn_sec;      // 翻页间隔（秒）
   int lock_style;    // 0 票根 1 书封 2 拼贴 3 纯色
   int shelf_list;    // 书架列表视图（0 封面网格 1 列表）
+  int ui_gray_aa;        // 界面灰阶抗锯齿（1=开：更细腻但每次刷新慢一倍以上）
   char shelf_path[96];  // 书架扫描目录（用户指定）
+  int official_refresh; // 1 = 所有刷新一律用官方波形（含阅读翻页，不用极速黑白）
 };
 
 void ui_settings_load(void);

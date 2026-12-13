@@ -6,6 +6,8 @@
 #include "boards/controls/TouchControls.h"
 #include "ui_board.h"
 #include "font_ft.h"
+#include "kk_ui.h"
+#include "ui_settings.h"
 
 UiApp::UiApp(Renderer *renderer)
     : m_renderer(renderer), m_touch_controls(nullptr), m_depth(0),
@@ -182,6 +184,7 @@ void UiApp::tick(bool flush)
 {
   applyPendingPops();
 
+  if (ui_freeze) return;   /* 导出帧缓冲期间不重绘，保留脏标记 */
   if (!m_dirty || !m_renderer)
   {
     return;
@@ -198,15 +201,22 @@ void UiApp::tick(bool flush)
     }
   }
   const rt_tick_t t_draw0 = rt_tick_get();
+  /* 快速局刷只驱动纯黑白：快速页一律用纯黑白绘制（灰字/灰图标在局刷下不会更新）。
+   * 用户在“个性化 → 界面灰阶抗锯齿”里开启后，改走 GL16 保留灰阶，但每次刷新慢一倍以上。 */
+  const bool fast_top = top() && top()->fastRefresh();
+  const bool ui_aa = ui_settings().ui_gray_aa != 0;
+  Kk::set_bw(fast_top && !ui_aa);
   /* 字号/字重按栈顶页面切换（仅在变化时清字形缓存）：UI 固定 28，阅读页随用户设置。
    * 这修复了全局单例字号被阅读设置污染、返回书架后标题仍是大字号的问题。 */
   epd_font_ft_set_size(top() ? top()->uiFontSize() : 28);
   epd_font_ft_set_line_spacing(top() ? top()->uiLineSpacing() : 1.0f);
   epd_font_ft_set_bold(top() ? top()->fontBold() : 2);
+  epd_font_ft_fg_drawing(1);
   for (int i = start; i < m_depth; i++)
   {
     m_stack[i]->draw(*this, m_renderer);
   }
+  epd_font_ft_fg_drawing(0);
   const rt_tick_t t_draw1 = rt_tick_get();
 
   m_dirty = false;
@@ -230,26 +240,36 @@ void UiApp::tick(bool flush)
     m_gray_pending = false;
     ui_board_epd_request_gl16();
   }
-  else if (top() && top()->fastRefresh())
+  else if (m_reinforce_once)
   {
-    // 纯黑白 UI 走 12 帧快速局刷（约 2x 速度）；每 12 次插一次 GC16 清残影
-    if (++m_fast_count >= 12)
+    m_reinforce_once = false;
+    m_gray_pending = false;
+    ui_board_epd_request_reinforce();
+    m_fast_count = 0;
+  }
+  else if (fast_top && ui_aa)
+  {
+    m_gray_pending = false;
+    ui_board_epd_request_gl16();
+  }
+  else if (fast_top)
+  {
+    // 纯黑白 UI 走 12 帧快速局刷（约 2x 速度）；每 8 次插一次 GC16 清残影
+    if (++m_fast_count >= 16)
     {
       m_fast_count = 0;
       m_gray_pending = false;
-      ui_board_epd_request_full();
-      rt_kprintf("ui: GC16 cycle\n");
+      ui_board_epd_request_reinforce();   /* 隐形全刷：清残影但不黑屏 */
     }
     else
     {
       ui_board_epd_request_partial();
-      /* 局刷只驱动黑白：欠一次 GL16 润色，把字体抗锯齿的 16 级灰驱到面板。
-       * 由主循环在用户停止操作约 450ms 后调用 grayPolish() 补刷。 */
-      m_gray_pending = true;
+      m_gray_pending = false;
     }
   }
   m_renderer->flush_display();
   ui_backlight_reassert();
+  m_last_tick = rt_tick_get();
   const rt_tick_t t_end = rt_tick_get();
   if (t_draw1 - t_draw0 > 40 || t_end - t_draw1 > 40)
   {
@@ -257,6 +277,15 @@ void UiApp::tick(bool flush)
                (int)(t_draw1 - t_draw0), (int)(t_end - t_draw1), m_depth,
                epd_font_ft_cache_count());
   }
+}
+
+/* 局刷会累积残影：界面停顿 6 秒且期间做过 6 次以上刷新时，自动做一次隐形全刷 */
+void UiApp::idleClean()
+{
+  if (m_dirty || m_fast_count < 6) return;
+  if (rt_tick_get() - m_last_tick < rt_tick_from_millisecond(6000)) return;
+  m_reinforce_once = true;
+  m_dirty = true;
 }
 
 bool UiApp::beginDrag(int x, int y)

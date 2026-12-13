@@ -14,6 +14,7 @@ extern "C"
   void epd_display_request_full(void);
   void epd_display_request_gl16(void);
   void epd_display_request_partial(void);
+  void epd_display_request_reinforce(void);
   void epd_display_power_down(void);
   void set_part_disp_times(int val);
 }
@@ -58,6 +59,7 @@ extern "C"
   void ui_board_epd_request_full(void)    { epd_display_request_full(); }
   void ui_board_epd_request_gl16(void)    { epd_display_request_gl16(); }
   void ui_board_epd_request_partial(void) { epd_display_request_partial(); }
+  void ui_board_epd_request_reinforce(void) { epd_display_request_reinforce(); }
   void ui_board_epd_power_down(void)      { epd_display_power_down(); }
 
   void ui_board_epd_set_full_refresh_period(int period)

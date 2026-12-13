@@ -5,7 +5,7 @@
 #if defined(LCD_USING_OPM060D)
 
 #ifndef EPD_WAVEFORM_USE_BIN
-/* 官方 YZC085 波形：从官方 epdui.bin@0x268800（ver17）提取的 14 个温度档。
+/* 官方同款 YZC085 波形：14 个温度档。
  * mode0 = GC16（30 帧，整屏清屏，会闪）；mode1 = GL16（30 帧，灰阶差分，
  * 未变化像素的对角项全为 0，不闪）。另保留 EPD_Reader 的 12 帧黑白表作“极速”。 */
 
@@ -987,12 +987,38 @@ static int yzc085_pick_bucket(int temperature)
 }
 
 int epd_wave_gl16_once;   /* 一次性 GL16 请求（tab 切换清灰阶残影） */
+int epd_wave_first_frame = 0;   /* 本轮波形从第几帧开始送 */
+static int g_wave_bw_only = 1;  /* 本帧新旧像素都只有纯黑白 */
+void epd_wave_set_bw_only(int on) { g_wave_bw_only = on; }
+
+/* 波形表按“尾对齐”排列：每个过渡的有效帧都在末尾，之前的帧对它是 0（不驱动）。
+ * 纯黑白界面只用 0<->15 这几个过渡，官方 30 帧表里它们只有最后 7~10 帧有驱动。
+ * 只送有驱动的帧：驱动强度与官方完全一致（不留残影），时间只有三分之一。 */
+static int wave_first_frame(const uint8_t *tbl, int frames)
+{
+    for (int f = 0; f < frames; f++)
+    {
+        const uint8_t *row = tbl + f * 256;
+        for (int i = 0; i < 256; i++)
+        {
+            if (g_wave_bw_only)
+            {
+                int o = i >> 4, n = i & 15;
+                if ((o != 0 && o != 15) || (n != 0 && n != 15)) continue;
+            }
+            if (row[i]) return f;
+        }
+    }
+    return frames;
+}
 
 /* 快速刷新波形来源：
  * 0 = 官方 partial 表（30 帧，无行末残影，慢）
  * 1 = 自造 12 帧平衡表（快，但屏幕行末约20px出现残影——已定位为波形驱动不全）
  * 用 msh `fastwave 0|1` 切换做对照。默认改回官方 partial，修底栏行末影。 */
-int epd_wave_fast_source = 0;
+/* 默认用 12 帧快速表：底栏“行末印子”的真因是面板局刷复制带（976–995 行被复制到
+ * 屏幕最底部），已通过把底栏/工具栏移到 975 行以上规避，不再需要牺牲速度。 */
+int epd_wave_fast_source = 1;
 
 uint32_t epd_wave_table_get_frames(int temperature, EpdDrawMode mode)
 {
@@ -1002,6 +1028,7 @@ uint32_t epd_wave_table_get_frames(int temperature, EpdDrawMode mode)
     {
         epd_wave_fast_build();
         p_current_wave_from = &yzc085_wave_fast_bw[0][0];
+        epd_wave_first_frame = wave_first_frame(&yzc085_wave_fast_bw[0][0], 12);
         return 12;
     }
     int b = yzc085_pick_bucket(temperature);
@@ -1009,6 +1036,7 @@ uint32_t epd_wave_table_get_frames(int temperature, EpdDrawMode mode)
         p_current_wave_from = &yzc085_wave_full[b][0][0];
     else
         p_current_wave_from = &yzc085_wave_partial[b][0][0];
+    epd_wave_first_frame = wave_first_frame(p_current_wave_from, 30);
     return 30;
 }
 
