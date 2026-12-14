@@ -21,9 +21,35 @@ typedef struct {
 
 class RubbishHtmlParser : public tinyxml2::XMLVisitor
 {
+public:
+  /* 极简 CSS 子集：只支持 tag / .class / #id 选择器，
+   * 属性支持 text-align / text-indent / margin-top / margin-bottom /
+   * font-weight / font-style。 */
+  struct CssProps {
+    int align = -1;          /* BLOCK_STYLE，-1 未设置 */
+    int indent_px = -1;
+    int indent_em_x10 = -1;
+    int margin_top = -1;
+    int margin_bottom = -1;
+    int bold = -1;           /* 1/0/-1 */
+    int italic = -1;
+  };
+  struct CssRule {
+    std::string sel;
+    CssProps props;
+  };
+
 private:
   bool is_bold = false;
   bool is_italic = false;
+  bool m_pending_break = false;   /* 上一个 <br> 待生效：下一段文字另起一行 */
+
+  std::vector<CssRule> m_css_rules;
+  Epub *m_css_epub = nullptr;   /* 用于加载外链样式表 */
+  void parse_css(const char *html, int length);
+  void parse_css_rules(const char *s, const char *e);
+  void load_linked_css(const char *html, int length);
+  void apply_css(TextBlock *tb, const tinyxml2::XMLElement &element);
 
   std::list<Block *> blocks;
   TextBlock *currentTextBlock = nullptr;
@@ -49,7 +75,8 @@ private:
   void layout_one_block(Block *block);
 
 public:
-  RubbishHtmlParser(const char *html, int length, const std::string &base_path);
+  RubbishHtmlParser(const char *html, int length, const std::string &base_path,
+                    Epub *epub = nullptr);
   ~RubbishHtmlParser();
 
   bool VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute);

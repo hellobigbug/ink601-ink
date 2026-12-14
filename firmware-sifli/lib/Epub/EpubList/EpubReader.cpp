@@ -233,7 +233,7 @@ void EpubReader::parse_and_layout_current_section()
       std::string base_path = item.substr(0, item.find_last_of('/') + 1);
       char *html = reinterpret_cast<char *>(epub->get_item_contents(item));
       ulog_d(TAG, "After read html: %d", heap_free_size());
-      parser = new RubbishHtmlParser(html, strlen(html), base_path);
+      parser = new RubbishHtmlParser(html, strlen(html), base_path, epub);
 
       // 启动后台线程扫字填缓存
       epd_font_ft_preheat_async(html);
@@ -321,7 +321,7 @@ void EpubReader::prefetch_thread_func()
     char *html = reinterpret_cast<char *>(epub->get_item_contents(item));
     if (html)
     {
-      np = new RubbishHtmlParser(html, strlen(html), base_path);
+      np = new RubbishHtmlParser(html, strlen(html), base_path, epub);
       epd_font_ft_preheat_async(html);   /* 提前把下一章的字读进缓存 */
       epub_mem_free(html);
     }
