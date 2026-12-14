@@ -1932,3 +1932,19 @@ index 2f8bf634..411b1f3d 100644
  
      /* never come back */
  }
+diff --git a/rtos/rtthread/components/dfs/filesystems/elmfat/ffconf.h b/rtos/rtthread/components/dfs/filesystems/elmfat/ffconf.h
+index 1b13802a..9b78f711 100644
+--- a/rtos/rtthread/components/dfs/filesystems/elmfat/ffconf.h
++++ b/rtos/rtthread/components/dfs/filesystems/elmfat/ffconf.h
+@@ -197,7 +197,11 @@
+ */
+ 
+ 
++#ifdef BC601_RAW_BLOCK_DISK
++#define FF_MULTI_PARTITION	1	/* BC-601: TF 卡是 MBR+FAT32，需要 VolToPart 卷映射 */
++#else
+ #define FF_MULTI_PARTITION	0
++#endif
+ /* This option switches support for multiple volumes on the physical drive.
+ /  By default (0), each logical drive number is bound to the same physical drive
+ /  number and only an FAT volume found on the physical drive will be mounted.
