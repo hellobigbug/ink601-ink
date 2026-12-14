@@ -22,9 +22,9 @@ const int ID_PG_PREV = 810;
 const int ID_PG_NEXT = 811;
 const int ID_PG_SLIDER = 812;
 
-const int SHEET_H = 300;
-const int SLIDER_X0 = Kk::MARGIN + 104;
-const int SLIDER_X1 = Kk::W - Kk::MARGIN - 104;
+const int SHEET_H = 210;
+const int SLIDER_X0 = Kk::MARGIN + 72;
+const int SLIDER_X1 = Kk::W - Kk::MARGIN - 72;
 }
 
 ReaderToolbarPage::ReaderToolbarPage(PageReader *readerPage) : m_page(readerPage) {}
@@ -61,7 +61,7 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   ui_round_fill(renderer, 0, SY, W, SHEET_H + Kk::R_SHEET, Kk::R_SHEET, Kk::PAPER);
   ui_round_stroke(renderer, 0, SY, W, SHEET_H + Kk::R_SHEET, Kk::R_SHEET, Kk::HAIR, Kk::INK);
   renderer->fill_rect(0, Kk::SAFE_BOTTOM, W, Kk::R_SHEET + 4, Kk::PAPER);   // 安全区外保持全白
-  Kk::grabber(renderer, SY + 16);
+  Kk::grabber(renderer, SY + 10);
 
   g_ui_controls.add(0, 0, W, SY, ID_BG, UI_CTL_TAP);
 
@@ -69,18 +69,18 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   const int pages = m_page ? m_page->pagesInSection() : 0;
   const int cur = m_page ? m_page->currentPage() : 0;
   const int value = pages > 1 ? cur * 100 / (pages - 1) : 100;
-  const int cy = SY + 92;
-  Kk::icon_button(renderer, M + 32, cy, 64, Kk::IC_CHEVRON_L, 30);
-  Kk::icon_button(renderer, W - M - 32, cy, 64, Kk::IC_CHEVRON_R, 30);
-  g_ui_controls.add(M, cy - 32, 64, 64, ID_PG_PREV, UI_CTL_TAP);
-  g_ui_controls.add(W - M - 64, cy - 32, 64, 64, ID_PG_NEXT, UI_CTL_TAP);
+  const int cy = SY + 58;
+  Kk::icon_button(renderer, M + 24, cy, 44, Kk::IC_CHEVRON_L, 22);
+  Kk::icon_button(renderer, W - M - 24, cy, 44, Kk::IC_CHEVRON_R, 22);
+  g_ui_controls.add(M, cy - 24, 48, 48, ID_PG_PREV, UI_CTL_TAP);
+  g_ui_controls.add(W - M - 48, cy - 24, 48, 48, ID_PG_NEXT, UI_CTL_TAP);
   Kk::slider(renderer, SLIDER_X0, cy, SLIDER_X1 - SLIDER_X0, value, ID_PG_SLIDER);
   char pg[48];
   if (pages > 0)
     rt_snprintf(pg, sizeof(pg), "第 %d 页 · 本章共 %d 页", cur + 1, pages);
   else
     rt_snprintf(pg, sizeof(pg), "正在排版…");
-  Kk::text_c(renderer, W / 2, cy + 44, pg, Kk::T_CAPTION, false, Kk::INK);
+  Kk::text_c(renderer, W / 2, cy + 32, pg, Kk::T_CAPTION, false, Kk::INK);
 
   /* 工具条 */
   struct Item { Kk::Icon ic; const char *label; int id; };
@@ -90,14 +90,14 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
       {Kk::IC_FONT, "排版", ID_TOOL_SETTINGS},
       {Kk::IC_STATS, "统计", ID_TOOL_STATS},
       {Kk::IC_SHELF, "书库", ID_TOOL_HOME}};
-  const int TY = SY + 180, TH = 96;
-  Kk::outline(renderer, M, TY, CW, TH, TH / 2, Kk::HAIR);
+  const int TY = SY + 132, TH = 66;
+  renderer->fill_rect(M, TY - 10, CW, Kk::HAIR, Kk::INK);
   const int slot = CW / 5;
   for (int i = 0; i < 5; i++)
   {
     const int cx = M + slot * i + slot / 2;
-    Kk::icon(renderer, items[i].ic, cx, TY + 34, 40, Kk::INK);
-    Kk::text_c(renderer, cx, TY + 60, items[i].label, Kk::T_CAPTION, false, Kk::INK);
+    Kk::icon(renderer, items[i].ic, cx, TY + 22, 28, Kk::INK);
+    Kk::text_c(renderer, cx, TY + 38, items[i].label, Kk::T_CAPTION, false, Kk::INK);
     g_ui_controls.add(M + slot * i, TY, slot, TH, items[i].id, UI_CTL_TAP);
   }
 }

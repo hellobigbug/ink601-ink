@@ -40,9 +40,9 @@ void end_page()
 
 void draw_empty(Renderer *r, Kk::Icon ic, const char *msg, const char *hint)
 {
-  Kk::icon(r, ic, Kk::W / 2, 380, 120, Kk::INK);
-  Kk::text_c(r, Kk::W / 2, 490, msg, Kk::T_TITLE2, true, Kk::INK);
-  if (hint) Kk::text_c(r, Kk::W / 2, 558, hint, Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::icon(r, ic, Kk::W / 2, 280, 80, Kk::INK);
+  Kk::text_c(r, Kk::W / 2, 366, msg, Kk::T_TITLE2, true, Kk::INK);
+  if (hint) Kk::text_c(r, Kk::W / 2, 412, hint, Kk::T_FOOTNOTE, false, Kk::INK);
 }
 }
 
@@ -117,7 +117,6 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
   const int rh = Kk::ROW_H_PLAIN;
   const int shown = (int)m_visible.size() - m_page * TOC_ROWS;
   const int rows = shown < TOC_ROWS ? shown : TOC_ROWS;
-  Kk::outline(renderer, M, LIST_Y, CW, rh * rows, Kk::R_CARD, Kk::HAIR);
   for (int r = 0; r < rows; r++)
   {
     const int idx = m_visible[m_page * TOC_ROWS + r];
@@ -128,28 +127,28 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
     int x = M + Kk::SP_4;
     if (here)
     {
-      renderer->fill_circle(x + 6, cy, 6, Kk::INK);
+      renderer->fill_circle(x + 4, cy, 4, Kk::INK);
       x += Kk::SP_3;
     }
     else
     {
       x += Kk::SP_3;
     }
-    x += level * 40;
+    x += level * 30;
     const bool has_children = (level == 0 && idx + 1 < count && m_reader->tocLevel(idx + 1) > 0);
-    int right = M + CW - 40;
+    int right = M + CW - 24;
     if (has_children)
     {
-      Kk::icon(renderer, idx == m_expanded ? Kk::IC_CHEVRON_D : Kk::IC_CHEVRON_R, right, cy, 30,
+      Kk::icon(renderer, idx == m_expanded ? Kk::IC_CHEVRON_D : Kk::IC_CHEVRON_R, right, cy, 22,
                Kk::INK);
-      right -= 44;
+      right -= 30;
     }
     Kk::text_fit(renderer, x, cy - Kk::T_CALLOUT / 2, right - x, m_reader->tocTitle(idx),
                  Kk::T_CALLOUT, level == 0, Kk::INK);
-    if (r < rows - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 40);
+    if (r < rows - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 32);
     g_ui_controls.add(M, ry, CW, rh, ID_TOC_ROW_BASE + r, UI_CTL_TAP);
   }
-  Kk::page_dots(renderer, LIST_Y + rh * rows + 40, pages, m_page, 0);
+  Kk::page_dots(renderer, LIST_Y + rh * rows + 24, pages, m_page, 0);
   if (pages > 1)
   {
     char pg[32];
@@ -247,27 +246,26 @@ void BookmarksPage::draw(UiApp &app, Renderer *renderer)
   if (m_page >= pages) m_page = pages - 1;
   if (m_page < 0) m_page = 0;
 
-  const int rh = 120;
+  const int rh = 88;
   const int shown = m_count - m_page * BM_ROWS;
   const int n = shown < BM_ROWS ? shown : BM_ROWS;
-  Kk::outline(renderer, M, LIST_Y, CW, rh * n, Kk::R_CARD, Kk::HAIR);
   for (int i = 0; i < n; i++)
   {
     const int k = m_page * BM_ROWS + i;
     const BookmarkEntry &e = bookmark_at(m_map[k]);
     const int ry = LIST_Y + i * rh;
-    Kk::icon_tile(renderer, M + 24, ry + 30, Kk::IC_BOOKMARK);
-    Kk::text_fit(renderer, M + 108, ry + 20, CW - 108 - 96, e.title[0] ? e.title : "未命名",
+    Kk::icon(renderer, Kk::IC_BOOKMARK, M + 28, ry + 44, 28, Kk::INK);
+    Kk::text_fit(renderer, M + 60, ry + 14, CW - 60 - 68, e.title[0] ? e.title : "未命名",
                  Kk::T_CALLOUT, false, Kk::INK);
     char sub[64];
     rt_snprintf(sub, sizeof(sub), "第 %d 章 · 第 %d 页", e.section + 1, e.page + 1);
-    Kk::text(renderer, M + 108, ry + 68, sub, Kk::T_FOOTNOTE, false, Kk::INK);
-    Kk::icon_button(renderer, M + CW - 52, ry + rh / 2, 56, Kk::IC_MINUS, 26);
-    g_ui_controls.add(M + CW - 88, ry, 88, rh, ID_BM_DEL_BASE + i, UI_CTL_TAP);
-    g_ui_controls.add(M, ry, CW - 88, rh, ID_BM_ROW_BASE + i, UI_CTL_TAP);
-    if (i < n - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 108);
+    Kk::text(renderer, M + 60, ry + 44, sub, Kk::T_FOOTNOTE, false, Kk::INK);
+    Kk::icon_button(renderer, M + CW - 36, ry + rh / 2, 44, Kk::IC_MINUS, 20);
+    g_ui_controls.add(M + CW - 68, ry, 68, rh, ID_BM_DEL_BASE + i, UI_CTL_TAP);
+    g_ui_controls.add(M, ry, CW - 68, rh, ID_BM_ROW_BASE + i, UI_CTL_TAP);
+    if (i < n - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 60);
   }
-  Kk::page_dots(renderer, LIST_Y + rh * n + 40, pages, m_page, 0);
+  Kk::page_dots(renderer, LIST_Y + rh * n + 24, pages, m_page, 0);
   end_page();
 }
 
@@ -345,15 +343,14 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   st[0].label = "分钟";
   st[1].label = "次翻页";
   st[2].label = "本章进度";
-  const int CY = LIST_Y, CH = 200;
-  Kk::outline(renderer, M, CY, CW, CH, Kk::R_CARD, Kk::HAIR);
+  const int CY = LIST_Y, CH = 150;
   const int cw = CW / 3;
   for (int i = 0; i < 3; i++)
   {
     const int cx = M + cw * i + cw / 2;
     if (i) renderer->fill_rect(M + cw * i, CY + Kk::SP_4, Kk::HAIR, CH - Kk::SP_5, Kk::INK);
-    Kk::text_c(renderer, cx, CY + 44, st[i].value, Kk::T_TITLE1, true, Kk::INK);
-    Kk::text_c(renderer, cx, CY + 124, st[i].label, Kk::T_FOOTNOTE, false, Kk::INK);
+    Kk::text_c(renderer, cx, CY + 30, st[i].value, Kk::T_TITLE1, true, Kk::INK);
+    Kk::text_c(renderer, cx, CY + 88, st[i].label, Kk::T_FOOTNOTE, false, Kk::INK);
   }
 
   /* 明细 */
@@ -361,7 +358,6 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   const int LY = CY + CH + Kk::SP_6;
   const int rh = Kk::ROW_H_PLAIN;
   Kk::group_header(renderer, LY - Kk::SP_4, "本次阅读");
-  Kk::outline(renderer, M, LY, CW, rh * 3, Kk::R_CARD, Kk::HAIR);
   struct { const char *label; const char *value; } rows[3];
   rt_snprintf(v, sizeof(v), "%d", m_reader ? m_reader->currentSection() + 1 : 0);
   rows[0] = {"当前章节", v};
@@ -375,10 +371,10 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   {
     const int ry = LY + i * rh;
     const int cy = ry + rh / 2;
-    Kk::text(renderer, M + 40, cy - Kk::T_BODY / 2, rows[i].label, Kk::T_BODY, false, Kk::INK);
-    Kk::text_r(renderer, M + CW - 40, cy - Kk::T_CALLOUT / 2, rows[i].value, Kk::T_CALLOUT,
+    Kk::text(renderer, M + 20, cy - Kk::T_BODY / 2, rows[i].label, Kk::T_BODY, false, Kk::INK);
+    Kk::text_r(renderer, M + CW - 20, cy - Kk::T_CALLOUT / 2, rows[i].value, Kk::T_CALLOUT,
                false, Kk::INK);
-    if (i < 2) Kk::separator(renderer, M, ry + rh - 2, CW, 40);
+    if (i < 2) Kk::separator(renderer, M, ry + rh - 2, CW, 20);
   }
   end_page();
 }

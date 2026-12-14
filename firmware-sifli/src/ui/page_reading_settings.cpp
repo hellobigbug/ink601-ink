@@ -32,24 +32,19 @@ const int ID_TURN_MINUS = 657, ID_TURN_PLUS = 658;
 const int M = Kk::MARGIN;
 const int CW = Kk::CONTENT_W;
 const int ROW = Kk::ROW_H;
-const int LIST_Y = Kk::NAV_H + Kk::SP_3 + 64 + Kk::SP_6;   // 224
+const int LIST_Y = Kk::NAV_H + Kk::SP_3 + 48 + Kk::SP_6;   // 172
 const int FONT_ROWS = 6;
 
-void card_begin(Renderer *r, int rows)
-{
-  Kk::outline(r, M, LIST_Y, CW, ROW * rows, Kk::R_CARD, Kk::HAIR);
-}
-
-/* 带步进器的设置行 */
+/* 带步进器的设置行（无框列表） */
 void step_row(Renderer *r, int i, Kk::Icon ic, const char *label, const char *value,
               int minus_id, int plus_id)
 {
   const int ry = LIST_Y + i * ROW;
   const int cy = ry + ROW / 2;
-  Kk::icon_tile(r, M + 24, ry + 20, ic);
-  Kk::text_fit(r, M + 108, cy - Kk::T_BODY / 2, 290, label, Kk::T_BODY, false, Kk::INK);
+  Kk::icon(r, ic, M + 28, cy, 28, Kk::INK);
+  Kk::text_fit(r, M + 60, cy - Kk::T_BODY / 2, 290, label, Kk::T_BODY, false, Kk::INK);
   Kk::stepper(r, M + CW - 24, cy, value, minus_id, plus_id);
-  if (i) Kk::separator(r, M, ry - 2, CW, 108);
+  if (i) Kk::separator(r, M, ry - 2, CW, 60);
 }
 
 /* 带开关的设置行 */
@@ -57,11 +52,11 @@ void toggle_row(Renderer *r, int i, Kk::Icon ic, const char *label, bool on, int
 {
   const int ry = LIST_Y + i * ROW;
   const int cy = ry + ROW / 2;
-  Kk::icon_tile(r, M + 24, ry + 20, ic);
-  Kk::text_fit(r, M + 108, cy - Kk::T_BODY / 2, CW - 108 - 150, label, Kk::T_BODY, false, Kk::INK);
-  Kk::toggle(r, M + CW - 40, cy, on);
+  Kk::icon(r, ic, M + 28, cy, 28, Kk::INK);
+  Kk::text_fit(r, M + 60, cy - Kk::T_BODY / 2, CW - 60 - 130, label, Kk::T_BODY, false, Kk::INK);
+  Kk::toggle(r, M + CW - 24, cy, on);
   g_ui_controls.add(M, ry, CW, ROW, id, UI_CTL_TAP);
-  if (i) Kk::separator(r, M, ry - 2, CW, 108);
+  if (i) Kk::separator(r, M, ry - 2, CW, 60);
 }
 }
 
@@ -70,8 +65,8 @@ void toggle_row(Renderer *r, int i, Kk::Icon ic, const char *label, bool on, int
 void draw_gesture_page(Renderer *r)
 {
   const int W = Kk::W;
-  const int pw = 316, ph = pw * Kk::H / Kk::W;     /* 427：与屏幕同比例 */
-  const int px = (W - pw) / 2, py = LIST_Y + 8;
+  const int pw = 276, ph = pw * Kk::H / Kk::W;     /* 373：与屏幕同比例 */
+  const int px = (W - pw) / 2, py = LIST_Y + 6;
   const int split = py + ph * 2 / 3;               /* 上 2/3 与下 1/3 的分界 */
   const int col = pw / 3, half = pw / 2;
 
@@ -85,33 +80,33 @@ void draw_gesture_page(Renderer *r)
   r->fill_rect(px + col * 2, py, Kk::HAIR, split - py, Kk::INK);
   r->fill_rect(px, split, pw, Kk::HAIR, Kk::INK);
   r->fill_rect(px + half, split, Kk::HAIR, py + ph - split, Kk::INK);
-  Kk::outline(r, px, py, pw, ph, 20, Kk::STROKE);
+  Kk::outline(r, px, py, pw, ph, 18, Kk::STROKE);
 
-  /* 区域说明：图标在上、文字在下，避免三个标签挤在一起 */
+  /* 区域说明：图标在上、文字在下 */
   const int top_mid = py + (split - py) / 2;
   const int bot_mid = split + (py + ph - split) / 2;
-  struct { int cx, cy; Kk::Icon ic; const char *label; } zones[5] = {
-      {px + col / 2, top_mid + 54, Kk::IC_CHEVRON_L, "上一页"},
-      {px + col * 2 + col / 2, top_mid + 54, Kk::IC_CHEVRON_R, "下一页"},
-      {px + half / 2, bot_mid, Kk::IC_CHEVRON_L, "上一页"},
-      {px + half + half / 2, bot_mid, Kk::IC_CHEVRON_R, "下一页"},
+  struct { int cx, cy; Kk::Icon ic; const char *label; } zones[4] = {
+      {px + col / 2, top_mid - 10, Kk::IC_CHEVRON_L, "上一页"},
+      {px + col * 2 + col / 2, top_mid - 10, Kk::IC_CHEVRON_R, "下一页"},
+      {px + half / 2, bot_mid - 12, Kk::IC_CHEVRON_L, "上一页"},
+      {px + half + half / 2, bot_mid - 12, Kk::IC_CHEVRON_R, "下一页"},
   };
   for (int i = 0; i < 4; i++)
   {
-    Kk::icon(r, zones[i].ic, zones[i].cx, zones[i].cy - 22, 40, Kk::INK);
-    Kk::text_c(r, zones[i].cx, zones[i].cy + 2, zones[i].label, Kk::T_FOOTNOTE, true, Kk::INK);
+    Kk::icon(r, zones[i].ic, zones[i].cx, zones[i].cy, 28, Kk::INK);
+    Kk::text_c(r, zones[i].cx, zones[i].cy + 18, zones[i].label, Kk::T_FOOTNOTE, true, Kk::INK);
   }
-  Kk::icon(r, Kk::IC_FONT, px + col + col / 2, top_mid - 26, 40, Kk::INK);
+  Kk::icon(r, Kk::IC_FONT, px + col + col / 2, top_mid - 30, 28, Kk::INK);
   Kk::text_c(r, px + col + col / 2, top_mid - 2, "阅读设置", Kk::T_FOOTNOTE, true, Kk::INK);
-  Kk::text_c(r, px + col + col / 2, top_mid + 26, "点中间", Kk::T_CAPTION2, false, Kk::INK);
+  Kk::text_c(r, px + col + col / 2, top_mid + 20, "点中间", Kk::T_CAPTION2, false, Kk::INK);
 
   /* 文字说明 */
   int y = py + ph + Kk::SP_4;
   Kk::text(r, M, y, "上面 2/3：左 / 中 / 右三栏", Kk::T_FOOTNOTE, false, Kk::INK);
-  Kk::text(r, M, y + 34, "下面 1/3：只分左右两半，左=上一页，右=下一页", Kk::T_FOOTNOTE, false,
+  Kk::text(r, M, y + 26, "下面 1/3：只分左右两半，左=上一页，右=下一页", Kk::T_FOOTNOTE, false,
            Kk::INK);
-  Kk::text(r, M, y + 78, "上滑：工具栏（目录、书签、统计、排版）", Kk::T_FOOTNOTE, false, Kk::INK);
-  Kk::text(r, M, y + 112, "顶部下滑：快捷面板　　左右滑动：翻页", Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text(r, M, y + 60, "上滑：工具栏（目录、书签、统计、排版）", Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text(r, M, y + 86, "顶部下滑：快捷面板　　左右滑动：翻页", Kk::T_FOOTNOTE, false, Kk::INK);
 }
 
 int ReadingSettingsPage::fontBold() const
@@ -121,7 +116,7 @@ int ReadingSettingsPage::fontBold() const
 
 int ReadingSettingsPage::uiFontSize() const
 {
-  return m_reader_font_size > 0 ? m_reader_font_size : 28;
+  return m_reader_font_size > 0 ? m_reader_font_size : 22;
 }
 
 float ReadingSettingsPage::uiLineSpacing() const
@@ -141,21 +136,20 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
 
   Kk::nav_bar(renderer, "阅读设置", ID_EXIT);
   static const char *tabs[4] = {"文字", "排版", "更多", "手势"};
-  Kk::segmented(renderer, M, Kk::NAV_H + Kk::SP_3, CW, 64, tabs, 4, m_tab, ID_TAB_BASE);
+  Kk::segmented(renderer, M, Kk::NAV_H + Kk::SP_3, CW, 48, tabs, 4, m_tab, ID_TAB_BASE);
 
   char vb[32];
   if (m_tab == 0)
   {
-    card_begin(renderer, 3);
-    /* 字体 */
+    /* 字体（无框列表，后续行用分隔线分隔） */
     {
       const int ry = LIST_Y, cy = ry + ROW / 2;
-      Kk::icon_tile(renderer, M + 24, ry + 20, Kk::IC_FONT);
+      Kk::icon(renderer, Kk::IC_FONT, M + 28, cy, 28, Kk::INK);
       const char *fn = reading_settings_get_font_name();
-      Kk::icon(renderer, Kk::IC_CHEVRON_R, M + CW - 40, cy, 30, Kk::INK);
-      Kk::text_r(renderer, M + CW - 84, cy - Kk::T_CALLOUT / 2, fn ? fn : "内置", Kk::T_CALLOUT,
+      Kk::icon(renderer, Kk::IC_CHEVRON_R, M + CW - 24, cy, 22, Kk::INK);
+      Kk::text_r(renderer, M + CW - 52, cy - Kk::T_CALLOUT / 2, fn ? fn : "内置", Kk::T_CALLOUT,
                  false, Kk::INK);
-      Kk::text(renderer, M + 108, cy - Kk::T_BODY / 2, "字体", Kk::T_BODY, false, Kk::INK);
+      Kk::text(renderer, M + 60, cy - Kk::T_BODY / 2, "字体", Kk::T_BODY, false, Kk::INK);
       g_ui_controls.add(M, ry, CW, ROW, ID_FONT, UI_CTL_TAP);
     }
     rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_size());
@@ -167,7 +161,6 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
   }
   else if (m_tab == 1)
   {
-    card_begin(renderer, 4);
     rt_snprintf(vb, sizeof(vb), "%.1f", reading_settings_get_spacing() / 10.0f);
     step_row(renderer, 0, Kk::IC_LIST, "行距", vb, ID_SPACING_MINUS, ID_SPACING_PLUS);
     rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_margin());
@@ -179,7 +172,6 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
   }
   else if (m_tab == 2)
   {
-    card_begin(renderer, 4);
     toggle_row(renderer, 0, Kk::IC_IMAGE, "显示书内图片", reading_settings_get_book_images() != 0,
                ID_IMAGES);
     toggle_row(renderer, 1, Kk::IC_READER, "全屏沉浸", reading_settings_get_immersive() != 0,
@@ -208,9 +200,9 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
     {
       const int ry = ly + Kk::SP_2 + i * rh;
       const int cy = ry + rh / 2;
-      Kk::text(renderer, M + 40, cy - Kk::T_BODY / 2, m_fonts[i], Kk::T_BODY, false, Kk::INK);
-      if (i == cur) Kk::icon(renderer, Kk::IC_CHECK, M + CW - 44, cy, 32, Kk::INK);
-      if (i) Kk::separator(renderer, M, ry - 2, CW, 40);
+      Kk::text(renderer, M + 24, cy - Kk::T_BODY / 2, m_fonts[i], Kk::T_BODY, false, Kk::INK);
+      if (i == cur) Kk::icon(renderer, Kk::IC_CHECK, M + CW - 32, cy, 24, Kk::INK);
+      if (i) Kk::separator(renderer, M, ry - 2, CW, 24);
       g_ui_controls.add(M, ry, CW, rh, ID_FONT_ITEM_BASE + i, UI_CTL_TAP);
     }
   }

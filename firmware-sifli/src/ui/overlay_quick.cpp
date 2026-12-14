@@ -20,7 +20,7 @@ namespace
   const int ID_WARM_SLIDER = 721;
   const int ID_OFFICIAL = 722;
 
-  const int PANEL_H = 716;
+  const int PANEL_H = 500;
 
   int clamp_pct(int v)
   {
@@ -38,7 +38,7 @@ int QuickPanelPage::fontBold() const
 
 int QuickPanelPage::uiFontSize() const
 {
-  return m_reader_font_size > 0 ? m_reader_font_size : 28;
+  return m_reader_font_size > 0 ? m_reader_font_size : 22;
 }
 
 float QuickPanelPage::uiLineSpacing() const
@@ -66,71 +66,60 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
     ui_round_stroke(renderer, 0, top, W, Kk::R_SHEET * 2, Kk::R_SHEET, Kk::HAIR, Kk::INK);
     renderer->fill_rect(0, 0, W, top + Kk::R_SHEET, Kk::PAPER);
   }
-  Kk::grabber(renderer, 14);
+  Kk::grabber(renderer, 10);
 
   /* 只有面板下方区域算「外部」；面板内空白点击不应关闭 */
   g_ui_controls.add(0, PANEL_H, W, Kk::H - PANEL_H, ID_BG, UI_CTL_TAP);
 
-  Kk::text(renderer, M, 38, "快捷面板", Kk::T_TITLE3, true, Kk::INK);
-  Kk::icon_button(renderer, W - M - 28, 60, 56, Kk::IC_MINUS, 28);
-  g_ui_controls.add(W - M - 56, 32, 56, 56, ID_CLOSE, UI_CTL_TAP);
+  Kk::text(renderer, M, 26, "快捷面板", Kk::T_TITLE3, true, Kk::INK);
+  Kk::icon_button(renderer, W - M - 20, 46, 44, Kk::IC_MINUS, 20);
+  g_ui_controls.add(W - M - 44, 24, 48, 48, ID_CLOSE, UI_CTL_TAP);
 
-  /* 前光 */
+  /* 前光：无框两行（图标 + 标签/数值 + 滑条），中间一条发丝线 */
   {
-    const int SY = 100, RH = 112;
-    Kk::outline(renderer, M, SY, CW, RH * 2, Kk::R_CARD, Kk::HAIR);
+    const int SY = 80, RH = 88;
     struct { const char *label; int value; int id; } sl[2] = {
         {"冷光", ui_settings().cold, ID_COLD_SLIDER},
         {"暖光", ui_settings().warm, ID_WARM_SLIDER}};
     for (int i = 0; i < 2; i++)
     {
       const int ry = SY + i * RH;
-      Kk::icon(renderer, i == 0 ? Kk::IC_SUN : Kk::IC_IMAGE, M + 56, ry + RH / 2 - 18, 40,
-               Kk::INK);
-      Kk::text(renderer, M + 96, ry + RH / 2 - Kk::T_BODY / 2 - 18, sl[i].label, Kk::T_BODY,
-               false, Kk::INK);
+      Kk::icon(renderer, i == 0 ? Kk::IC_SUN : Kk::IC_IMAGE, M + 24, ry + 30, 28, Kk::INK);
+      Kk::text(renderer, M + 56, ry + 19, sl[i].label, Kk::T_BODY, false, Kk::INK);
       char vb[16];
       rt_snprintf(vb, sizeof(vb), "%d%%", sl[i].value);
-      Kk::text_r(renderer, M + CW - 40, ry + RH / 2 - Kk::T_CALLOUT / 2 - 18, vb, Kk::T_CALLOUT,
-                 false, Kk::INK);
-      Kk::slider(renderer, M + 80, ry + 84, CW - 160, sl[i].value, sl[i].id);
-      if (i == 0) Kk::separator(renderer, M, ry + RH - 2, CW, 40);
+      Kk::text_r(renderer, M + CW - 20, ry + 21, vb, Kk::T_CALLOUT, false, Kk::INK);
+      Kk::slider(renderer, M + 80, ry + 62, CW - 160, sl[i].value, sl[i].id);
+      if (i == 0) Kk::separator(renderer, M, ry + RH - 2, CW, 56);
     }
   }
 
-  /* 蓝牙 */
+  /* 蓝牙 / 官方刷新：无框行 */
   {
-    char bt[32];
-    rt_snprintf(bt, sizeof(bt), "%s",
-                bluetooth_ui_enabled ? (g_bluetooth_connected ? "已联网" : "已开启") : "已关闭");
-    const int ry = 348;
-    Kk::outline(renderer, M, ry, CW, Kk::ROW_H, Kk::R_CARD, Kk::HAIR);
-    Kk::icon_tile(renderer, M + 24, ry + 20, Kk::IC_BT);
-    Kk::text(renderer, M + 108, ry + (Kk::ROW_H - Kk::T_BODY) / 2, "蓝牙", Kk::T_BODY, false,
+    const int RH = Kk::ROW_H;
+    const int RY_BT = 264, RY_RF = RY_BT + RH;
+    Kk::icon(renderer, Kk::IC_BT, M + 24, RY_BT + RH / 2, 28, Kk::INK);
+    Kk::text(renderer, M + 56, RY_BT + (RH - Kk::T_BODY) / 2, "蓝牙", Kk::T_BODY, false,
              Kk::INK);
-    Kk::toggle(renderer, M + CW - 40, ry + Kk::ROW_H / 2, bluetooth_ui_enabled != 0);
-    g_ui_controls.add(M, ry, CW, Kk::ROW_H, ID_BT, UI_CTL_TAP);
+    Kk::toggle(renderer, M + CW - 24, RY_BT + RH / 2, bluetooth_ui_enabled != 0);
+    g_ui_controls.add(M, RY_BT, CW, RH, ID_BT, UI_CTL_TAP);
+
+    Kk::separator(renderer, M, RY_RF - 2, CW, 56);
+    Kk::icon(renderer, Kk::IC_REFRESH, M + 24, RY_RF + RH / 2, 28, Kk::INK);
+    Kk::text(renderer, M + 56, RY_RF + (RH - Kk::T_BODY) / 2, "官方刷新", Kk::T_BODY, false,
+             Kk::INK);
+    Kk::toggle(renderer, M + CW - 24, RY_RF + RH / 2, ui_settings().official_refresh != 0);
+    g_ui_controls.add(M, RY_RF, CW, RH, ID_OFFICIAL, UI_CTL_TAP);
   }
 
-  /* 官方刷新：打开后所有刷新（含阅读翻页）一律用官方波形 */
+  /* 两个操作：胶囊按钮 */
   {
-    const int ry = 464;
-    Kk::outline(renderer, M, ry, CW, Kk::ROW_H, Kk::R_CARD, Kk::HAIR);
-    Kk::icon_tile(renderer, M + 24, ry + 18, Kk::IC_REFRESH);
-    Kk::text(renderer, M + 108, ry + (Kk::ROW_H - Kk::T_BODY) / 2, "官方刷新", Kk::T_BODY,
-             false, Kk::INK);
-    Kk::toggle(renderer, M + CW - 40, ry + Kk::ROW_H / 2, ui_settings().official_refresh != 0);
-    g_ui_controls.add(M, ry, CW, Kk::ROW_H, ID_OFFICIAL, UI_CTL_TAP);
-  }
-
-  /* 两个操作 */
-  {
-    const int BY = 592, BH = 76;
-    const int bw = (CW - Kk::SP_4) / 2;
+    const int BY = 424, BH = 52;
+    const int bw = (CW - Kk::SP_3) / 2;
     Kk::button(renderer, M, BY, bw, BH, "全刷清屏", false);
-    Kk::button(renderer, M + bw + Kk::SP_4, BY, bw, BH, "休眠", true);
+    Kk::button(renderer, M + bw + Kk::SP_3, BY, bw, BH, "休眠", true);
     g_ui_controls.add(M, BY, bw, BH, ID_FULL, UI_CTL_TAP);
-    g_ui_controls.add(M + bw + Kk::SP_4, BY, bw, BH, ID_SLEEP, UI_CTL_TAP);
+    g_ui_controls.add(M + bw + Kk::SP_3, BY, bw, BH, ID_SLEEP, UI_CTL_TAP);
   }
 }
 

@@ -61,10 +61,10 @@ static const int PARAS_COUNT = sizeof(PARAS) / sizeof(PARAS[0]);
 
 /* 当前状态 */
 static int g_font_type_idx = 0;
-static int g_font_size_idx = 0;
+static int g_font_size_idx = 1;    /* 默认 28px：6 寸 758 宽屏一页约 25 字 */
 static int g_bold_idx = 2;   /* 默认字重 2：与 UI 默认一致，正文更黑且切页不清字形缓存 */
-static int g_line_spacing_idx = 1;
-static int g_margin_idx = 1;
+static int g_line_spacing_idx = 3; /* 默认 1.6x：中文正文需要更松的行距 */
+static int g_margin_idx = 7;       /* 默认 28px 左右留白 */
 static int g_letter_idx = 0;
 static int g_para_idx = 2;         /* 默认段距 30% */
 static int g_book_images = 1;
@@ -219,10 +219,19 @@ void reading_settings_load(Renderer *renderer)
     rt_kprintf("[settings] Loaded: font=%s size=%d bold=%d spacing=%d margin=%d\n",
                font_name, font_size, bold, line_spacing, margin);
 
-    g_font_size_idx = find_index(FONT_SIZES, FONT_SIZES_COUNT, font_size, 0);
+    /* 旧默认值（24px / 1.2x / 8px 边距）升级到更舒适的新默认（28 / 1.6x / 28），仅命中默认组合时迁移 */
+    if ((font_size == 24 && line_spacing == 12 && margin == 8) ||
+        (font_size == 32 && line_spacing == 16 && margin == 32)) {
+        font_size = 28;
+        line_spacing = 16;
+        margin = 28;
+        rt_kprintf("[settings] migrate legacy default typography -> 28/1.6x/margin28\n");
+    }
+
+    g_font_size_idx = find_index(FONT_SIZES, FONT_SIZES_COUNT, font_size, 1);
     g_bold_idx = find_index(BOLD_LEVELS, BOLD_LEVELS_COUNT, bold, 2);
-    g_line_spacing_idx = find_index(LINE_SPACINGS, LINE_SPACINGS_COUNT, line_spacing, 1);
-    g_margin_idx = find_index(MARGINS, MARGINS_COUNT, margin, 1);
+    g_line_spacing_idx = find_index(LINE_SPACINGS, LINE_SPACINGS_COUNT, line_spacing, 3);
+    g_margin_idx = find_index(MARGINS, MARGINS_COUNT, margin, 7);
     if (letter_spacing >= 0) g_letter_idx = find_index(LETTERS, LETTERS_COUNT, letter_spacing, 0);
     if (para_spacing >= 0) g_para_idx = find_index(PARAS, PARAS_COUNT, para_spacing, 2);
     if (book_images >= 0) g_book_images = book_images ? 1 : 0;

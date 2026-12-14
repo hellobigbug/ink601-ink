@@ -33,8 +33,8 @@ public:
   virtual bool fastRefresh() const { return false; }
   // 页面字重（FreeType bold 级 0-2）：UI 默认偏黑，阅读页随用户设置
   virtual int fontBold() const { return 2; }
-  // 页面 UI 字号（像素）：UI 固定 28，阅读页返回用户字号（避免全局字号互相污染）
-  virtual int uiFontSize() const { return 28; }
+  // 页面 UI 字号（像素）：UI 固定 22，阅读页返回用户字号（避免全局字号互相污染）
+  virtual int uiFontSize() const { return 22; }
   // 页面行距倍数：UI 固定 1.0，阅读页返回用户行距。否则阅读页调大行距后返回 UI，
   // 底栏/列表按被放大的行高排布，胶囊会被撑到贴线、贴屏幕下沿。
   virtual float uiLineSpacing() const { return 1.0f; }

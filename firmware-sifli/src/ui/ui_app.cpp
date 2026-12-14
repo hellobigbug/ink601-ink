@@ -208,7 +208,7 @@ void UiApp::tick(bool flush)
   Kk::set_bw(fast_top && !ui_aa);
   /* 字号/字重按栈顶页面切换（仅在变化时清字形缓存）：UI 固定 28，阅读页随用户设置。
    * 这修复了全局单例字号被阅读设置污染、返回书架后标题仍是大字号的问题。 */
-  epd_font_ft_set_size(top() ? top()->uiFontSize() : 28);
+  epd_font_ft_set_size(top() ? top()->uiFontSize() : 22);
   epd_font_ft_set_line_spacing(top() ? top()->uiLineSpacing() : 1.0f);
   epd_font_ft_set_bold(top() ? top()->fontBold() : 2);
   epd_font_ft_fg_drawing(1);

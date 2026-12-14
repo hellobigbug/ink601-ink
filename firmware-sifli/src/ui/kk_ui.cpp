@@ -49,8 +49,8 @@ void icon(Renderer *r, Icon ic, int cx, int cy, int size, uint8_t color)
 {
   color = snap(color);
   const float s = size / 24.0f;
-  /* 线宽随图标尺寸分档：小 2px、中 3px、大 4px */
-  const int t = (size >= 48) ? 4 : (size >= 28) ? 3 : 2;
+  /* 线宽随图标尺寸分档：小 2px、中 3px、大 4px（6 寸精细刻度下整体收细） */
+  const int t = (size >= 80) ? 4 : (size >= 48) ? 3 : 2;
   auto X = [&](float v) { return cx + (int)lroundf((v - 12.0f) * s); };
   auto Y = [&](float v) { return cy + (int)lroundf((v - 12.0f) * s); };
   auto L = [&](float x0, float y0, float x1, float y1) { stroke_line(r, X(x0), Y(y0), X(x1), Y(y1), t, color); };
@@ -407,11 +407,14 @@ void icon_tile(Renderer *r, int x, int y, Icon ic, int size)
   icon(r, ic, x + size / 2, y + size / 2 - 1, size * 3 / 5, INK);
 }
 
-void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size)
+void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size, bool framed)
 {
-  r->fill_circle(cx, cy, diameter / 2, PAPER);
-  ui_round_stroke(r, cx - diameter / 2, cy - diameter / 2, diameter, diameter, diameter / 2,
-                  HAIR, INK);
+  if (framed)
+  {
+    r->fill_circle(cx, cy, diameter / 2, PAPER);
+    ui_round_stroke(r, cx - diameter / 2, cy - diameter / 2, diameter, diameter, diameter / 2,
+                    HAIR, INK);
+  }
   icon(r, ic, cx, cy, icon_size, INK);
 }
 
@@ -425,9 +428,9 @@ void separator(Renderer *r, int x, int y, int w, int inset_left)
 // ---------------------------------------------------------------------------
 void toggle(Renderer *r, int right_x, int cy, bool on)
 {
-  const int w = 92, h = 56, rad = h / 2;
+  const int w = 72, h = 44, rad = h / 2;
   const int x = right_x - w, y = cy - rad;
-  const int kr = rad - 4;   // 圆钮半径
+  const int kr = rad - 3;   // 圆钮半径
   if (on)
   {
     fill(r, x, y, w, h, rad, INK);
@@ -444,7 +447,7 @@ void toggle(Renderer *r, int right_x, int cy, bool on)
 void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int n, int sel,
                int id_base)
 {
-  const int rad = h / 2;
+  const int rad = R_CONTROL;
   fill_gray(r, x, y, w, h, rad, 1);
   ui_round_stroke(r, x, y, w, h, rad, HAIR, INK);
   const int cell = w / n;
@@ -471,26 +474,26 @@ void slider(Renderer *r, int x, int cy, int w, int value, int id)
   if (value > 100) value = 100;
   const int kx = x + w * value / 100;
   /* 未选段细线、已选段粗条：不依赖灰色也能区分 */
-  r->fill_rect(kx, cy - SP_2, x + w - kx, SP_2 * 2, INK);
+  r->fill_rect(kx, cy - 3, x + w - kx, 6, INK);
   if (kx - x > 0)
   {
-    fill(r, x, cy - 5, kx - x, 10, 5, INK);
+    fill(r, x, cy - 4, kx - x, 8, 4, INK);
   }
-  r->fill_circle(kx, cy, 22, INK);
-  r->fill_circle(kx, cy, 9, PAPER);
-  r->fill_circle(kx, cy, 4, INK);
+  r->fill_circle(kx, cy, 16, INK);
+  r->fill_circle(kx, cy, 7, PAPER);
+  r->fill_circle(kx, cy, 3, INK);
   g_ui_controls.add(x - 24, cy - 44, w + 48, 88, id, UI_CTL_DRAG);
 }
 
 void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, int plus_id)
 {
-  const int d = 56, gap = 108;
+  const int d = 44, gap = 84;
   const int px = right_x - d / 2, mx = px - d - gap;
   r->fill_circle(mx, cy, d / 2, PAPER);
   ui_round_stroke(r, mx - d / 2, cy - d / 2, d, d, d / 2, HAIR, INK);
-  icon(r, IC_MINUS, mx, cy, 28, INK);
+  icon(r, IC_MINUS, mx, cy, 20, INK);
   fill(r, px - d / 2, cy - d / 2, d, d, d / 2, INK);
-  icon(r, IC_PLUS, px, cy, 28, PAPER);
+  icon(r, IC_PLUS, px, cy, 20, PAPER);
   text_c(r, (mx + px) / 2, cy - T_CALLOUT / 2, value, T_CALLOUT, false, INK);
   g_ui_controls.add(mx - d / 2, cy - d / 2, d, d, minus_id, UI_CTL_TAP);
   g_ui_controls.add(px - d / 2, cy - d / 2, d, d, plus_id, UI_CTL_TAP);
@@ -498,28 +501,29 @@ void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, 
 
 void button(Renderer *r, int x, int y, int w, int h, const char *label, bool filled)
 {
+  const int rad = R_CONTROL;
   if (filled)
   {
-    fill(r, x, y, w, h, R_CONTROL, INK);
+    fill(r, x, y, w, h, rad, INK);
     text_c(r, x + w / 2, y + (h - T_HEADLINE) / 2, label, T_HEADLINE, true, PAPER);
   }
   else
   {
-    fill(r, x, y, w, h, R_CONTROL, PAPER);
-    outline(r, x, y, w, h, R_CONTROL, HAIR);
+    fill(r, x, y, w, h, rad, PAPER);
+    outline(r, x, y, w, h, rad, HAIR);
     text_c(r, x + w / 2, y + (h - T_HEADLINE) / 2, label, T_HEADLINE, false, INK);
   }
 }
 
 void grabber(Renderer *r, int y)
 {
-  fill(r, W / 2 - 36, y, 72, 8, 4, INK);
+  fill(r, W / 2 - 28, y, 56, 6, 3, INK);
 }
 
 void page_dots(Renderer *r, int cy, int count, int current, int id_base)
 {
   if (count <= 1) return;
-  const int d = 16, gap = 14, max_dots = 9;
+  const int d = 12, gap = 10, max_dots = 9;
   int first = current - max_dots / 2;
   if (first < 0) first = 0;
   if (first + max_dots > count) first = count - max_dots;
@@ -534,7 +538,7 @@ void page_dots(Renderer *r, int cy, int count, int current, int id_base)
       r->fill_circle(cx, cy, d / 2, INK);
     else
     {
-      r->fill_circle(cx, cy, 3, INK);
+      r->fill_circle(cx, cy, 2, INK);
     }
     g_ui_controls.add(cx - 22, cy - 22, 44, 44, id_base + k, UI_CTL_TAP);
   }
@@ -552,10 +556,10 @@ void nav_bar(Renderer *r, const char *title, int back_id)
 {
   const int cy = NAV_H / 2;
   const int bx = MARGIN + 4;
-  icon(r, IC_CHEVRON_L, bx + 14, cy, 38, INK);
-  text(r, bx + 44, cy - T_BODY / 2, "返回", T_BODY, false, INK);
+  icon(r, IC_CHEVRON_L, bx + 10, cy, 26, INK);
+  text(r, bx + 28, cy - T_BODY / 2, "返回", T_BODY, false, INK);
   text_c(r, W / 2, cy - T_TITLE3 / 2, title, T_TITLE3, true, INK);
-  if (back_id) g_ui_controls.add(0, 0, 190, NAV_H, back_id, UI_CTL_TAP);
+  if (back_id) g_ui_controls.add(0, 0, 150, NAV_H, back_id, UI_CTL_TAP);
 }
 
 void group_header(Renderer *r, int y, const char *title)
@@ -576,7 +580,7 @@ void group_footer(Renderer *r, int y, const char *text)
     if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
     memcpy(line, text + starts[i], len);
     line[len] = 0;
-    Kk::text(r, MARGIN + SP_4, y + i * 34, line, T_FOOTNOTE, false, INK);
+    Kk::text(r, MARGIN + SP_4, y + i * 26, line, T_FOOTNOTE, false, INK);
   }
 }
 
@@ -607,21 +611,21 @@ void progress(Renderer *r, int x, int y, int w, int h, int pct, uint8_t fg, uint
 
 void battery_pill(Renderer *r, int right_x, int cy, int pct, bool charging)
 {
-  /* iOS 电池图标：36x18pt 圆角外壳 + 正极凸起，电量实心 */
-  const int w = 72, h = 36, rad = 10;
-  const int x = right_x - w - 6, y = cy - h / 2;
+  /* iOS 电池图标：48x24 圆角外壳 + 正极凸起；内芯四周统一留 6px（含描边后 4px 视觉间隙） */
+  const int w = 48, h = 24, rad = 7;
+  const int x = right_x - w - 5, y = cy - h / 2;
   fill(r, x, y, w, h, rad, PAPER);
   outline(r, x, y, w, h, rad, HAIR);
-  fill(r, x + w + 1, cy - 7, 5, 14, 2, INK);
+  fill(r, x + w + 1, cy - 4, 4, 8, 2, INK);
   const int p = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
-  const int iw = w - 10, fw = iw * p / 100;
-  if (fw > 0) fill(r, x + 5, y + 5, fw < 6 ? 6 : fw, h - 10, 3, INK);
+  const int iw = w - 12, fw = iw * p / 100;
+  if (fw > 0) fill(r, x + 6, y + 6, fw < 6 ? 6 : fw, h - 12, 3, INK);
   if (charging)
   {
     const int cx = x + w / 2;
-    stroke_line(r, cx + 2, cy - 9, cx - 4, cy + 1, 3, PAPER);
-    stroke_line(r, cx - 4, cy + 1, cx + 1, cy, 3, PAPER);
-    stroke_line(r, cx + 1, cy, cx - 2, cy + 9, 3, PAPER);
+    stroke_line(r, cx + 2, cy - 5, cx - 3, cy + 1, 2, PAPER);
+    stroke_line(r, cx - 3, cy + 1, cx + 1, cy, 2, PAPER);
+    stroke_line(r, cx + 1, cy, cx - 2, cy + 5, 2, PAPER);
   }
 }
 }

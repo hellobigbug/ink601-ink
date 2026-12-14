@@ -565,7 +565,7 @@ void ui_draw_status_bar(Renderer *renderer)
   char clock[12];
   if (hh >= 0) rt_snprintf(clock, sizeof(clock), "%d:%02d", hh, mm);
   else rt_snprintf(clock, sizeof(clock), "--:--");
-  Kk::text(renderer, UiTheme::MARGIN, (UiTheme::STATUS_H - 28) / 2, clock, 28, true, UiTheme::BLACK);
+  Kk::text(renderer, UiTheme::MARGIN, (UiTheme::STATUS_H - 22) / 2, clock, 22, true, UiTheme::BLACK);
 
   Battery *b = UiServices::battery();
   const int pct = b ? b->get_percentage() : -1;
@@ -573,19 +573,19 @@ void ui_draw_status_bar(Renderer *renderer)
   const int cy = UiTheme::STATUS_H / 2;
   const int right = UiTheme::SCREEN_W - UiTheme::MARGIN;
   Kk::battery_pill(renderer, right, cy, pct, chg);
-  int cursor = right - 84;
+  int cursor = right - 62;
   if (ui_settings().batt_pct && pct >= 0)
   {
     char pb[8];
     rt_snprintf(pb, sizeof(pb), "%d%%", pct > 100 ? 100 : pct);
-    Kk::text_r(renderer, cursor, (UiTheme::STATUS_H - 26) / 2, pb, 26, false, UiTheme::BLACK);
-    cursor -= 72;
+    Kk::text_r(renderer, cursor, (UiTheme::STATUS_H - 18) / 2, pb, 18, false, UiTheme::BLACK);
+    cursor -= 46;
   }
   if (bluetooth_ui_enabled)
   {
-    Kk::icon(renderer, Kk::IC_BT, cursor - 14, cy, 26, UiTheme::BLACK);
+    Kk::icon(renderer, Kk::IC_BT, cursor - 10, cy, 18, UiTheme::BLACK);
     if (g_bluetooth_connected)
-      renderer->fill_circle(cursor - 4, cy + 11, 4, UiTheme::BLACK);
+      renderer->fill_circle(cursor - 1, cy + 8, 3, UiTheme::BLACK);
   }
 }
 
@@ -617,8 +617,8 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
   const int bh = Kk::TAB_H;
   const int slot = bw / UiTheme::TAB_COUNT;
 
-  Kk::fill(renderer, bx, by, bw, bh, bh / 2, Kk::PAPER);
-  Kk::outline(renderer, bx, by, bw, bh, bh / 2, Kk::HAIR);
+  Kk::fill(renderer, bx, by, bw, bh, Kk::R_CONTROL, Kk::PAPER);
+  Kk::outline(renderer, bx, by, bw, bh, Kk::R_CONTROL, Kk::HAIR);
 
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
@@ -626,9 +626,14 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
     ui_get_bottom_nav_rect(i, x, y, w, h);
     const int cx = x + w / 2;
     const bool sel = (i == selected);
-    if (sel) Kk::fill(renderer, x + Kk::SP_1, y + 6, w - Kk::SP_1 * 2, h - 12, (h - 12) / 2, Kk::INK);
-    Kk::icon(renderer, kIcons[i], cx, y + 27, 34, sel ? Kk::PAPER : Kk::INK);
-    Kk::text_c(renderer, cx, y + 47, kLabels[i], Kk::T_CAPTION, sel, sel ? Kk::PAPER : Kk::INK);
+    if (sel)
+    {
+      /* 选中块占满 1/3 槽位，四周与导航栏描边保持相同 6px 间距（圆角同心） */
+      const int pad = 6;
+      Kk::fill(renderer, x + pad, y + pad, w - pad * 2, h - pad * 2, Kk::R_CONTROL - pad, Kk::INK);
+    }
+    Kk::icon(renderer, kIcons[i], cx, y + 22, 26, sel ? Kk::PAPER : Kk::INK);
+    Kk::text_c(renderer, cx, y + 38, kLabels[i], Kk::T_CAPTION2, sel, sel ? Kk::PAPER : Kk::INK);
   }
 }
 

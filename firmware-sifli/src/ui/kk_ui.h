@@ -21,46 +21,46 @@ const int W = 758;
 const int H = 1024;
 const int SAFE_BOTTOM = 975;   // 内容下边界（面板局刷伪影带之上）
 
-// ---- 间距（8px 网格）----
-const int SP_2 = 4, SP_1 = 8, SP_2x = 12, SP_3 = 16, SP_4 = 24, SP_5 = 32, SP_6 = 48;
-const int MARGIN = 32;                 // 页面左右留白（16pt）
-const int CONTENT_W = W - MARGIN * 2;  // 694
+// ---- 间距（6 寸 758x1024 精细刻度）----
+const int SP_2 = 4, SP_1 = 6, SP_2x = 10, SP_3 = 12, SP_4 = 20, SP_5 = 28, SP_6 = 40;
+const int MARGIN = 24;                 // 页面左右留白
+const int CONTENT_W = W - MARGIN * 2;  // 710
 
 // ---- 状态栏 / 标签栏 / 导航栏 ----
-const int STATUS_H = 44;
-const int TAB_H = 88;
-const int TAB_Y = SAFE_BOTTOM - TAB_H;      // 887
-const int CONTENT_TOP = STATUS_H;           // 44
-const int CONTENT_BOTTOM = TAB_Y - SP_3;    // 871
-const int NAV_H = 96;                       // 子页面导航栏
-const int LARGETITLE_Y = STATUS_H + SP_3;   // 大标题文字顶部：60
-const int LARGETITLE_BLOCK = 128;           // 大标题区高度（标题 + 下间距）
+const int STATUS_H = 36;
+const int TAB_H = 72;
+const int TAB_Y = SAFE_BOTTOM - TAB_H;      // 903
+const int CONTENT_TOP = STATUS_H;           // 36
+const int CONTENT_BOTTOM = TAB_Y - SP_3;    // 891
+const int NAV_H = 72;                       // 子页面导航栏
+const int LARGETITLE_Y = STATUS_H + SP_3;   // 大标题文字顶部：48
+const int LARGETITLE_BLOCK = 96;            // 大标题区高度（标题 + 下间距）
 
-// ---- 字号（iOS 字号表 × 2px）----
-const int T_LARGETITLE = 60;   // 大标题（粗）
-const int T_TITLE1 = 50;       // 页面标题（粗）
-const int T_TITLE2 = 40;       // 卡片标题（粗）
-const int T_TITLE3 = 36;
-const int T_HEADLINE = 30;     // 标题行（粗）
-const int T_BODY = 30;         // 正文 / 行标签
-const int T_CALLOUT = 28;      // 行右侧数值
-const int T_SUBHEAD = 28;
-const int T_FOOTNOTE = 24;     // 说明 / 分组标题
-const int T_CAPTION = 22;      // 标签栏文字
-const int T_CAPTION2 = 20;
+// ---- 字号（6 寸屏精细字阶）----
+const int T_LARGETITLE = 44;   // 大标题（粗）
+const int T_TITLE1 = 34;       // 页面标题（粗）
+const int T_TITLE2 = 28;       // 卡片标题（粗）
+const int T_TITLE3 = 24;
+const int T_HEADLINE = 22;     // 标题行（粗）
+const int T_BODY = 22;         // 正文 / 行标签
+const int T_CALLOUT = 18;      // 行右侧数值
+const int T_SUBHEAD = 20;
+const int T_FOOTNOTE = 18;     // 说明 / 分组标题
+const int T_CAPTION = 16;      // 标签栏文字
+const int T_CAPTION2 = 15;
 
 // ---- 圆角 ----
-const int R_CARD = 40;      // 分组卡片 / 大容器（20pt）
-const int R_CONTROL = 24;   // 按钮 / 分段控件（12pt）
-const int R_SMALL = 14;     // 图标底板 / 小徽标
-const int R_SHEET = 44;     // 底部面板顶部
+const int R_CARD = 18;      // 分组卡片 / 大容器
+const int R_CONTROL = 18;   // 按钮 / 分段控件 / 底栏
+const int R_SMALL = 10;     // 图标底板 / 小徽标
+const int R_SHEET = 18;     // 底部面板顶部
 // ---- 线宽 ----
 const int HAIR = 2;         // 轮廓、分隔线
-const int STROKE = 3;       // 强调轮廓
+const int STROKE = 2;       // 强调轮廓
 // ---- 列表 ----
-const int ROW_H = 92;             // 设置行（带图标）
-const int ROW_H_PLAIN = 88;       // 设置行（无图标）
-const int ICON_TILE = 56;         // 行首图标底板
+const int ROW_H = 68;             // 设置行（带图标）
+const int ROW_H_PLAIN = 64;       // 设置行（无图标）
+const int ICON_TILE = 40;         // 兼容旧调用（列表行已改为无底板图标）
 
 // ---- 黑白 ----
 const uint8_t PAPER = 255;
@@ -134,8 +134,9 @@ void outline(Renderer *r, int x, int y, int w, int h, int radius = R_CARD, int t
 void fill_gray(Renderer *r, int x, int y, int w, int h, int radius, int level);
 // 行首图标底板：圆角方块，网点底 + 白色图标
 void icon_tile(Renderer *r, int x, int y, Icon ic, int size = ICON_TILE);
-// 圆形图标按钮（导航栏右上角）
-void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size);
+// 圆形图标按钮（导航栏右上角）；framed=false 时只画图标（无圆圈）
+void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size,
+                 bool framed = true);
 // 分隔线（左右各留 inset）
 void separator(Renderer *r, int x, int y, int w, int inset_left = 0);
 
