@@ -603,8 +603,6 @@ void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
 /* 浮动标签栏：白底胶囊轮廓；选中项黑色胶囊（反白图标 + 文字），未选中为黑色图标 + 文字 */
 void ui_draw_bottom_nav(Renderer *renderer, int selected)
 {
-  static const Kk::Icon kIcons[UiTheme::TAB_COUNT] = {
-      Kk::IC_SHELF, Kk::IC_FILES, Kk::IC_SETTINGS};
   static const char *kLabels[UiTheme::TAB_COUNT] = {"书库", "文件", "设置"};
   renderer->set_margin_top(0);
   renderer->set_margin_left(0);
@@ -615,7 +613,6 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
   const int by = Kk::TAB_Y;
   const int bw = Kk::W - Kk::MARGIN * 2;
   const int bh = Kk::TAB_H;
-  const int slot = bw / UiTheme::TAB_COUNT;
 
   Kk::fill(renderer, bx, by, bw, bh, Kk::R_CONTROL, Kk::PAPER);
   Kk::outline(renderer, bx, by, bw, bh, Kk::R_CONTROL, Kk::HAIR);
@@ -632,8 +629,9 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
       const int pad = 6;
       Kk::fill(renderer, x + pad, y + pad, w - pad * 2, h - pad * 2, Kk::R_CONTROL - pad, Kk::INK);
     }
-    Kk::icon(renderer, kIcons[i], cx, y + 22, 26, sel ? Kk::PAPER : Kk::INK);
-    Kk::text_c(renderer, cx, y + 38, kLabels[i], Kk::T_CAPTION2, sel, sel ? Kk::PAPER : Kk::INK);
+    /* 纯文字标签，垂直居中 */
+    Kk::text_c(renderer, cx, y + (UiTheme::NAV_H - 20) / 2, kLabels[i], 20, sel,
+               sel ? Kk::PAPER : Kk::INK);
   }
 }
 

@@ -60,53 +60,47 @@ void toggle_row(Renderer *r, int i, Kk::Icon ic, const char *label, bool on, int
 }
 }
 
-/* 手势示意图：按屏幕比例画一个页面轮廓，标出点击哪里会怎样。
+/* 手势示意图：按屏幕比例画一个页面轮廓，用实线划出各触控区域并标注功能。
  * 分区规则与 PageReader::draw 注册的点击区域保持一致。 */
 void draw_gesture_page(Renderer *r)
 {
   const int W = Kk::W;
-  const int pw = 276, ph = pw * Kk::H / Kk::W;     /* 373：与屏幕同比例 */
+  const int pw = 320, ph = pw * Kk::H / Kk::W;     /* 432：与屏幕同比例 */
   const int px = (W - pw) / 2, py = LIST_Y + 6;
   const int split = py + ph * 2 / 3;               /* 上 2/3 与下 1/3 的分界 */
   const int col = pw / 3, half = pw / 2;
 
-  /* 翻页区域铺浅网点，阅读设置区域留白 */
-  Kk::fill_gray(r, px, py, pw, split - py, 0, 1);
-  Kk::fill_gray(r, px, split, pw, py + ph - split, 0, 1);
-  Kk::fill(r, px + col, py, col, split - py, 0, Kk::PAPER);
-
-  /* 分隔线与外框 */
+  /* 实线分区：上 2/3 三栏、下 1/3 左右两半 */
   r->fill_rect(px + col, py, Kk::HAIR, split - py, Kk::INK);
   r->fill_rect(px + col * 2, py, Kk::HAIR, split - py, Kk::INK);
   r->fill_rect(px, split, pw, Kk::HAIR, Kk::INK);
   r->fill_rect(px + half, split, Kk::HAIR, py + ph - split, Kk::INK);
   Kk::outline(r, px, py, pw, ph, 18, Kk::STROKE);
 
-  /* 区域说明：图标在上、文字在下 */
   const int top_mid = py + (split - py) / 2;
   const int bot_mid = split + (py + ph - split) / 2;
-  struct { int cx, cy; Kk::Icon ic; const char *label; } zones[4] = {
-      {px + col / 2, top_mid - 10, Kk::IC_CHEVRON_L, "上一页"},
-      {px + col * 2 + col / 2, top_mid - 10, Kk::IC_CHEVRON_R, "下一页"},
-      {px + half / 2, bot_mid - 12, Kk::IC_CHEVRON_L, "上一页"},
-      {px + half + half / 2, bot_mid - 12, Kk::IC_CHEVRON_R, "下一页"},
+  struct { int cx; const char *label; } top[3] = {
+      {px + col / 2, "上一页"},
+      {px + col + col / 2, "阅读设置"},
+      {px + col * 2 + col / 2, "下一页"},
   };
-  for (int i = 0; i < 4; i++)
+  for (int i = 0; i < 3; i++)
   {
-    Kk::icon(r, zones[i].ic, zones[i].cx, zones[i].cy, 28, Kk::INK);
-    Kk::text_c(r, zones[i].cx, zones[i].cy + 18, zones[i].label, Kk::T_FOOTNOTE, true, Kk::INK);
+    Kk::text_c(r, top[i].cx, top_mid - 22, top[i].label, Kk::T_FOOTNOTE, true, Kk::INK);
+    Kk::text_c(r, top[i].cx, top_mid + 4, "点击", Kk::T_CAPTION2, false, Kk::INK);
   }
-  Kk::icon(r, Kk::IC_FONT, px + col + col / 2, top_mid - 30, 28, Kk::INK);
-  Kk::text_c(r, px + col + col / 2, top_mid - 2, "阅读设置", Kk::T_FOOTNOTE, true, Kk::INK);
-  Kk::text_c(r, px + col + col / 2, top_mid + 20, "点中间", Kk::T_CAPTION2, false, Kk::INK);
+  Kk::text_c(r, px + half / 2, bot_mid - 20, "上一页", Kk::T_FOOTNOTE, true, Kk::INK);
+  Kk::text_c(r, px + half / 2, bot_mid + 6, "点击", Kk::T_CAPTION2, false, Kk::INK);
+  Kk::text_c(r, px + half + half / 2, bot_mid - 20, "下一页", Kk::T_FOOTNOTE, true, Kk::INK);
+  Kk::text_c(r, px + half + half / 2, bot_mid + 6, "点击", Kk::T_CAPTION2, false, Kk::INK);
 
   /* 文字说明 */
   int y = py + ph + Kk::SP_4;
-  Kk::text(r, M, y, "上面 2/3：左 / 中 / 右三栏", Kk::T_FOOTNOTE, false, Kk::INK);
-  Kk::text(r, M, y + 26, "下面 1/3：只分左右两半，左=上一页，右=下一页", Kk::T_FOOTNOTE, false,
+  Kk::text(r, M, y, "上面 2/3：左=上一页　中=阅读设置　右=下一页", Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text(r, M, y + 26, "下面 1/3：左右两半，左=上一页，右=下一页", Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text(r, M, y + 60, "上滑 / 长按：呼出工具栏（目录、书签、统计、排版）", Kk::T_FOOTNOTE, false,
            Kk::INK);
-  Kk::text(r, M, y + 60, "上滑：工具栏（目录、书签、统计、排版）", Kk::T_FOOTNOTE, false, Kk::INK);
-  Kk::text(r, M, y + 86, "顶部下滑：快捷面板　　左右滑动：翻页", Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text(r, M, y + 86, "顶部下滑：快捷面板　左右滑动：翻页", Kk::T_FOOTNOTE, false, Kk::INK);
 }
 
 int ReadingSettingsPage::fontBold() const
