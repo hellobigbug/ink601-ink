@@ -23,7 +23,7 @@ typedef struct
    const char *words_start;
    const char *words_end;
    uint16_t words_xpos;
-   uint16_t spare_width;
+   int16_t spare_width;   /* 必须有符号：行尾标点悬挂时 (max_width - width) 会为负 */
    uint8_t words_styles;
 }line_desc_type;
 

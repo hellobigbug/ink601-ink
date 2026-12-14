@@ -232,9 +232,13 @@ void TextBlock::layout(Renderer *renderer, Epub *epub, int max_width)
             desc.words_styles = span_style;
 
             bool need_spare = (style == JUSTIFIED && p_end != p_span_end);
-            /* 行尾标点悬挂时 width 会略超版心，不能再拉开字距 */
-            desc.spare_width = need_spare ? (current_max_width - width) : 0;
-            if (desc.spare_width < 0) desc.spare_width = 0;
+            /* 行尾标点悬挂时 width 会略超版心，不能再拉开字距。
+             * 注意这里用有符号中间变量：spare_width 曾是无符号 16 位，
+             * 负值会回绕成 6 万多，render() 按它均摊字距时整行文字被推出屏幕
+             * （表现为段首只剩一个字、后半段“缺字”）。 */
+            int spare = need_spare ? (current_max_width - width) : 0;
+            if (spare < 0) spare = 0;
+            desc.spare_width = (int16_t)spare;
 
             line_breaks.push_back(desc);
 
@@ -267,7 +271,10 @@ void TextBlock::render(Renderer *renderer, int line_break_index, int x_pos, int 
           p = skip_word(p, p_desc->words_end);
           words_count++;
         }
-        float space_width = (float)p_desc->spare_width / (float)(words_count - 1);
+        /* 只有一个词时没有字距可摊（除数为 0 会得到 inf，把词推出屏幕） */
+        float space_width = (words_count > 1)
+            ? (float)p_desc->spare_width / (float)(words_count - 1)
+            : 0.0f;
 
         // render the words with justified spacing
         x_pos += p_desc->words_xpos;
