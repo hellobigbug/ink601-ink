@@ -73,6 +73,9 @@ private:
   int m_turns = 0;
   uint16_t m_turn_sec = 0;
   uint16_t m_turn_page = 0;
+  /* 换章后待定是否做一次隐形全刷：等排版完成知道总页数，
+   * >15 页才清一次，短章节不强行全刷。 */
+  bool m_chapter_clean_pending = false;
 };
 
 // 供主循环判断 SD 卡是否可休眠 / 休眠前落盘

@@ -19,6 +19,7 @@ extern "C" void epd_font_ft_preheat_async(const char *text);
 extern "C" void epd_font_ft_preheat_stop(void);
 extern "C" void epd_display_request_partial(void);
 extern volatile int ui_request_redraw;
+extern volatile int ui_skip_flush_once;
 static const char *TAG = "EREADER";
 extern "C" rt_uint32_t heap_free_size(void);
 
@@ -85,13 +86,26 @@ void EpubReader::layout_thread_func()
           state.current_page++;
           redraw = true;
         }
+        /* 之前因占位空页/忙碌跳过绘制：当前页一旦有可见内容就通知重绘 */
+        if (m_waiting_page)
+        {
+          int pc = parser->get_page_count();
+          if (state.current_page < pc && !parser->page_is_blank(state.current_page))
+          {
+            m_waiting_page = 0;
+            redraw = true;
+          }
+        }
         /* 追进度时不要每 2 页就整屏重画+刷屏（会拖慢排版也让界面乱闪）：
-         * 只在“当前页刚好可显示”和“整章排完”时各通知一次。 */
-        if (pages_before <= state.current_page && pages_after > state.current_page) redraw = true;
+         * 只在“当前页刚好可显示”时通知一次。
+         * 整章排完只在还显示着忙碌标记、或非沉浸模式需要更新页码分母时重绘；
+         * 否则内容没变，会白白多刷一次屏（换章/开书时表现为闪一下）。 */
+        if (pages_before <= state.current_page && pages_after > state.current_page &&
+            !m_waiting_page) redraw = true;
         if (parser->is_layout_done() && !m_layout_done_reported)
         {
           m_layout_done_reported = 1;
-          redraw = true;
+          if (m_busy_on_screen || !reading_settings_get_immersive()) redraw = true;
         }
         if (redraw) ui_request_redraw = 1;
 
@@ -462,7 +476,21 @@ void EpubReader::render()
   if (parser->get_page_count() <= 0)
   {
     /* 后台排版尚未产出首页：显示忙碌标记，等排版线程置 ui_request_redraw。 */
+    m_waiting_page = 1;
     show_busy_once();
+    return;
+  }
+
+  /* 换章/开书（用户字体异步排版）时当前页还没排出来（占位空页或页码越界）：
+   * 不要渲染并刷新一帧空白或越界提示，跳过本次刷新，
+   * 等后台排版产出正文后的 ui_request_redraw 再画。 */
+  if (!parser->is_layout_done() && reading_settings_get_font_index() != 0 &&
+      (state.current_page >= parser->get_page_count() ||
+       parser->page_is_blank(state.current_page)))
+  {
+    m_waiting_page = 1;
+    ui_skip_flush_once = 1;
+    if (!m_layout_running) start_layout_thread();
     return;
   }
 

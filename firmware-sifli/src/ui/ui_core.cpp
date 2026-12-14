@@ -18,6 +18,7 @@ rt_mq_t ui_touch_queue = RT_NULL;
 volatile int ui_new_input_enabled = 0;
 volatile int ui_request_sleep = 0;
 volatile int ui_request_redraw = 0;
+volatile int ui_skip_flush_once = 0;
 volatile int ui_request_shutdown = 0;
 volatile int ui_freeze = 0;   /* 1 = 暂停重绘（导出帧缓冲期间保证画面完整） */
 volatile int ui_usb_mode_request = 0;

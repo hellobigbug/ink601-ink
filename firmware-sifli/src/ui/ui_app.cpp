@@ -226,6 +226,14 @@ void UiApp::tick(bool flush)
     return;
   }
 
+  /* 阅读页在换章/换书时首屏还没排出来：本帧帧缓冲未变，直接跳过 EPD 刷新，
+   * 等排版线程完成后的重绘一次刷出来，避免“空白页/半页”闪一下。 */
+  if (ui_skip_flush_once)
+  {
+    ui_skip_flush_once = 0;
+    return;
+  }
+
   if (m_full_once)
   {
     m_full_once = false;

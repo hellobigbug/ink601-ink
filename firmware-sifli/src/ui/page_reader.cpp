@@ -177,6 +177,7 @@ void PageReader::openReader(uint16_t section)
     m_reader = nullptr;
   }
   EpubListItem &item = epub_list_state.epub_list[m_index];
+  m_chapter_clean_pending = false;
   m_reader = new EpubReader(item, r);
   m_reader->set_state_section(section);
   if (!m_reader->load())
@@ -330,23 +331,43 @@ void PageReader::afterTurn()
     m_turn_page = it.current_page;
     m_turns++;
     /* 翻页波形：默认走官方 GL16 灰阶差分（不闪、无残影），
-     * 每 N 页插一次 GC16 清屏；换章必全刷。即使设置了“极速黑白”，
-     * 阅读页也不使用 12 帧黑白波形（残影重，2026-12-12 实测）。 */
+     * 每 N 页插一次 GC16 清屏；换章时不再 GC16 全刷（会整屏黑闪），
+     * 先按普通 GL16 显示，排版完成知道本章总页数后：
+     *   >15 页 → 做一次隐形全刷（reinforce，清残影但不黑屏）
+     *   ≤15 页 → 不做强制全刷。 */
     int period = screen_get_full_refresh_period();
     bool need_full = sec_changed || period == 0 ||
                      (period > 0 ? (m_turns % period == 0) : (m_turns % 10 == 0));
+    bool handled = false;
+    if (!sec_changed && m_chapter_clean_pending && m_reader && m_reader->pages_known())
+    {
+      int total = m_reader->total_pages();
+      m_chapter_clean_pending = false;
+      if (total > 15)
+        ui_board_epd_request_reinforce();   /* 长章节：隐形全刷一次清残影，不黑屏 */
+      else
+        ui_board_epd_request_gl16();        /* 短章节（≤15 页）：不强行全刷 */
+      handled = true;
+    }
     if (sec_changed)
-      ui_board_epd_request_full();         /* 换到新章节：全刷一次清残影 */
-    else if (need_full)
-      ui_board_epd_request_reinforce();   /* 周期清屏：隐形全刷，不黑屏 */
-    else if (ui_settings().official_refresh)
-      ui_board_epd_request_gl16();      /* 全局官方刷新：翻页一律用官方局刷波形 */
-    else if (period < 0 && !m_reader->current_page_has_image())
-      ui_board_epd_request_partial();   /* “极速黑白”：12 帧局刷翻页，最快 */
-    else if (period < 0)
-      ui_board_epd_request_gl16();      /* 极速模式下遇插图页：黑白波形不刷新灰色像素，改用 GL16 */
-    else
-      ui_board_epd_request_gl16();
+    {
+      ui_board_epd_request_gl16();          /* 换章：普通灰阶局刷，不闪 */
+      m_chapter_clean_pending = true;       /* 等排版知道总页数后再决定是否清 */
+      handled = true;
+    }
+    if (!handled)
+    {
+      if (need_full)
+        ui_board_epd_request_reinforce();   /* 周期清屏：隐形全刷，不黑屏 */
+      else if (ui_settings().official_refresh)
+        ui_board_epd_request_gl16();        /* 全局官方刷新：翻页一律用官方局刷波形 */
+      else if (period < 0 && !m_reader->current_page_has_image())
+        ui_board_epd_request_partial();     /* “极速黑白”：12 帧局刷翻页，最快 */
+      else if (period < 0)
+        ui_board_epd_request_gl16();        /* 极速模式下遇插图页：黑白波形不刷新灰色像素，改用 GL16 */
+      else
+        ui_board_epd_request_gl16();
+    }
   }
   if (m_sv_valid && m_sv_idx == m_index &&
       m_sv_sec == it.current_section && m_sv_page == it.current_page)

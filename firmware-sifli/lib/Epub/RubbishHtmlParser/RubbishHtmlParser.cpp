@@ -514,7 +514,7 @@ void RubbishHtmlParser::layout_one_block(Block *block)
 {
     // 阶段 1：文字排版（不持锁，耗时操作）
     block->layout(m_layout_renderer, m_layout_epub);
-    rt_thread_delay(1);
+    rt_thread_yield();   /* 让出 CPU；不用 1ms 延时（一章几百个块会平白多几百 ms） */
 
     // 阶段 2：分页（持锁，快速操作）
     rt_mutex_take(m_pages_mutex, RT_WAITING_FOREVER);
@@ -522,6 +522,13 @@ void RubbishHtmlParser::layout_one_block(Block *block)
     if (block->getType() == BlockType::TEXT_BLOCK)
     {
         TextBlock *textBlock = (TextBlock *)block;
+        /* 空块（如仅用于包裹段落的 <div>、空 <p>）：不排版、不加段距、不加边距，
+         * 否则每个空块都会额外插入一段段距 */
+        if (textBlock->line_breaks.empty())
+        {
+            rt_mutex_release(m_pages_mutex);
+            return;
+        }
         if (textBlock->margin_top() > 0)
         {
             m_layout_y += textBlock->margin_top();
@@ -539,9 +546,9 @@ void RubbishHtmlParser::layout_one_block(Block *block)
             pages.back()->elements.push_back(new PageLine(textBlock, i, m_layout_y));
             m_layout_y += m_layout_line_height;
         }
-        /* 段距：在原有 0.8 行基础间距上加用户设定的百分比 */
+        /* 段距：完全由用户的“段间距”百分比控制（0% = 段间无额外空白） */
         m_layout_y += (int)(m_layout_line_height *
-                            (0.8f + reading_settings_get_para() / 100.0f));
+                            (reading_settings_get_para() / 100.0f));
         m_layout_y += textBlock->margin_bottom();
     }
     else if (block->getType() == BlockType::IMAGE_BLOCK)

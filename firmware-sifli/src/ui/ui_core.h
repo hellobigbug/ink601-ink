@@ -144,6 +144,7 @@ extern "C"
   extern volatile int ui_new_input_enabled;
   extern volatile int ui_request_sleep;
   extern volatile int ui_request_redraw;
+  extern volatile int ui_skip_flush_once;   /* 本帧内容尚未就绪：跳过本次 EPD 刷新，等排版完成后的重绘 */
   extern volatile int ui_request_shutdown;
   extern volatile int ui_freeze;   /* 电源键长按：退出主循环→关机页→休眠 */
   extern volatile int ui_usb_mode_request;  /* 手动请求进入 USB 存储模式（文件页「U 盘模式」） */
