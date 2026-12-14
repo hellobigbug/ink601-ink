@@ -90,7 +90,14 @@ void EpubReader::layout_thread_func()
         if (m_waiting_page)
         {
           int pc = parser->get_page_count();
-          if (state.current_page < pc && !parser->page_is_blank(state.current_page))
+          if (state.current_page >= pc && parser->is_layout_done() && pc > 0)
+          {
+            /* 重新排版后章节变短（如段间距改小），恢复的页码越界：钳到末页 */
+            state.current_page = (uint16_t)(pc - 1);
+            m_waiting_page = 0;
+            redraw = true;
+          }
+          else if (state.current_page < pc && !parser->page_is_blank(state.current_page))
           {
             m_waiting_page = 0;
             redraw = true;
@@ -105,7 +112,7 @@ void EpubReader::layout_thread_func()
         if (parser->is_layout_done() && !m_layout_done_reported)
         {
           m_layout_done_reported = 1;
-          if (m_busy_on_screen || !reading_settings_get_immersive()) redraw = true;
+          if (m_busy_on_screen || m_waiting_page || !reading_settings_get_immersive()) redraw = true;
         }
         if (redraw) ui_request_redraw = 1;
 
