@@ -80,8 +80,11 @@ void ui_settings_load(void)
     strncpy(s_settings.shelf_path, "/sdcard/Documents", sizeof(s_settings.shelf_path) - 1);
 }
 
+static bool s_save_pending = false;
+
 void ui_settings_save(void)
 {
+  s_save_pending = false;
   char buf[384];
   int len = rt_snprintf(buf, sizeof(buf),
                         "timeout_min=%d\nbt_enabled=%d\ncold=%d\nwarm=%d\n"
@@ -112,4 +115,14 @@ void ui_settings_save(void)
   }
   write(fd, buf, len);
   close(fd);
+}
+
+void ui_settings_save_deferred(void)
+{
+  s_save_pending = true;
+}
+
+void ui_settings_flush_save(void)
+{
+  if (s_save_pending) ui_settings_save();
 }

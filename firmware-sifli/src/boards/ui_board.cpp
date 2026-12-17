@@ -17,6 +17,7 @@ extern "C"
   void epd_display_request_reinforce(void);
   void epd_display_power_down(void);
   void set_part_disp_times(int val);
+  void epd_display_set_official_only(int on);
 }
 
 #if defined(BSP_USING_BOARD_SF32_OED_EPD_BC601)
@@ -65,6 +66,11 @@ extern "C"
   void ui_board_epd_set_full_refresh_period(int period)
   {
     set_part_disp_times(period);
+  }
+
+  void ui_board_epd_set_official_only(int on)
+  {
+    epd_display_set_official_only(on);
   }
 
   int ui_board_panel_temperature(void)

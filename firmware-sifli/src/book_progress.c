@@ -23,16 +23,24 @@ void book_progress_save(const book_progress_entry *entries, int count, const cha
 
     if (last_path && last_path[0])
     {
-        len += snprintf(s_buf + len, sizeof(s_buf) - len, "last=%s\n", last_path);
+        /* snprintf 返回“本应写入”的长度，缓冲装不下时会大于剩余容量；
+         * 不夹紧的话下面的 write(fd, s_buf, len) 会越界读栈/静态缓冲。 */
+        int n = snprintf(s_buf + len, sizeof(s_buf) - len, "last=%s\n", last_path);
+        if (n > 0 && (size_t)n < sizeof(s_buf) - (size_t)len) len += n;
+        else if (len < (int)sizeof(s_buf)) len = (int)sizeof(s_buf) - 1;
     }
     for (i = 0; i < count && len < (int)sizeof(s_buf) - 80; i++)
     {
         if (!entries[i].path[0])
             continue;
-        len += snprintf(s_buf + len, sizeof(s_buf) - len, "%s\t%u\t%u\n",
-                        entries[i].path,
-                        (unsigned)entries[i].current_section,
-                        (unsigned)entries[i].current_page);
+        int n = snprintf(s_buf + len, sizeof(s_buf) - len, "%s\t%u\t%u\t%u\t%u\n",
+                         entries[i].path,
+                         (unsigned)entries[i].current_section,
+                         (unsigned)entries[i].current_page,
+                         (unsigned)entries[i].current_offset,
+                         (unsigned)entries[i].current_pct);
+        if (n > 0 && (size_t)n < sizeof(s_buf) - (size_t)len) len += n;
+        else break;   /* 放不下整行就停手，保留已写入的完整行 */
     }
 
     int fd = open(PROGRESS_FILE, O_WRONLY | O_CREAT | O_TRUNC);
@@ -88,10 +96,18 @@ int book_progress_load(book_progress_entry *entries, int max_count,
                 if (t2 && line[0])
                 {
                     *t2 = '\0';
+                    char *t3 = strchr(t2 + 1, '\t');
+                    /* 第四列（章节内偏移）、第五列（全书百分比）缺失时保持 0，兼容旧进度文件。 */
+                    if (t3) *t3 = '\0';
+                    char *t4 = t3 ? strchr(t3 + 1, '\t') : NULL;
+                    if (t4) *t4 = '\0';
                     strncpy(entries[cnt].path, line, BOOK_PROGRESS_MAX_PATH - 1);
                     entries[cnt].path[BOOK_PROGRESS_MAX_PATH - 1] = '\0';
                     entries[cnt].current_section = (unsigned short)atoi(t1 + 1);
                     entries[cnt].current_page = (unsigned short)atoi(t2 + 1);
+                    entries[cnt].current_offset = t3 ? (unsigned int)strtoul(t3 + 1, NULL, 10) : 0u;
+                    entries[cnt].current_pct = t4 ? (unsigned char)strtoul(t4 + 1, NULL, 10) : 0u;
+                    if (entries[cnt].current_pct > 100) entries[cnt].current_pct = 100;
                     cnt++;
                 }
             }

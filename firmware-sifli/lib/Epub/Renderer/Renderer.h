@@ -50,6 +50,8 @@ public:
   virtual void flush_area(int x, int y, int width, int height){};
   /* 上一次异步扫描未完成时被推迟的刷屏，在主循环空闲处重试 */
   virtual void poll_rescan(){};
+  /* 是否有被推迟的快照等待提交（主循环据此缩短等待超时） */
+  virtual bool flush_pending() const { return false; };
 
   virtual int get_page_width() = 0;
   virtual int get_page_height() = 0;
@@ -60,6 +62,8 @@ public:
   void set_margin_bottom(int margin_bottom) { this->margin_bottom = margin_bottom; }
   void set_margin_left(int margin_left) { this->margin_left = margin_left; }
   void set_margin_right(int margin_right) { this->margin_right = margin_right; }
+  int get_margin_top() const { return margin_top; }
+  int get_margin_left() const { return margin_left; }
   // deep sleep helper - persist any state to disk that may be needed on wake
   virtual bool dehydrate() { return false; };
   // deep sleep helper - retrieve any state from disk after wake

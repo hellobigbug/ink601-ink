@@ -19,13 +19,46 @@ void save()
   if (fd < 0) return;
   for (int i = 0; i < s_count; i++)
   {
-    char line[420];
-    int n = rt_snprintf(line, sizeof(line), "%u|%u|%s|%s\n",
+    char line[440];
+    int n = rt_snprintf(line, sizeof(line), "%u|%u|%lu|%s|%s\n",
                         (unsigned)s_bm[i].section, (unsigned)s_bm[i].page,
+                        (unsigned long)s_bm[i].offset,
                         s_bm[i].path, s_bm[i].title);
-    write(fd, line, n);
+    if (n > 0) write(fd, line, n);
   }
   close(fd);
+}
+
+/* 解析一行书签。新格式：章节|页|偏移|路径|标题；旧格式：章节|页|路径|标题。 */
+void parse_line(char *line)
+{
+  if (s_count >= MAX_BM) return;
+  char *p1 = strchr(line, '|');
+  char *p2 = p1 ? strchr(p1 + 1, '|') : nullptr;
+  char *p3 = p2 ? strchr(p2 + 1, '|') : nullptr;
+  char *p4 = p3 ? strchr(p3 + 1, '|') : nullptr;
+  if (!p1 || !p2 || !p3) return;
+
+  BookmarkEntry &e = s_bm[s_count];
+  memset(&e, 0, sizeof(e));
+  e.section = (uint16_t)atoi(line);
+  e.page = (uint16_t)atoi(p1 + 1);
+  if (p4)
+  {
+    *p1 = *p2 = *p3 = *p4 = '\0';
+    e.offset = (uint32_t)strtoul(p2 + 1, nullptr, 10);
+    strncpy(e.path, p3 + 1, sizeof(e.path) - 1);
+    strncpy(e.title, p4 + 1, sizeof(e.title) - 1);
+  }
+  else
+  {
+    /* 旧格式没有偏移列，按页码定位。 */
+    *p1 = *p2 = *p3 = '\0';
+    e.offset = 0;
+    strncpy(e.path, p2 + 1, sizeof(e.path) - 1);
+    strncpy(e.title, p3 + 1, sizeof(e.title) - 1);
+  }
+  s_count++;
 }
 }
 
@@ -36,32 +69,40 @@ void bookmarks_load(void)
   s_count = 0;
   int fd = open(CFG, O_RDONLY);
   if (fd < 0) return;
-  char buf[4096];
-  int n = read(fd, buf, sizeof(buf) - 1);
-  close(fd);
-  if (n <= 0) return;
-  buf[n] = '\0';
-  char *line = buf;
-  while (line && *line && s_count < MAX_BM)
+
+  /*
+   * 按块读、按行解析：32 条书签每行可达 400 字节，整文件超过 12 KB，
+   * 一次性读进定长缓冲会截断后半部分书签。
+   */
+  char chunk[256];
+  char line[512];
+  int used = 0;
+  while (s_count < MAX_BM)
   {
-    char *nl = strchr(line, '\n');
-    if (nl) *nl = '\0';
-    char *p1 = strchr(line, '|');
-    char *p2 = p1 ? strchr(p1 + 1, '|') : nullptr;
-    char *p3 = p2 ? strchr(p2 + 1, '|') : nullptr;
-    if (p1 && p2 && p3)
+    int n = read(fd, chunk, sizeof(chunk));
+    if (n <= 0) break;
+    for (int i = 0; i < n && s_count < MAX_BM; i++)
     {
-      *p1 = *p2 = *p3 = '\0';
-      BookmarkEntry &e = s_bm[s_count];
-      memset(&e, 0, sizeof(e));
-      e.section = (uint16_t)atoi(line);
-      e.page = (uint16_t)atoi(p1 + 1);
-      strncpy(e.path, p2 + 1, sizeof(e.path) - 1);
-      strncpy(e.title, p3 + 1, sizeof(e.title) - 1);
-      s_count++;
+      const char c = chunk[i];
+      if (c == '\n')
+      {
+        line[used] = '\0';
+        if (used > 0) parse_line(line);
+        used = 0;
+      }
+      else if (used < (int)sizeof(line) - 1)
+      {
+        line[used++] = c;
+      }
+      /* 超长行直接丢弃尾部，避免溢出 */
     }
-    line = nl ? nl + 1 : nullptr;
   }
+  if (used > 0 && s_count < MAX_BM)
+  {
+    line[used] = '\0';
+    parse_line(line);
+  }
+  close(fd);
 }
 
 int bookmarks_count(void)
@@ -77,21 +118,23 @@ const BookmarkEntry &bookmark_at(int index)
   return s_bm[index];
 }
 
-int bookmarks_find(const char *path, int section, int page)
+int bookmarks_find(const char *path, int section, int page, uint32_t offset)
 {
   bookmarks_load();
   for (int i = 0; i < s_count; i++)
   {
-    if (s_bm[i].section == section && s_bm[i].page == page && !strcmp(s_bm[i].path, path))
-      return i;
+    if (s_bm[i].section != section || strcmp(s_bm[i].path, path)) continue;
+    /* 旧书签没有偏移，只能按页码比对；新书签按偏移比对，避免大章节分段后页码重复。 */
+    const bool same = s_bm[i].offset ? (s_bm[i].offset == offset) : (s_bm[i].page == page);
+    if (same) return i;
   }
   return -1;
 }
 
-int bookmarks_toggle(const char *path, const char *title, int section, int page)
+int bookmarks_toggle(const char *path, const char *title, int section, int page, uint32_t offset)
 {
   bookmarks_load();
-  int idx = bookmarks_find(path, section, page);
+  int idx = bookmarks_find(path, section, page, offset);
   if (idx >= 0)
   {
     bookmarks_remove(idx);
@@ -104,6 +147,7 @@ int bookmarks_toggle(const char *path, const char *title, int section, int page)
   strncpy(e.title, title ? title : "", sizeof(e.title) - 1);
   e.section = (uint16_t)(section < 0 ? 0 : section);
   e.page = (uint16_t)(page < 0 ? 0 : page);
+  e.offset = offset;
   save();
   return 1;
 }

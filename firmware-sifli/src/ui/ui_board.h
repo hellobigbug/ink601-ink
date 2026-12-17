@@ -38,6 +38,8 @@ void ui_board_epd_request_reinforce(void); /* 隐形全刷：清残影但不黑�
 void ui_board_epd_power_down(void);
 /* 全刷周期 → 驱动局刷计数：N>0 每 N 次局刷插一次全刷；0 每次全刷；-1 极速黑白 */
 void ui_board_epd_set_full_refresh_period(int period);
+/* 「全局官方刷新」：1 = 禁用自造快速表，所有刷新走官方波形 */
+void ui_board_epd_set_official_only(int on);
 
 /* ---- 硬件信息 ---- */
 /* 面板温度（℃）：FP9931 初始化时读取，供设置页硬件信息展示 */

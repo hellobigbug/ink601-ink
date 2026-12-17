@@ -353,6 +353,43 @@ void ui_chevron(Renderer *r, int x, int y, int size)
 // 纯黑白网点，快速局刷可正常驱动。
 void ui_dither_mask(Renderer *r, int x, int y, int w, int h)
 {
+  /* 快速路径：竖屏帧缓冲里每个 UI 点直接改一个 4bpp nibble（清为 0）。
+   * 快捷面板/电源菜单每帧要铺约 4.5 万个网点，逐点 draw_pixel 的旋转、
+   * 边界检查与函数调用是拖动卡顿的主要来源；这里按帧缓冲行序直接写入。 */
+  uint8_t *fb = r->raw_framebuffer();
+  if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT)
+  {
+    const int stride = EPD_WIDTH / 2;
+    const int ox = x + r->get_margin_left();
+    const int oy = y + r->get_margin_top();
+    for (int yy = y; yy < y + h; yy += 3)
+    {
+      const int row = (yy - y) / 3;
+      const int xoff = (row & 1) ? 1 : 0;
+      const int sy = oy + yy;
+      if (sy < 0 || sy >= EPD_WIDTH) continue;
+      const size_t byte_col = (size_t)(sy >> 1);
+      const uint8_t keep = (sy & 1) ? 0x0Fu : 0xF0u;
+      int xx = x + xoff;
+      int ux = ox + xx;
+      if (ux < 0)
+      {
+        const int skip = (-ux + 2) / 3;
+        xx += skip * 3;
+        ux += skip * 3;
+      }
+      if (ux >= EPD_HEIGHT) continue;
+      int stop = x + w;
+      if (ox + stop > EPD_HEIGHT) stop = EPD_HEIGHT - ox;
+      uint8_t *p = fb + (size_t)(EPD_HEIGHT - 1 - ux) * stride + byte_col;
+      const int step = stride * 3;
+      for (; xx < stop; xx += 3, p -= step)
+      {
+        *p &= keep;
+      }
+    }
+    return;
+  }
   for (int yy = y; yy < y + h; yy += 3)
   {
     int row = (yy - y) / 3;
@@ -600,7 +637,7 @@ void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
   h = Kk::TAB_H;
 }
 
-/* 浮动标签栏：白底胶囊轮廓；选中项黑色胶囊（反白图标 + 文字），未选中为黑色图标 + 文字 */
+/* 底栏：一条发丝线分隔内容与导航；选中项图标+文字加粗并带短横条，不铺黑底。 */
 void ui_draw_bottom_nav(Renderer *renderer, int selected)
 {
   static const char *kLabels[UiTheme::TAB_COUNT] = {"书库", "文件", "设置"};

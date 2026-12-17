@@ -3,6 +3,7 @@
 #include <tjpgd.h>
 #include <string>
 #include "ImageHelper.h"
+#include "AreaScale.h"
 
 size_t read_jpeg_data(
     JDEC *jdec,    /* Pointer to the decompression object */
@@ -29,6 +30,11 @@ private:
   Renderer *renderer;
   int x_pos;
   int y_pos;
+  // 面积平均缩放（见 AreaScale.h）；内存不足时 use_scaler=false，回退逐像素直出
+  AreaScale scaler;
+  uint8_t *gray_row = nullptr;
+  int band_bottom = -1;
+  bool use_scaler = false;
 
   friend size_t read_jpeg_data(
       JDEC *jdec,    /* Pointer to the decompression object */

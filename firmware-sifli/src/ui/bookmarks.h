@@ -8,12 +8,15 @@ struct BookmarkEntry
   char title[100];
   uint16_t section;
   uint16_t page;
+  /* 章节内正文偏移；大章节跨分段后页码会重复，书签必须靠它定位。
+   * 旧格式没有这一列时为 0，按页码回退。 */
+  uint32_t offset;
 };
 
 void bookmarks_load(void);
 int bookmarks_count(void);
 const BookmarkEntry &bookmark_at(int index);
-int bookmarks_find(const char *path, int section, int page);
+int bookmarks_find(const char *path, int section, int page, uint32_t offset = 0);
 // 添加/取消当前页书签；返回 1=已添加 0=已移除 -1=失败
-int bookmarks_toggle(const char *path, const char *title, int section, int page);
+int bookmarks_toggle(const char *path, const char *title, int section, int page, uint32_t offset = 0);
 void bookmarks_remove(int index);

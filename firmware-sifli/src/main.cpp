@@ -99,6 +99,8 @@ void apply_saved_progress(void)
                 {
                     epub_list_state.epub_list[i].current_section = ents[j].current_section;
                     epub_list_state.epub_list[i].current_page = ents[j].current_page;
+                    epub_list_state.epub_list[i].current_offset = ents[j].current_offset;
+                    epub_list_state.epub_list[i].progress_pct = ents[j].current_pct;
                     break;
                 }
             }
@@ -117,8 +119,11 @@ void apply_saved_progress(void)
     }
 }
 
+volatile int g_progress_save_pending = 0;
+
 void save_reading_progress(void)
 {
+    g_progress_save_pending = 0;
     static book_progress_entry ents[BOOK_PROGRESS_MAX_BOOKS];
     int n = epub_list_state.num_epubs;
     if (n <= 0)
@@ -131,11 +136,22 @@ void save_reading_progress(void)
         strncpy(ents[i].path, epub_list_state.epub_list[i].path, BOOK_PROGRESS_MAX_PATH - 1);
         ents[i].current_section = epub_list_state.epub_list[i].current_section;
         ents[i].current_page = epub_list_state.epub_list[i].current_page;
+        ents[i].current_offset = epub_list_state.epub_list[i].current_offset;
+        ents[i].current_pct = epub_list_state.epub_list[i].progress_pct;
     }
     const char *last = NULL;
     if (g_last_read_index >= 0 && g_last_read_index < n)
         last = epub_list_state.epub_list[g_last_read_index].path;
     book_progress_save(ents, n, last);
+}
+
+/* 把翻页/设置产生的落盘请求放到刷屏之后执行：屏幕刷新先提交，
+ * 小文件写入与 EPD 波形扫描异步重叠，不再挡在点击→出画面之间。 */
+static void ui_flush_deferred_saves(void)
+{
+    if (g_progress_save_pending) save_reading_progress();
+    reading_settings_flush_save();
+    ui_settings_flush_save();
 }
 
 static volatile int g_pan_init_state = 0;
@@ -1047,6 +1063,7 @@ void main_task(void *param)
   screen_init(ui_settings().timeout_min);   /* 单位是分钟；从 /ui.cfg 恢复，默认 30 */
   screen_load_full_refresh_period();          /* 读取上次选择的刷新模式 */
   ui_board_epd_set_full_refresh_period(screen_get_full_refresh_period());
+  ui_board_epd_set_official_only(ui_settings().official_refresh);
 
   while (!ui_request_shutdown &&
          (rt_tick_get_millisecond() - last_user_interaction < 60 * 1000 * 60 * TIMEOUT_SHUTDOWN_TIME))
@@ -1075,6 +1092,7 @@ void main_task(void *param)
         /* P0-4：强制停排版/预热线程并【阻塞确认退出】后再卸载文件系统。
          * 替代旧的 40×50ms=2s 盲等：超时卸载时排版线程仍可能经
          * ImageBlock/ZipFile 访问 dfs → elm/dhara UAF / 坏盘。 */
+        ui_flush_deferred_saves();
         ui_reader_quiesce();
         epd_font_ft_preheat_stop();
         ui_reader_persist();
@@ -1152,6 +1170,7 @@ void main_task(void *param)
       {
         have_idle_state = true;
         board->wakeup_filesystem();
+        ui_flush_deferred_saves();
         ui_reader_persist();   /* 休眠前落盘 */
         /* 官方运行期从不把 SPI1 引脚复用走：屏保页仍会预取封面，一旦此刻
          * 引脚是 GPIO 下拉，封面线程会读到随机扇区。SD 只在真正深睡时停。 */
@@ -1165,8 +1184,11 @@ void main_task(void *param)
      * 必须按 sizeof(UIAction) 接收；用 uint32_t 收会留下 3 字节栈垃圾，
      * UI_TOUCH_EVENT 变成 0xFFFFFFxx 负值，触摸队列永远得不到分发。 */
     UIAction msg_data = NONE;
+    /* 有被推迟的 EPD 快照时用短超时轮询，扫描一结束就立刻补交新帧；
+     * 否则保持 100ms 空闲轮询，兼顾误丢唤醒时的触摸补排空延迟。 */
+    const int wait_ms = (renderer && renderer->flush_pending()) ? 5 : 100;
     const bool got_msg =
-        (rt_mq_recv(ui_queue, &msg_data, sizeof(UIAction), rt_tick_from_millisecond(500)) == RT_EOK);
+        (rt_mq_recv(ui_queue, &msg_data, sizeof(UIAction), rt_tick_from_millisecond(wait_ms)) == RT_EOK);
     if (got_msg)
     {
       UIAction ui_action = (UIAction)msg_data;
@@ -1351,8 +1373,11 @@ void main_task(void *param)
 
     } else {
       // ============================================================
-      // rt_mq_recv 超时（500ms 无按键）— 内置 SD 常开，不再停车
+      // rt_mq_recv 超时 — 内置 SD 常开，不再停车。
+      // 若触摸唤醒消息恰好因 ui_queue 满而被丢弃，这里补一次队列排空，
+      // 避免已入队的点击一直等到下一条按键消息才处理（最长 500ms 卡顿）。
       // ============================================================
+      ui_drain_touch_queue(true);
     }
 
     /* 电源键长按：3 秒弹电源菜单，继续按到 10 秒强制重启 */
@@ -1464,12 +1489,17 @@ void main_task(void *param)
       g_ui->idleClean();
       if (g_ui->isDirty()) g_ui->tick();
     }
+    ui_flush_deferred_saves();
     // 空闲时才长延时；有消息时仅短让出，避免积压唤醒每条空转 50ms 造成滚雪球延迟
     rt_thread_mdelay(got_msg ? 2 : 50);
   }
 
   g_monitor_stop = 1;   /* 进入关机/深睡，停止心跳监控避免误复位 */
   ulog_i("main", "Saving state");
+  /* 深度休眠会下电 TF 卡：先让阅读会话落盘并释放 ZIP、字体与章节句柄。 */
+  ui_flush_deferred_saves();
+  ui_reader_quiesce();
+  ui_reader_persist();
   renderer->dehydrate();
   board->stop_filesystem();
   renderer->set_margin_bottom(0);

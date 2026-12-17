@@ -58,8 +58,9 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   const int CW = Kk::CONTENT_W;
   const int SY = Kk::SAFE_BOTTOM - SHEET_H;
 
-  ui_round_fill(renderer, 0, SY, W, SHEET_H + Kk::R_SHEET, Kk::R_SHEET, Kk::PAPER);
-  ui_round_stroke(renderer, 0, SY, W, SHEET_H + Kk::R_SHEET, Kk::R_SHEET, Kk::HAIR, Kk::INK);
+  /* 面板：白底 + 顶部一条发丝线，不画圆角粗描边。 */
+  renderer->fill_rect(0, SY, W, SHEET_H + Kk::R_SHEET, Kk::PAPER);
+  renderer->fill_rect(0, SY, W, Kk::HAIR, Kk::INK);
   renderer->fill_rect(0, Kk::SAFE_BOTTOM, W, Kk::R_SHEET + 4, Kk::PAPER);   // 安全区外保持全白
   Kk::grabber(renderer, SY + 10);
 
@@ -100,6 +101,7 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
     Kk::text_c(renderer, cx, TY + 38, items[i].label, Kk::T_CAPTION, false, Kk::INK);
     g_ui_controls.add(M + slot * i, TY, slot, TH, items[i].id, UI_CTL_TAP);
   }
+  renderer->fill_rect(M, TY - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
 }
 
 UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)

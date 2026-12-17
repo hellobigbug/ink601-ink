@@ -104,6 +104,12 @@ const char *font_manager_get_name(int index)
     return g_font_list[index].name;
 }
 
+const char *font_manager_get_path(int index)
+{
+    if (index <= 0 || index >= g_font_count) return "";
+    return g_font_list[index].path;
+}
+
 int font_manager_get_current(void) { return g_current_font; }
 
 int font_manager_select(int index, int pixel_size)

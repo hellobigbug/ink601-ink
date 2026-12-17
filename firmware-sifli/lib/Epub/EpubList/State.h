@@ -14,6 +14,12 @@ typedef struct
   uint16_t current_section;//记录当前阅读的章节编号（从0开始）
   uint16_t current_page;//记录当前章节内的页码（从0开始）
   uint16_t pages_in_current_section;//记录当前章节总共有多少页
+  /* 章节内规范化正文偏移。大章节按分段加载后页码会在分段内重复，
+   * 恢复进度必须靠这一项；旧进度没有它时为 0，等价于章首。 */
+  uint32_t current_offset;
+  /* 全书进度百分比（0..100），离开阅读页时由会话按章节字节累计算出。
+   * 书架显示用；未在本次开机打开过的书为 0。 */
+  uint8_t progress_pct;
 } EpubListItem;
 
 // this is held in the RTC memory

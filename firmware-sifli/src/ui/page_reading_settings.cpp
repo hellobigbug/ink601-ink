@@ -185,14 +185,16 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
   {
     const int n = m_font_count < FONT_ROWS ? m_font_count : FONT_ROWS;
     Kk::group_header(renderer, LIST_Y - Kk::SP_4, "选择字体");
-    const int ly = LIST_Y + Kk::SP_1;
+    const int ly = LIST_Y;
     const int rh = Kk::ROW_H_PLAIN;
-    Kk::fill(renderer, M, ly, CW, rh * n + Kk::SP_2, Kk::R_CARD, Kk::PAPER);
-    Kk::outline(renderer, M, ly, CW, rh * n + Kk::SP_2, Kk::R_CARD, Kk::STROKE);
+    /* 浮层：白底 + 首尾发丝线，不画粗描边圆角框。 */
+    Kk::fill(renderer, M, ly, CW, rh * n, 0, Kk::PAPER);
+    renderer->fill_rect(M, ly, CW, Kk::HAIR, Kk::INK);
+    renderer->fill_rect(M, ly + rh * n - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
     const int cur = reading_settings_get_font_index();
     for (int i = 0; i < n; i++)
     {
-      const int ry = ly + Kk::SP_2 + i * rh;
+      const int ry = ly + i * rh;
       const int cy = ry + rh / 2;
       Kk::text(renderer, M + 24, cy - Kk::T_BODY / 2, m_fonts[i], Kk::T_BODY, false, Kk::INK);
       if (i == cur) Kk::icon(renderer, Kk::IC_CHECK, M + CW - 32, cy, 24, Kk::INK);
@@ -213,7 +215,7 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
   {
     reading_settings_set_font(id - ID_FONT_ITEM_BASE);
     m_font_list_open = false;
-    ui_reader_quiesce();
+    ui_reader_mark_settings_changed();
     reading_settings_commit(r);
     app.markDirty();
     return UiEventResult::HANDLED;
@@ -226,7 +228,6 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
   }
   if (id == ID_EXIT)
   {
-    ui_reader_quiesce();
     reading_settings_commit(r);
     ui_reader_mark_settings_changed();
     int levels = 1;
@@ -249,15 +250,15 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
   case ID_IMMERSIVE: reading_settings_toggle_immersive(); break;
   case ID_AUTO_TURN:
     s.auto_turn = !s.auto_turn;
-    ui_settings_save();
+    ui_settings_save_deferred();
     return UiEventResult::HANDLED;
   case ID_TURN_MINUS:
     if (s.turn_sec > 3) s.turn_sec--;
-    ui_settings_save();
+    ui_settings_save_deferred();
     return UiEventResult::HANDLED;
   case ID_TURN_PLUS:
     if (s.turn_sec < 60) s.turn_sec++;
-    ui_settings_save();
+    ui_settings_save_deferred();
     return UiEventResult::HANDLED;
   case ID_SIZE_MINUS:    reading_settings_step_size(-1); break;
   case ID_SIZE_PLUS:     reading_settings_step_size(1); break;
@@ -274,7 +275,9 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
   default:
     return UiEventResult::IGNORED;
   }
-  ui_reader_quiesce();
+  /* 排版变更只打标记：回到阅读页时 PageReader::resume() 按偏移重排并恢复位置。
+   * 这里不能挂起会话，否则每次点按都要重新打开整本书。 */
+  ui_reader_mark_settings_changed();
   reading_settings_commit(r);
   app.markDirty();
   return UiEventResult::HANDLED;
@@ -299,7 +302,6 @@ UiEventResult ReadingSettingsPage::onInput(UiApp &app, const UiInput &input)
 {
   if (input.gesture == UiGesture::SWIPE_DOWN || input.gesture == UiGesture::SWIPE_RIGHT)
   {
-    ui_reader_quiesce();
     reading_settings_commit(UiServices::renderer());
     ui_reader_mark_settings_changed();
     app.requestPop(1);

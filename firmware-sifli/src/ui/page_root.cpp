@@ -14,7 +14,6 @@
 #include <dfs_posix.h>
 
 #include "EpubList/EpubList.h"
-#include "EpubList/Epub.h"
 #include "boards/battery/Battery.h"
 #include "epub_screen.h"
 #include "page_reader.h"
@@ -101,9 +100,8 @@ namespace
 
   int book_pct(const EpubListItem &it)
   {
-    if (it.pages_in_current_section == 0) return 0;
-    int p = (int)it.current_page * 100 / (int)it.pages_in_current_section;
-    return p < 0 ? 0 : (p > 100 ? 100 : p);
+    /* 全书进度由阅读会话按章节字节累计得到；大章节分段后页码不再代表进度。 */
+    return it.progress_pct > 100 ? 100 : (int)it.progress_pct;
   }
 
   const char *book_title(const EpubListItem &it)
@@ -124,7 +122,8 @@ namespace
   }
 
   // ---------------------------------------------------------------------------
-  // 分组列表：iOS 设置页的“圆角卡片 + 行 + 分隔线”
+  // 分组列表：顶/底发丝线 + 行间发丝线，无卡片外框。
+  // 墨水屏上粗描边会在局刷后留一圈残影，层次交给留白与字重。
   // ---------------------------------------------------------------------------
   struct Row
   {
@@ -173,6 +172,7 @@ namespace
       if (i < n - 1) Kk::separator(r, M, ry + rh - 2, CW, icons ? 60 : 20);
       if (row.id) g_ui_controls.add(M, ry, CW, rh, row.id, UI_CTL_TAP);
     }
+    r->fill_rect(M, y + rh * n - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
   }
 
   // 分组之间的固定节奏
@@ -267,6 +267,7 @@ void ShelfManagePage::draw(UiApp &app, Renderer *renderer)
       if (i < n - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 64);
       g_ui_controls.add(M, ry, CW, rh, ID_MG_ROW_BASE + i, UI_CTL_TAP);
     }
+    renderer->fill_rect(M, LY + rh * n - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
   }
   Kk::page_dots(renderer, LY + rh * n + 20, pages, m_page, 0);
 
@@ -313,6 +314,8 @@ UiEventResult ShelfManagePage::onControl(UiApp &app, int id, UiGesture gesture, 
       it.current_section = 0;
       it.current_page = 0;
       it.pages_in_current_section = 0;
+      it.current_offset = 0;
+      it.progress_pct = 0;
       m_sel[i] = false;
     }
     save_reading_progress();
@@ -396,7 +399,7 @@ void shelf_cycle_path()
   idx = (idx + 1) % kShelfPathCount;
   strncpy(ui_settings().shelf_path, kShelfPaths[idx], sizeof(ui_settings().shelf_path) - 1);
   ui_settings().shelf_path[sizeof(ui_settings().shelf_path) - 1] = 0;
-  ui_settings_save();
+  ui_settings_save_deferred();
 }
 
 #define SHELF_INDEX_PATH "/shelf.idx"
@@ -457,6 +460,8 @@ bool shelf_index_load()
       it.current_section = 0;
       it.current_page = 0;
       it.pages_in_current_section = 0;
+      it.current_offset = 0;
+      it.progress_pct = 0;
       count++;
     }
     if (!nl) break;
@@ -622,6 +627,7 @@ public:
       rt_snprintf(pb, sizeof(pb), "%d%%", pct);
       Kk::text_r(renderer, M + CW - 16, y + 104, pb, Kk::T_FOOTNOTE, false, Kk::INK);
       g_ui_controls.add(M, y, CW, CH, ID_HOME_CONTINUE, UI_CTL_TAP);
+      renderer->fill_rect(M, y + CH, CW, Kk::HAIR, Kk::INK);
       y += CH;
     }
 
@@ -696,7 +702,7 @@ public:
     if (id == ID_LIB_VIEW)
     {
       ui_settings().shelf_list = !ui_settings().shelf_list;
-      ui_settings_save();
+      ui_settings_save_deferred();
       m_page = 0;
       return UiEventResult::HANDLED;
     }
@@ -883,7 +889,9 @@ public:
         else
         {
           int n = strlen(e.name);
-          if (n > 5 && !strcasecmp(e.name + n - 5, ".epub"))
+          const bool is_epub = n > 5 && !strcasecmp(e.name + n - 5, ".epub");
+          const bool is_txt = n > 4 && !strcasecmp(e.name + n - 4, ".txt");
+          if (is_epub || is_txt)
           {
             char full[256];
             joinPath(full, sizeof(full), e.name);
@@ -995,14 +1003,18 @@ private:
     if (index < 0)
     {
       if (epub_list_state.num_epubs >= MAX_EPUB_LIST_SIZE) return;
-      Epub epub(full);
-      if (!epub.load()) { rt_kprintf("[ui] failed to open %s\n", full); return; }
       index = epub_list_state.num_epubs++;
       EpubListItem &it = epub_list_state.epub_list[index];
       memset(&it, 0, sizeof(it));
       strncpy(it.path, full, MAX_PATH_SIZE - 1);
-      std::string title = replace_html_entities(epub.get_title());
-      strncpy(it.title, title.c_str(), MAX_TITLE_SIZE - 1);
+      const char *base = strrchr(full, '/');
+      base = base ? base + 1 : full;
+      size_t title_len = strlen(base);
+      if (title_len > 5 && !strcasecmp(base + title_len - 5, ".epub")) title_len -= 5;
+      else if (title_len > 4 && !strcasecmp(base + title_len - 4, ".txt")) title_len -= 4;
+      if (title_len >= MAX_TITLE_SIZE) title_len = MAX_TITLE_SIZE - 1;
+      memcpy(it.title, base, title_len);
+      it.title[title_len] = 0;
       epub_list_state.selected_item = index;
     }
     app.push(new PageReader(index));
@@ -1107,6 +1119,7 @@ private:
       if (i < rows - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 60);
       g_ui_controls.add(M, ry, CW, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP);
     }
+    renderer->fill_rect(M, LY + rh * rows - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
     if (pages > 1)
     {
       char pg[24];
@@ -1172,7 +1185,7 @@ public:
     if (id == ID_SET_ROW_BASE + 1)
     {
       ui_settings().shelf_list = !ui_settings().shelf_list;
-      ui_settings_save();
+      ui_settings_save_deferred();
       return UiEventResult::HANDLED;
     }
     if (id == ID_SET_ROW_BASE + 2) { app.push(new SettingsSubPage(0)); return UiEventResult::HANDLED; }
@@ -1295,6 +1308,7 @@ UiEventResult RootPage::onInput(UiApp &app, const UiInput &input)
 // ===========================================================================
 void SettingsSubPage::applyLight(int id, int x)
 {
+  /* 与 draw() 里的滑条轨道一致：左起 M+80，右止 W-M-80。 */
   const int x0 = Kk::MARGIN + 80, x1 = Kk::W - Kk::MARGIN - 80;
   int pct = (x - x0) * 100 / (x1 - x0);
   if (pct < 0) pct = 0;
@@ -1425,27 +1439,27 @@ UiEventResult SettingsSubPage::onControl(UiApp &app, int id, UiGesture gesture, 
     break;
   case ID_SET_AA:
     s.ui_gray_aa = s.ui_gray_aa ? 0 : 1;
-    ui_settings_save();
+    ui_settings_save_deferred();
     break;
   case ID_SET_DOUBLE:
     s.double_unlock = !s.double_unlock;
-    ui_settings_save();
+    ui_settings_save_deferred();
     break;
   case ID_SET_OFFICIAL:
     s.official_refresh = s.official_refresh ? 0 : 1;
-    ui_settings_save();
+    ui_board_epd_set_official_only(s.official_refresh);
+    ui_settings_save_deferred();
     break;
   case ID_SET_REFRESH:
-    screen_cycle_full_refresh_period(true);
+    screen_cycle_full_refresh_period(true);   /* 内部已保存 /refresh.cfg，不再重复写 */
     ui_board_epd_set_full_refresh_period(screen_get_full_refresh_period());
-    screen_save_full_refresh_period();
     break;
   case ID_SET_FULL:
     ui_board_epd_request_full();
     break;
   case ID_SET_LOCK_STYLE:
     s.lock_style = (s.lock_style + 1) % 4;
-    ui_settings_save();
+    ui_settings_save_deferred();
     break;
   case ID_SET_SLEEP:
   {
@@ -1456,7 +1470,7 @@ UiEventResult SettingsSubPage::onControl(UiApp &app, int id, UiGesture gesture, 
       if (opts[i] == cur) { next = opts[(i + 1) % (sizeof(opts) / sizeof(opts[0]))]; break; }
     s.timeout_min = next;
     screen_init(next);
-    ui_settings_save();
+    ui_settings_save_deferred();
     break;
   }
   default:
@@ -1485,5 +1499,5 @@ void SettingsSubPage::onDragMove(UiApp &app, int id, int x, int y)
 }
 void SettingsSubPage::onDragEnd(UiApp &app, int id, int x, int y)
 {
-  (void)y; applyLight(id, x); ui_settings_save(); app.markDirty();
+  (void)y; applyLight(id, x); ui_settings_save_deferred(); app.markDirty();
 }

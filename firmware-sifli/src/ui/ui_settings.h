@@ -22,4 +22,6 @@ struct UiSettingsData
 
 void ui_settings_load(void);
 void ui_settings_save(void);
+void ui_settings_save_deferred(void);   /* 标记待落盘，主循环刷屏后统一写入 */
+void ui_settings_flush_save(void);
 UiSettingsData &ui_settings(void);

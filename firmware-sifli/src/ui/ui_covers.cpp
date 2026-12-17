@@ -4,6 +4,7 @@
 #include <dfs_posix.h>
 #include <sys/stat.h>
 #include <string>
+#include <strings.h>
 
 #include "Renderer/Renderer.h"
 #include "Renderer/JPEGHelper.h"
@@ -161,6 +162,35 @@ namespace
     close(fd);
   }
 
+  /* 缩小显示时取源图覆盖范围的平均灰阶（0..15），放大时取最近点。
+   * 抖动前先做面积平均，网点才干净，不随缩放比例出现丢行和摩尔纹。 */
+  inline int thumb_gray(const CoverSlot &slot, int bw, int dx, int dy, int w, int h)
+  {
+    int x0 = dx * slot.tw / w, x1 = (dx + 1) * slot.tw / w;
+    int y0 = dy * slot.th / h, y1 = (dy + 1) * slot.th / h;
+    if (x1 <= x0) x1 = x0 + 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    if (x1 > slot.tw) x1 = slot.tw;
+    if (y1 > slot.th) y1 = slot.th;
+    if (x1 - x0 <= 1 && y1 - y0 <= 1)
+    {
+      uint8_t byte = slot.thumb[y0 * bw + x0 / 2];
+      return (x0 & 1) ? (byte >> 4) : (byte & 0x0F);
+    }
+    int sum = 0, n = 0;
+    for (int sy = y0; sy < y1; sy++)
+    {
+      const uint8_t *row = slot.thumb + sy * bw;
+      for (int sx = x0; sx < x1; sx++)
+      {
+        uint8_t byte = row[sx / 2];
+        sum += (sx & 1) ? (byte >> 4) : (byte & 0x0F);
+        ++n;
+      }
+    }
+    return n ? (sum + n / 2) / n : 15;
+  }
+
   /* 竖屏(INVERTED_PORTRAIT)下，UI 的同一列 x 在帧缓冲里是【连续】的一行字节；
    * 而 UI 的同一行 y 是跨 512B 步长的散点（PSRAM 每点约 1µs）。
    * 所以按列整段写：一张 150x200 封面从 ~30ms 降到 ~2ms。 */
@@ -173,15 +203,10 @@ namespace
       uint8_t pat[520];
       for (int dx = 0; dx < w; dx++)
       {
-        int sx = dx * slot.tw / w;
-        if (sx >= slot.tw) sx = slot.tw - 1;
         const uint8_t *bay = kBayer8[(px + dx) & 7];
         for (int dy = 0; dy < h; dy++)
         {
-          int sy = dy * slot.th / h;
-          if (sy >= slot.th) sy = slot.th - 1;
-          uint8_t byte = slot.thumb[sy * bw + sx / 2];
-          int v = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
+          int v = thumb_gray(slot, bw, dx, dy, w, h);
           pat[dy] = ((v * 4) > bay[(py + dy) & 7]) ? 0 : 15;
         }
         int by = EPD_HEIGHT - 1 - (px + dx);
@@ -201,8 +226,6 @@ namespace
     /* 其它旋转/无原生缓冲：退回逐行黑色游程填充 */
     for (int dy = 0; dy < h; dy++)
     {
-      int sy = dy * slot.th / h;
-      if (sy >= slot.th) sy = slot.th - 1;
       const uint8_t *bay = kBayer8[(py + dy) & 7];
       int run0 = -1;
       for (int dx = 0; dx <= w; dx++)
@@ -210,10 +233,7 @@ namespace
         bool on = false;
         if (dx < w)
         {
-          int sx = dx * slot.tw / w;
-          if (sx >= slot.tw) sx = slot.tw - 1;
-          uint8_t byte = slot.thumb[sy * bw + sx / 2];
-          int v = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
+          int v = thumb_gray(slot, bw, dx, dy, w, h);
           on = (v * 4) > bay[(px + dx) & 7];
         }
         if (on && run0 < 0) run0 = dx;
@@ -227,6 +247,8 @@ namespace
     slot.tried = true;
     if (idx < 0 || idx >= epub_list_state.num_epubs) return false;
     EpubListItem &it = epub_list_state.epub_list[idx];
+    const char *ext = strrchr(it.path, '.');
+    if (!ext || strcasecmp(ext, ".epub") != 0) return false;
     char cache_path[96];
     cover_cache_path(it.path, cache_path, sizeof(cache_path));
     if (cover_cache_read(cache_path, slot))

@@ -98,8 +98,11 @@ static int find_font_by_name(const char *name)
  * 持久化
  *========================================================================*/
 
+static bool s_save_pending = false;
+
 void reading_settings_save(void)
 {
+    s_save_pending = false;
     int fd = open(SETTINGS_FILE_PATH, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0) {
         rt_kprintf("[settings] Cannot save to %s\n", SETTINGS_FILE_PATH);
@@ -138,13 +141,25 @@ void reading_settings_save(void)
                MARGINS[g_margin_idx]);
 }
 
+void reading_settings_save_deferred(void)
+{
+    s_save_pending = true;
+}
+
+void reading_settings_flush_save(void)
+{
+    if (s_save_pending) reading_settings_save();
+}
+
 /*==========================================================================
  * 刷新模式持久化（独立文件，避免与阅读设置互相覆盖）
  *========================================================================*/
 extern "C" void app_save_refresh_period(int value)
 {
-    char buf[16];
-    int len = snprintf(buf, sizeof(buf), "%d\n", value);
+    char buf[32];
+    /* 第二行 v=2 是配置版本号：带版本号的文件视为“用户在新固件上做出的选择”，
+     * 加载时不再套用旧默认值迁移。 */
+    int len = snprintf(buf, sizeof(buf), "%d\nv=2\n", value);
     int fd = open("/refresh.cfg", O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0) {
         rt_kprintf("[settings] Cannot save refresh mode\n");
@@ -154,9 +169,10 @@ extern "C" void app_save_refresh_period(int value)
     close(fd);
 }
 
-extern "C" int app_load_refresh_period(int def_value)
+extern "C" int app_load_refresh_period_ex(int def_value, int *legacy)
 {
-    char buf[16] = {0};
+    char buf[32] = {0};
+    if (legacy) *legacy = 0;
     int fd = open("/refresh.cfg", O_RDONLY);
     if (fd < 0)
         return def_value;
@@ -164,7 +180,14 @@ extern "C" int app_load_refresh_period(int def_value)
     close(fd);
     if (n <= 0)
         return def_value;
+    /* 没有版本号 = 旧固件写的文件 */
+    if (legacy) *legacy = (strstr(buf, "v=") == NULL) ? 1 : 0;
     return atoi(buf);
+}
+
+extern "C" int app_load_refresh_period(int def_value)
+{
+    return app_load_refresh_period_ex(def_value, NULL);
 }
 
 void reading_settings_load(Renderer *renderer)
@@ -278,19 +301,9 @@ void reading_settings_apply(Renderer *renderer)
     int new_margin = MARGINS[g_margin_idx];
     int new_bold = BOLD_LEVELS[g_bold_idx];
 
-    if (g_font_changed) {
-        rt_kprintf("Switching font to [%d] %s...\n",
-                   g_font_type_idx, font_manager_get_name(g_font_type_idx));
-        renderer->show_busy();
-        int ret = font_manager_select(g_font_type_idx, new_size);
-        if (ret != 0) {
-            rt_kprintf("Font switch failed: %d, keeping current font\n", ret);
-            g_font_type_idx = font_manager_get_current();
-        }
-    } else {
-        epd_font_ft_set_size(new_size);
-    }
-
+    /* 阅读正文由 src/book2 的独立 TTF 引擎负责，不能把用户字体加载进 UI 的
+     * FreeType 实例：两者缓存和句柄互不认识，旧做法只会白占内存并拖慢重绘。
+     * PageReader::resume() 会按新设置重排正文。 */
     rt_kprintf("Applying settings: font=%s, size=%d, bold=%d, spacing=%.1f, margin=%d\n",
                font_manager_get_name(g_font_type_idx), new_size, new_bold,
                new_spacing, new_margin);
@@ -324,9 +337,9 @@ void reading_settings_use_reader_face(int reader)
     static int s_face_reader = -1;   /* -1 未设置 0 UI 1 阅读 */
     int want = reader ? 1 : 0;
     if (want == s_face_reader) return;
-    if (reader && g_font_type_idx != 0)
-        font_manager_select(g_font_type_idx, FONT_SIZES[g_font_size_idx]);
-    else
+    /* UI 的 FreeType 始终使用内置字体。阅读页的用户字体由 book2/ttf_font
+     * 单独加载，进入阅读时不再切换 FreeType face。 */
+    if (!reader)
         font_manager_select(0, FONT_SIZES[g_font_size_idx]);
     s_face_reader = want;
     g_font_changed = false;
@@ -377,7 +390,7 @@ void reading_settings_commit(Renderer *renderer)
     if (g_settings_changed)
     {
         reading_settings_apply(renderer);
-        reading_settings_save();
+        reading_settings_save_deferred();
         g_settings_changed = false;
         g_font_changed = false;
     }

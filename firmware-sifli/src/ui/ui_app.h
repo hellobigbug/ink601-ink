@@ -62,6 +62,8 @@ public:
   virtual void onDragStart(UiApp &app, int id, int x, int y) { (void)app;(void)id;(void)x;(void)y; }
   virtual void onDragMove(UiApp &app, int id, int x, int y) { (void)app;(void)id;(void)x;(void)y; }
   virtual void onDragEnd(UiApp &app, int id, int x, int y) { (void)app;(void)id;(void)x;(void)y; }
+  // 拖动移动时是否需要立即重绘（如进度滑条只在松手时跳页，可返回 false 省掉重复整屏刷新）
+  virtual bool redrawOnDrag() const { return true; }
 };
 
 class UiApp
@@ -74,6 +76,7 @@ public:
 
   UiApp(const UiApp &) = delete;
   UiApp &operator=(const UiApp &) = delete;
+  void invalidateLowerCache();
 
   Renderer *renderer() const { return m_renderer; }
   void setTouchControls(TouchControls *controls) { m_touch_controls = controls; }
@@ -87,7 +90,7 @@ public:
   UiPage *at(int index) const;
   int depth() const { return m_depth; }
 
-  void markDirty() { m_dirty = true; }
+  void markDirty() { m_dirty = true; invalidateLowerCache(); }
   bool isDirty() const { return m_dirty; }
   // 界面停顿后清一次残影（主循环空闲时调用）
   void idleClean();
@@ -130,4 +133,11 @@ private:
   int m_drag_id;
   int m_fast_count;   // 快速局刷计数，周期性插一次 GC16 清残影
   rt_tick_t m_last_tick = 0;   // 最近一次刷屏时刻
+  /* 非不透明浮层（快捷面板/阅读工具栏）下的底层页面像素缓存：
+   * 拖动浮层控件时只需还原底层快照 + 重绘浮层，避免每帧重绘整页正文。 */
+  uint8_t *m_lower_cache = nullptr;
+  UiPage *m_cache_top = nullptr;
+  int m_cache_depth = -1;
+  int m_cache_start = -1;
+  bool m_lower_cache_valid = false;
 };

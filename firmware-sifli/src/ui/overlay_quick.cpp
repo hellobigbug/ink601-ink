@@ -46,7 +46,7 @@ float QuickPanelPage::uiLineSpacing() const
   return m_reader_font_size > 0 ? reading_settings_get_spacing() / 10.0f : 1.0f;
 }
 
-/* 控制中心样式：上方白色面板（底部两角圆角），下方区域网点压暗，点击关闭 */
+/* 控制中心样式：上方白色面板，下方区域网点压暗，点击关闭 */
 void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
@@ -125,6 +125,7 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
 
 void QuickPanelPage::applySlider(int id, int x)
 {
+  /* 与 draw() 里的滑条轨道保持一致：左起 M+80，右止 W-M-80。 */
   const int x0 = Kk::MARGIN + 80;
   const int x1 = Kk::W - Kk::MARGIN - 80;
   int pct = (x - x0) * 100 / (x1 - x0);
@@ -152,7 +153,7 @@ void QuickPanelPage::onDragEnd(UiApp &app, int id, int x, int y)
 {
   (void)app; (void)y;
   applySlider(id, x);
-  ui_settings_save();
+  ui_settings_save_deferred();
 }
 
 UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -178,7 +179,8 @@ UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, i
     break;
   case ID_OFFICIAL:
     ui_settings().official_refresh = ui_settings().official_refresh ? 0 : 1;
-    ui_settings_save();
+    ui_board_epd_set_official_only(ui_settings().official_refresh);
+    ui_settings_save_deferred();
     app.markDirty();
     break;
   default:

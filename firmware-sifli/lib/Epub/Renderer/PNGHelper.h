@@ -3,6 +3,7 @@
 #include <string>
 #include <PNGdec.h>
 #include "ImageHelper.h"
+#include "AreaScale.h"
 
 class Renderer;
 
@@ -19,6 +20,10 @@ private:
   float x_scale;
   float y_scale;
   uint16_t *tmp_rgb565_buffer;
+  // 面积平均缩放（见 AreaScale.h）；隔行 PNG 或内存不足时 use_scaler=false，回退旧路径
+  AreaScale scaler;
+  uint8_t *gray_row = nullptr;
+  bool use_scaler = false;
 
   PNG png;
 

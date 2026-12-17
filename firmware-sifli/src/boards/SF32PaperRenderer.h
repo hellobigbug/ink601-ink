@@ -121,6 +121,8 @@ public:
     return true;
   }
 
+  bool flush_pending() const override { return m_rescan_pending; }
+
   void poll_rescan() override
   {
     if (!m_rescan_pending || !lcd_device || !m_scan_buffer)

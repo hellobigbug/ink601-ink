@@ -20,6 +20,7 @@ public:
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
   UiEventResult onInput(UiApp &app, const UiInput &input) override;
   void onDragEnd(UiApp &app, int id, int x, int y) override;
+  bool redrawOnDrag() const override { return false; }   /* 进度只在松手时跳页，拖动中不必整屏重刷 */
 
 private:
   PageReader *m_page;

@@ -11,7 +11,8 @@
 // 刷新策略选项：5/10/40 次清屏一次（官方默认 40；其余刷新走 GL16 灰阶差分），0=每次GC16清屏，-1=极速黑白局刷
 static const int kFullRefreshOptions[] = {5, 10, 40, 0, -1};
 static const int kFullRefreshOptionsCount = sizeof(kFullRefreshOptions) / sizeof(kFullRefreshOptions[0]);
-static int full_refresh_idx = 2; // 默认与官方一致：每 40 次局刷做一次完整清屏，其余走 GL16 差分（只驱动变化像素，保留灰阶、不整屏闪）
+static const int kLegacyDefaultOption = 40;   // 旧固件默认值：只用来识别“没被用户改过的旧配置”
+static int full_refresh_idx = 4; // 默认极速黑白：纯黑白页 10 帧翻页（官方 GL16 文本翻页 27 帧），每 10 页一次隐形全刷
 
 // 获取当前全刷周期值
 int screen_get_full_refresh_period()
@@ -46,6 +47,7 @@ void screen_set_full_refresh_period(int value)
 /* 刷新模式持久化：实现放在 reading_settings.cpp（那里已包含 dfs_posix） */
 extern "C" void app_save_refresh_period(int value);
 extern "C" int  app_load_refresh_period(int def_value);
+extern "C" int  app_load_refresh_period_ex(int def_value, int *legacy);
 
 void screen_save_full_refresh_period(void)
 {
@@ -54,7 +56,18 @@ void screen_save_full_refresh_period(void)
 
 void screen_load_full_refresh_period(void)
 {
-  int v = app_load_refresh_period(0x7fffffff);
+  int legacy = 0;
+  int v = app_load_refresh_period_ex(0x7fffffff, &legacy);
+  if (v == 0x7fffffff) return;   /* 没有配置文件：保持新默认（极速黑白） */
+  if (legacy && v == kLegacyDefaultOption)
+  {
+    /* 旧固件写下的默认值（用户没动过刷新模式）→ 一次性迁移到新默认。
+     * 迁移后写盘带版本号，之后用户手动选回 40 不会再被迁移。 */
+    rt_kprintf("[refresh] legacy default %d -> new default %d\n", kLegacyDefaultOption,
+           kFullRefreshOptions[full_refresh_idx]);
+    screen_save_full_refresh_period();
+    return;
+  }
   for (int i = 0; i < kFullRefreshOptionsCount; i++)
   {
     if (kFullRefreshOptions[i] == v)

@@ -1,9 +1,12 @@
 #include "ui_app.h"
 
 #include <rtthread.h>
+#include <string.h>
 
 #include "Renderer/Renderer.h"
 #include "boards/controls/TouchControls.h"
+#include "epd_driver.h"
+#include "epub_mem.h"
 #include "ui_board.h"
 #include "font_ft.h"
 #include "kk_ui.h"
@@ -22,6 +25,11 @@ UiApp::UiApp(Renderer *renderer)
 
 UiApp::~UiApp()
 {
+  if (m_lower_cache)
+  {
+    epub_mem_free(m_lower_cache);
+    m_lower_cache = nullptr;
+  }
   while (m_depth > 0)
   {
     m_depth--;
@@ -49,6 +57,7 @@ bool UiApp::push(UiPage *page)
   }
   m_stack[m_depth++] = page;
   page->enter(*this);
+  invalidateLowerCache();
   m_dirty = true;
   return true;
 }
@@ -72,6 +81,7 @@ bool UiApp::pop()
   {
     top()->resume(*this);
   }
+  invalidateLowerCache();
   m_dirty = true;
   return true;
 }
@@ -168,6 +178,7 @@ bool UiApp::handleInput(const UiInput &input)
   {
     return false;
   }
+  invalidateLowerCache();
   m_dirty = true;
   return true;
 }
@@ -176,8 +187,14 @@ void UiApp::handleKey(UIAction key)
 {
   if (m_depth > 0 && m_stack[m_depth - 1]->onKey(*this, key) == UiEventResult::HANDLED)
   {
+    invalidateLowerCache();
     m_dirty = true;
   }
+}
+
+void UiApp::invalidateLowerCache()
+{
+  m_lower_cache_valid = false;
 }
 
 void UiApp::tick(bool flush)
@@ -212,9 +229,40 @@ void UiApp::tick(bool flush)
   epd_font_ft_set_line_spacing(top() ? top()->uiLineSpacing() : 1.0f);
   epd_font_ft_set_bold(top() ? top()->fontBold() : 2);
   epd_font_ft_fg_drawing(1);
-  for (int i = start; i < m_depth; i++)
+
+  /* 单层非不透明浮层叠在不透明页面上时，缓存浮层下方已经画好的整屏像素。
+   * 拖动浮层控件每帧重绘的只有浮层本身，底层书页/设置页无需重复绘制。 */
+  uint8_t *fb = m_renderer->raw_framebuffer();
+  const size_t fb_bytes = (size_t)EPD_WIDTH * EPD_HEIGHT / 2;
+  const bool single_overlay = m_depth >= 2 && top() && !top()->opaque() &&
+                              start == m_depth - 2 && fb != nullptr;
+  if (single_overlay && !m_lower_cache)
+    m_lower_cache = (uint8_t *)epub_mem_malloc(fb_bytes);
+  bool restored_lower = false;
+  if (single_overlay && m_lower_cache && m_lower_cache_valid &&
+      m_cache_depth == m_depth && m_cache_start == start && m_cache_top == top())
   {
-    m_stack[i]->draw(*this, m_renderer);
+    memcpy(fb, m_lower_cache, fb_bytes);
+    restored_lower = true;
+  }
+  if (restored_lower)
+  {
+    top()->draw(*this, m_renderer);
+  }
+  else
+  {
+    for (int i = start; i < m_depth; i++)
+    {
+      m_stack[i]->draw(*this, m_renderer);
+      if (single_overlay && m_lower_cache && i == m_depth - 2)
+      {
+        memcpy(m_lower_cache, fb, fb_bytes);
+        m_cache_top = top();
+        m_cache_depth = m_depth;
+        m_cache_start = start;
+        m_lower_cache_valid = true;
+      }
+    }
   }
   epd_font_ft_fg_drawing(0);
   const rt_tick_t t_draw1 = rt_tick_get();
@@ -309,6 +357,7 @@ bool UiApp::beginDrag(int x, int y)
   }
   m_drag_id = id;
   top()->onDragStart(*this, id, x, y);
+  invalidateLowerCache();
   m_dirty = true;
   return true;
 }
@@ -318,7 +367,7 @@ void UiApp::dragMove(int x, int y)
   if (m_drag_id >= 0 && m_depth > 0)
   {
     top()->onDragMove(*this, m_drag_id, x, y);
-    m_dirty = true;
+    if (top()->redrawOnDrag()) m_dirty = true;
   }
 }
 
@@ -327,6 +376,7 @@ void UiApp::endDrag(int x, int y)
   if (m_drag_id >= 0 && m_depth > 0)
   {
     top()->onDragEnd(*this, m_drag_id, x, y);
+    invalidateLowerCache();
     m_dirty = true;
   }
   m_drag_id = -1;

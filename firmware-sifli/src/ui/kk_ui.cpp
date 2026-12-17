@@ -403,8 +403,9 @@ void fill_gray(Renderer *r, int x, int y, int w, int h, int radius, int level)
 
 void icon_tile(Renderer *r, int x, int y, Icon ic, int size)
 {
-  fill_gray(r, x, y, size, size, R_SMALL, 1);
-  icon(r, ic, x + size / 2, y + size / 2 - 1, size * 3 / 5, INK);
+  /* 简约化：不再铺网点底板。网点在局刷下会留下颗粒残影，
+   * 图标本身已经足够表达行类型，层次交给字重与留白。 */
+  icon(r, ic, x + size / 2, y + size / 2, size * 5 / 8, INK);
 }
 
 void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size, bool framed)
@@ -418,9 +419,15 @@ void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_si
   icon(r, ic, cx, cy, icon_size, INK);
 }
 
-void separator(Renderer *r, int x, int y, int w, int inset_left)
+void separator(Renderer *r, int x, int y, int w, int inset_left, int inset_right)
 {
-  r->fill_rect(x + inset_left, y, w - inset_left - SP_5, HAIR, INK);
+  const int len = w - inset_left - inset_right;
+  if (len > 0) r->fill_rect(x + inset_left, y, len, HAIR, INK);
+}
+
+void rule(Renderer *r, int y)
+{
+  r->fill_rect(MARGIN, y, CONTENT_W, HAIR, INK);
 }
 
 // ---------------------------------------------------------------------------
@@ -438,34 +445,29 @@ void toggle(Renderer *r, int right_x, int cy, bool on)
   }
   else
   {
-    fill_gray(r, x, y, w, h, rad, 1);
+    /* 关：发丝描边轨道 + 实心圆钮。不用网点，局刷下网点会留颗粒残影。 */
+    fill(r, x, y, w, h, rad, PAPER);
+    ui_round_stroke(r, x, y, w, h, rad, HAIR, INK);
     r->fill_circle(x + rad, cy, kr, PAPER);
-    ui_round_stroke(r, x + rad - kr, cy - kr, kr * 2, kr * 2, kr, HAIR, INK);
+    r->fill_circle(x + rad, cy, kr, INK);
   }
 }
 
 void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int n, int sel,
                int id_base)
 {
-  const int rad = R_CONTROL;
-  fill_gray(r, x, y, w, h, rad, 1);
-  ui_round_stroke(r, x, y, w, h, rad, HAIR, INK);
   const int cell = w / n;
   for (int i = 0; i < n; i++)
   {
     const int cx = x + cell * i + cell / 2;
-    const int ty = y + (h - T_SUBHEAD) / 2;
-    if (i == sel)
-    {
-      fill(r, x + cell * i + SP_1, y + SP_1, cell - SP_1 * 2, h - SP_1 * 2, rad - SP_1, INK);
-      text_c(r, cx, ty, labels[i], T_SUBHEAD, true, PAPER);
-    }
-    else
-    {
-      text_c(r, cx, ty, labels[i], T_SUBHEAD, false, INK);
-    }
+    const int ty = y + (h - T_SUBHEAD) / 2 - 4;
+    const bool on = (i == sel);
+    text_c(r, cx, ty, labels[i], T_SUBHEAD, on, INK);
+    /* 选中态只用文字加粗 + 底部短横条，不铺黑底：墨量小，局刷残影轻。 */
+    if (on) r->fill_rect(cx - 28, y + h - 6, 56, 4, INK);
     g_ui_controls.add(x + cell * i, y, cell, h, id_base + i, UI_CTL_TAP);
   }
+  r->fill_rect(x, y + h - 2, w, HAIR, INK);
 }
 
 void slider(Renderer *r, int x, int cy, int w, int value, int id)
@@ -537,9 +539,7 @@ void page_dots(Renderer *r, int cy, int count, int current, int id_base)
     if (idx == current)
       r->fill_circle(cx, cy, d / 2, INK);
     else
-    {
       r->fill_circle(cx, cy, 2, INK);
-    }
     g_ui_controls.add(cx - 22, cy - 22, 44, 44, id_base + k, UI_CTL_TAP);
   }
 }
@@ -565,7 +565,7 @@ void nav_bar(Renderer *r, const char *title, int back_id)
 void group_header(Renderer *r, int y, const char *title)
 {
   if (!title || !title[0]) return;
-  text(r, MARGIN + SP_4, y, title, T_FOOTNOTE, false, INK);
+  text(r, MARGIN, y, title, T_FOOTNOTE, false, INK);
 }
 
 void group_footer(Renderer *r, int y, const char *text)

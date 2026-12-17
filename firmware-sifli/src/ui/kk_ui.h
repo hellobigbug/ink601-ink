@@ -138,7 +138,9 @@ void icon_tile(Renderer *r, int x, int y, Icon ic, int size = ICON_TILE);
 void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size,
                  bool framed = true);
 // 分隔线（左右各留 inset）
-void separator(Renderer *r, int x, int y, int w, int inset_left = 0);
+void separator(Renderer *r, int x, int y, int w, int inset_left = 0, int inset_right = SP_5);
+// 整行发丝线：左右各留页面边距，用于代替卡片外框
+void rule(Renderer *r, int y);
 
 // ---- 控件 ----
 // 开关（51x31pt）

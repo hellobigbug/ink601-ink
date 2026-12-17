@@ -124,7 +124,7 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
     const int cy = ry + rh / 2;
     const int level = m_reader->tocLevel(idx);
     const bool here = (m_reader->tocSpine(idx) == cur);
-    int x = M + Kk::SP_4;
+    int x = M;
     if (here)
     {
       renderer->fill_circle(x + 4, cy, 4, Kk::INK);
@@ -184,7 +184,7 @@ UiEventResult TocPage::onControl(UiApp &app, int id, UiGesture gesture, int x, i
       int spine = m_reader->tocSpine(idx);
       if (spine >= 0)
       {
-        m_reader->jumpToSection(spine);
+        m_reader->jumpToToc(idx);
         app.requestFullRefresh();
         app.requestPop(1);
         return UiEventResult::HANDLED;
@@ -286,7 +286,7 @@ UiEventResult BookmarksPage::onControl(UiApp &app, int id, UiGesture gesture, in
       const char *path = (bi >= 0 && bi < epub_list_state.num_epubs)
                              ? epub_list_state.epub_list[bi].path : "";
       bookmarks_toggle(path, m_reader->bookTitle(), m_reader->currentSection(),
-                       m_reader->currentPage());
+                       m_reader->currentPage(), m_reader->chapterOffset());
       m_page = 0;
       app.markDirty();
     }
@@ -308,7 +308,7 @@ UiEventResult BookmarksPage::onControl(UiApp &app, int id, UiGesture gesture, in
     if (k >= 0 && k < m_count && m_reader)
     {
       const BookmarkEntry &e = bookmark_at(m_map[k]);
-      m_reader->jumpToBookmark(e.section, e.page);
+      m_reader->jumpToBookmark(e.section, e.page, e.offset);
       app.requestFullRefresh();
       app.requestPop(1);
     }
@@ -342,7 +342,7 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   rt_snprintf(st[2].value, sizeof(st[2].value), "%d%%", m_reader ? m_reader->bookProgressPct() : 0);
   st[0].label = "分钟";
   st[1].label = "次翻页";
-  st[2].label = "本章进度";
+  st[2].label = "全书进度";
   const int CY = LIST_Y, CH = 150;
   const int cw = CW / 3;
   for (int i = 0; i < 3; i++)
@@ -376,6 +376,7 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
                false, Kk::INK);
     if (i < 2) Kk::separator(renderer, M, ry + rh - 2, CW, 20);
   }
+  renderer->fill_rect(M, LY + rh * 3 - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
   end_page();
 }
 
