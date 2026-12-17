@@ -93,7 +93,7 @@ void toggle_row(Renderer *r, int i, const char *label, bool on, int id)
 void draw_layout_preview(Renderer *r)
 {
   const int y = LIST_Y + 4 * SETTING_ROW_H + 10;   /* 658 */
-  const int h = 276;                               /* 到 934 */
+  const int h = 252;                               /* 到 910 */
   Kk::fill(r, M, y, CW, h, 18, Kk::PAPER);
   Kk::outline(r, M, y, CW, h, 18, Kk::HAIR);
   Kk::text(r, M + 22, y + 16, "排版预览", Kk::T_FOOTNOTE, false, Kk::INK);
@@ -111,17 +111,22 @@ void draw_layout_preview(Renderer *r)
   const int pitch = px * spacing / 10;
   const int tx_w = CW - 52;
   const int x = M + 26;
-  const int y0 = y + 56;
-  const char *l0 = "山光悦鸟性，潭影空人心。";
-  const char *l1 = "万籁此都寂，但余钟磬音。";
-  const char *l2 = "—— 常建《题破山寺后禅院》";
+  const int y0 = y + 54;
+  const char *l0 = "清晨入古寺，初日照高林。";
+  const char *l1 = "曲径通幽处，禅房花木深。";
+  const char *l2 = "山光悦鸟性，潭影空人心。";
+  const char *l3 = "—— 常建《题破山寺后禅院》";
+  const int bottom = y + h - 12;
   Kk::text_fit(r, x + px * 2, y0, tx_w - px * 2, l0, px, bold, Kk::INK);
   const int y1 = y0 + pitch;
-  if (y1 + px <= y + h - 12)
+  if (y1 + px <= bottom)
     Kk::text_fit(r, x, y1, tx_w, l1, px, bold, Kk::INK);
-  const int y2 = y1 + pitch + pitch * reading_settings_get_para() / 100;
-  if (y2 + Kk::T_FOOTNOTE <= y + h - 12)
-    Kk::text_fit(r, x, y2, tx_w, l2, Kk::T_FOOTNOTE, false, Kk::INK);
+  const int y2 = y1 + pitch;
+  if (y2 + px <= bottom)
+    Kk::text_fit(r, x, y2, tx_w, l2, px, bold, Kk::INK);
+  const int y3 = y2 + pitch + pitch * reading_settings_get_para() / 100;
+  if (y3 + Kk::T_FOOTNOTE <= bottom)
+    Kk::text_fit(r, x, y3, tx_w, l3, Kk::T_FOOTNOTE, false, Kk::INK);
 }
 }
 

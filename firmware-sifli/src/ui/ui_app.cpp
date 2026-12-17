@@ -352,6 +352,9 @@ void UiApp::idleClean()
 {
   if (m_dirty || m_fast_count < 6) return;
   if (rt_tick_get() - m_last_tick < rt_tick_from_millisecond(6000)) return;
+  /* 阅读页有自己的水波纹周期清理，且静止时不应突然重绘/刷新页面。 */
+  UiPage *t = top();
+  if (t && !strcmp(t->name(), "reader")) return;
   m_reinforce_once = true;
   m_dirty = true;
 }
