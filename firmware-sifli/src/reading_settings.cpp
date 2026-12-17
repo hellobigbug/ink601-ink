@@ -73,6 +73,7 @@ static int g_immersive = 1;
 static int g_antialias = 1;
 static int g_edge_idx = 1;
 static int g_stroke_fine = 0;
+static int g_reading_line = 0;
 static const float EDGE_GAMMAS[] = {0.5f, 0.8f, 1.0f};
 static const int EDGE_COUNT = sizeof(EDGE_GAMMAS) / sizeof(EDGE_GAMMAS[0]);
 static bool g_settings_changed = false;
@@ -128,7 +129,8 @@ void reading_settings_save(void)
                        "immersive=%d\n"
                        "antialias=%d\n"
                        "edge=%d\n"
-                       "stroke_fine=%d\n",
+                       "stroke_fine=%d\n"
+                       "reading_line=%d\n",
                        font_manager_get_name(g_font_type_idx),
                        FONT_SIZES[g_font_size_idx],
                        BOLD_LEVELS[g_bold_idx],
@@ -140,7 +142,8 @@ void reading_settings_save(void)
                        g_immersive,
                        g_antialias,
                        g_edge_idx,
-                       g_stroke_fine);
+                       g_stroke_fine,
+                       g_reading_line);
 
     write(fd, buf, len);
     close(fd);
@@ -207,7 +210,7 @@ void reading_settings_load(Renderer *renderer)
     char font_name[48] = {0};
     int font_size = 0, bold = 0, line_spacing = 0, margin = 0;
     int letter_spacing = -1, para_spacing = -1, book_images = -1, immersive = -1;
-    int antialias = -1, edge = -1, stroke_fine = 0;
+    int antialias = -1, edge = -1, stroke_fine = 0, reading_line = -1;
     bool file_loaded = false;
 
     int fd = open(SETTINGS_FILE_PATH, O_RDONLY);
@@ -246,6 +249,8 @@ void reading_settings_load(Renderer *renderer)
                     edge = atoi(line + 5);
                 } else if (strncmp(line, "stroke_fine=", 12) == 0) {
                     stroke_fine = atoi(line + 12);
+                } else if (strncmp(line, "reading_line=", 13) == 0) {
+                    reading_line = atoi(line + 13);
                 }
                 line = strtok(NULL, "\n");
             }
@@ -283,6 +288,7 @@ void reading_settings_load(Renderer *renderer)
     if (stroke_fine < -8) stroke_fine = -8;
     if (stroke_fine > 8) stroke_fine = 8;
     g_stroke_fine = stroke_fine;
+    if (reading_line >= 0 && reading_line <= 2) g_reading_line = reading_line;
 
     int font_idx = find_font_by_name(font_name);
     if (font_idx < 0) {
@@ -370,6 +376,14 @@ void reading_settings_step_stroke_fine(int dir)
     if (n < -8) n = -8;
     if (n > 8) n = 8;
     if (n != g_stroke_fine) { g_stroke_fine = n; g_settings_changed = true; }
+}
+int reading_settings_get_reading_line(void) { return g_reading_line; }
+void reading_settings_step_reading_line(int dir)
+{
+    int n = g_reading_line + dir;
+    if (n < 0) n = 0;
+    if (n > 2) n = 2;
+    if (n != g_reading_line) { g_reading_line = n; g_settings_changed = true; }
 }
 
 /* UI 与阅读页分开用字：UI/书架/设置固定内置字体（XIP，毫秒级）；

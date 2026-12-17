@@ -32,6 +32,7 @@ const int ID_PAGE_WIPE_MINUS = 659, ID_PAGE_WIPE_PLUS = 660;
 const int ID_EDGE_MINUS = 661, ID_EDGE_PLUS = 662;
 const int ID_FINE_MINUS = 663, ID_FINE_PLUS = 664;
 const int ID_AA = 665;
+const int ID_LINE_MINUS = 666, ID_LINE_PLUS = 667;
 
 const int M = 32;
 const int CW = Kk::W - 2 * M;
@@ -281,6 +282,11 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
     else rt_snprintf(vb, sizeof(vb), "永不");
     step_row(renderer, LIST_Y + 4 * SETTING_ROW_H, "水波纹清屏", "5 / 10 / 20 / 30 页 / 永不",
              vb, ID_PAGE_WIPE_MINUS, ID_PAGE_WIPE_PLUS, wipe_interval == 5, wipe_interval == 0);
+    static const char *kLineNames[3] = {"无", "虚线", "点线"};
+    const int rline = reading_settings_get_reading_line();
+    step_row(renderer, LIST_Y + 5 * SETTING_ROW_H, "阅读线", "辅助对齐视线：无 / 虚线 / 点线",
+             kLineNames[rline >= 0 && rline <= 2 ? rline : 0],
+             ID_LINE_MINUS, ID_LINE_PLUS, rline <= 0, rline >= 2);
   }
 
   else if (m_tab == 3)
@@ -415,6 +421,8 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
   case ID_FINE_MINUS:    reading_settings_step_stroke_fine(-1); break;
   case ID_FINE_PLUS:     reading_settings_step_stroke_fine(1); break;
   case ID_AA:            reading_settings_toggle_antialias(); break;
+  case ID_LINE_MINUS:    reading_settings_step_reading_line(-1); break;
+  case ID_LINE_PLUS:     reading_settings_step_reading_line(1); break;
   default:
     return UiEventResult::IGNORED;
   }

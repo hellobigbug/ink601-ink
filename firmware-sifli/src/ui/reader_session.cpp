@@ -381,7 +381,7 @@ struct ReaderSession::Impl
     book_layout_set_vertical_balance(true);
     book_layout_set_vertical_justify(false);
     book_layout_set_vertical(false);
-    book_layout_set_reading_line(0);
+    book_layout_set_reading_line((unsigned)reading_settings_get_reading_line());
     book_layout_set_reading_line_full(false);
     book_layout_set_reading_line_offset(0);
     book_layout_set_images_visible(reading_settings_get_book_images() != 0);

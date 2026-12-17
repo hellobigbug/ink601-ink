@@ -46,6 +46,9 @@ void reading_settings_step_edge(int dir);
 float reading_settings_get_edge_gamma(void);
 int reading_settings_get_stroke_fine(void);
 void reading_settings_step_stroke_fine(int dir);
+/* 正文阅读线：0 无，1 虚线，2 点线 */
+int reading_settings_get_reading_line(void);
+void reading_settings_step_reading_line(int dir);
 /* 1=阅读页使用用户字体，0=UI 使用内置字体 */
 void reading_settings_use_reader_face(int reader);
 const char *reading_settings_get_font_name(void);
