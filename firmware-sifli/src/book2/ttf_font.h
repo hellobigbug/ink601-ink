@@ -271,4 +271,7 @@ void ttf_aa_tune_set_ink_percent(int percent);
 int ttf_aa_tune_get_ink_percent(void);
 void ttf_aa_tune_reset(void);
 #else
+/* 覆盖率伽马 LUT 对所有板型都可用：只改绘制期查表，不清字形缓存。 */
+void ttf_aa_tune_set_cover_gamma(float gamma);
+float ttf_aa_tune_get_cover_gamma(void);
 #endif

@@ -11,6 +11,7 @@ extern void epd_display_request_full(void);
 extern void epd_display_request_gl16(void);
 extern void epd_display_request_wipe(int direction);
 extern uint32_t epd_display_wipe_completed(void);
+extern void epd_display_note_submit(void);
 
 #ifdef SF32LB52x
 #include "epd_pin_defs.h"
@@ -142,6 +143,7 @@ public:
     else if (wipe) rt_kprintf("[wipe] skip pending/first/rotation\n");
     rt_graphix_ops(lcd_device)->draw_rect_async((const char *)m_scan_buffer,
         0, 0, LCD_HOR_RES_MAX - 1, LCD_VER_RES_MAX - 1);
+    epd_display_note_submit();
     return true;
   }
 

@@ -16,8 +16,8 @@ namespace
   const int ID_FULL = 707;
   const int ID_SLEEP = 708;
   const int ID_CLOSE = 709;
-  const int ID_COLD_SLIDER = 720;
-  const int ID_WARM_SLIDER = 721;
+  const int ID_COLD_MINUS = 750, ID_COLD_PLUS = 751, ID_COLD_BAR = 752;
+  const int ID_WARM_MINUS = 753, ID_WARM_PLUS = 754, ID_WARM_BAR = 755;
   const int ID_OFFICIAL = 722;
   const int ID_MODE_OPEN = 723;
   const int ID_MODE_BACK = 724;
@@ -33,23 +33,9 @@ namespace
   const char *WIPE_LABELS[] = {"5 页", "10 页", "20 页", "30 页", "永不"};
 
   const int PANEL_H = 710;
-  const int SLIDER_X = 80;
-  const int SLIDER_W = 626;
-  const int SLIDER_RY[2] = {128, 227};
+  const int LIGHT_RY[2] = {128, 227};
   const int ROW_Y[2] = {336, 413};
   const int BUTTON_Y = 608;
-
-  /* 独立绘制滑条，命中区与相邻行不重叠；值到坐标映射与 applySlider 一致。 */
-  void draw_slider(Renderer *r, int cy, int value, int id)
-  {
-    const int v = value < 0 ? 0 : (value > 100 ? 100 : value);
-    const int kx = SLIDER_X + SLIDER_W * v / 100;
-    r->fill_rect(SLIDER_X, cy - 1, SLIDER_W, 2, Kk::INK);
-    if (kx > SLIDER_X) r->fill_rect(SLIDER_X, cy - 3, kx - SLIDER_X, 6, Kk::INK);
-    r->fill_circle(kx, cy, 15, Kk::INK);
-    r->fill_circle(kx, cy, 11, Kk::PAPER);
-    g_ui_controls.add(SLIDER_X - 24, cy - 28, SLIDER_W + 48, 56, id, UI_CTL_DRAG);
-  }
 
   int clamp_pct(int v)
   {
@@ -155,19 +141,20 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   g_ui_controls.add(W - M - 130, 30, 130, 64, ID_CLOSE, UI_CTL_TAP);
   renderer->fill_rect(M, 100, CW, Kk::HAIR, Kk::INK);
 
-  struct SliderRow { const char *label; int value; int id; };
-  const SliderRow sliders[2] = {
-      {"冷光", ui_settings().cold, ID_COLD_SLIDER},
-      {"暖光", ui_settings().warm, ID_WARM_SLIDER}};
+  struct LightRow { const char *label; int value; int minus; int plus; int bar; };
+  const LightRow lights[2] = {
+      {"背光强度", ui_settings().cold, ID_COLD_MINUS, ID_COLD_PLUS, ID_COLD_BAR},
+      {"暖光", ui_settings().warm, ID_WARM_MINUS, ID_WARM_PLUS, ID_WARM_BAR}};
   for (int i = 0; i < 2; ++i)
   {
-    const int y = SLIDER_RY[i];
+    const int y = LIGHT_RY[i];
     Kk::icon(renderer, Kk::IC_SUN, M + 14, y + 18, 28, Kk::INK);
-    Kk::text(renderer, 78, y + 7, sliders[i].label, Kk::T_TITLE3, true, Kk::INK);
+    Kk::text(renderer, 78, y + 7, lights[i].label, Kk::T_TITLE3, true, Kk::INK);
     char value[16];
-    rt_snprintf(value, sizeof(value), "%d%%", clamp_pct(sliders[i].value));
+    rt_snprintf(value, sizeof(value), "%d%%", clamp_pct(lights[i].value));
     Kk::text_r(renderer, W - M, y + 7, value, Kk::T_TITLE3, false, Kk::INK);
-    draw_slider(renderer, y + 62, sliders[i].value, sliders[i].id);
+    Kk::level_bar(renderer, M, y + 62, CW, lights[i].value, lights[i].minus, lights[i].plus,
+                  lights[i].bar);
   }
   renderer->fill_rect(M, 330, CW, Kk::HAIR, Kk::INK);
 
@@ -207,42 +194,26 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   /* 外部区域允许点击收起；不覆盖底层书页或书库内容。 */
 }
 
-void QuickPanelPage::applySlider(int id, int x)
-{
-  /* 与 draw_slider() 使用完全相同的轨道端点。 */
-  const int x0 = SLIDER_X;
-  const int x1 = SLIDER_X + SLIDER_W;
-  int pct = (x - x0) * 100 / (x1 - x0);
-  pct = clamp_pct(pct);
-  if (id == ID_COLD_SLIDER)
-    ui_settings().cold = pct;
-  else if (id == ID_WARM_SLIDER)
-    ui_settings().warm = pct;
-  ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
-}
-
-void QuickPanelPage::onDragStart(UiApp &app, int id, int x, int y)
-{
-  (void)app; (void)y;
-  applySlider(id, x);
-}
-
-void QuickPanelPage::onDragMove(UiApp &app, int id, int x, int y)
-{
-  (void)app; (void)y;
-  applySlider(id, x);
-}
-
-void QuickPanelPage::onDragEnd(UiApp &app, int id, int x, int y)
-{
-  (void)app; (void)y;
-  applySlider(id, x);
-  ui_settings_save_deferred();
-}
-
 UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
 {
-  (void)gesture; (void)x; (void)y;
+  (void)gesture; (void)y;
+  if (id >= ID_COLD_MINUS && id <= ID_WARM_BAR)
+  {
+    /* 档位条：加减每次 1%，点方框直接跳到对应档位。 */
+    int *value = (id <= ID_COLD_BAR) ? &ui_settings().cold : &ui_settings().warm;
+    if (id == ID_COLD_MINUS || id == ID_WARM_MINUS) *value = clamp_pct(*value - 1);
+    else if (id == ID_COLD_PLUS || id == ID_WARM_PLUS) *value = clamp_pct(*value + 1);
+    else
+    {
+      const int pct = Kk::level_bar_value_at(32, Kk::W - 64, x);   /* 与 draw() 的 M/CW 一致 */
+      if (pct < 0) return UiEventResult::IGNORED;
+      *value = pct;
+    }
+    ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+    ui_settings_save_deferred();
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
   if (id >= ID_WIPE_BASE && id < ID_WIPE_BASE + 5)
   {
     ui_settings().page_wipe = WIPE_PERIODS[id - ID_WIPE_BASE];

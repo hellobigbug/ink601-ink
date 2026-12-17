@@ -16,6 +16,7 @@ UiControls g_ui_controls;
 
 rt_mq_t ui_touch_queue = RT_NULL;
 volatile int ui_new_input_enabled = 0;
+volatile int ui_touch_sleeping = 0;   /* 1 = 睡眠态：触摸上报全部丢弃，不唤醒主循环 */
 volatile int ui_request_sleep = 0;
 volatile int ui_request_redraw = 0;
 volatile int ui_skip_flush_once = 0;
@@ -749,6 +750,7 @@ static void ui_send_touch(int x, int y, int evt)
   e.x = (uint16_t)x;
   e.y = (uint16_t)y;
   e.evt = (uint8_t)evt;
+  e.ms = (uint32_t)rt_tick_get_millisecond();
   rt_mq_send(ui_touch_queue, &e, sizeof(e));
 }
 

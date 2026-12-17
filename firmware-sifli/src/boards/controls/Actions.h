@@ -14,7 +14,8 @@ typedef enum
   MSG_DRAW_WELCOME_PAGE,
   MSG_UPDATE_CHARGE_STATUS,
   MSG_BATTERY_CHECK,
-  UI_TOUCH_EVENT // 新 UI：原始触摸已入 ui_touch_queue，仅用于唤醒主循环
+  UI_TOUCH_EVENT, // 新 UI：原始触摸已入 ui_touch_queue，仅用于唤醒主循环
+  MSG_POWER_WAKE  // 电源键单击：睡眠态下唯一允许唤醒主循环的消息
 } UIAction;
 
 typedef std::function<void(UIAction)> ActionCallback_t;

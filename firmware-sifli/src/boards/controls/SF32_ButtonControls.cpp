@@ -23,7 +23,6 @@ extern volatile int g_pwr_dialog_done;
 static void bc601_power_key_handler(int32_t pin, button_action_t action)
 {
     (void)pin;
-    UIAction msg = SELECT;
     if (action == BUTTON_PRESSED)
     {
         g_pwr_down = 1;
@@ -42,8 +41,9 @@ static void bc601_power_key_handler(int32_t pin, button_action_t action)
         s_last_click = now;
         if (ui_state == WELCOME_PAGE)
         {
-            /* 睡眠中单击 = 唤醒 */
-            rt_mq_send(ui_queue, &msg, sizeof(UIAction));
+            /* 睡眠中单击 = 唤醒；这是睡眠态唯一放行的消息 */
+            UIAction wake = MSG_POWER_WAKE;
+            rt_mq_send(ui_queue, &wake, sizeof(UIAction));
         }
         else if (!g_pwr_dialog_open)
         {
@@ -57,6 +57,12 @@ static void bc601_power_key_handler(int32_t pin, button_action_t action)
     {
         /* 注意：SDK 在按住 1 秒时就回调 LONG_PRESSED（不是释放），
          * 这里不能清 g_pwr_down，否则主循环永远等不到 3 秒弹窗。 */
+        /* 睡眠态按住也按电源键处理：按键没有产生“单击”时仍能唤醒。 */
+        if (ui_state == WELCOME_PAGE)
+        {
+            UIAction wake = MSG_POWER_WAKE;
+            rt_mq_send(ui_queue, &wake, sizeof(UIAction));
+        }
     }
     else if (action == BUTTON_RELEASED)
     {

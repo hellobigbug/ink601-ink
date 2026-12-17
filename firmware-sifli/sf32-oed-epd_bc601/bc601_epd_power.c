@@ -395,11 +395,20 @@ static void bl_ch_set(int warm, int pct)
             bc601_frontlight_init();
         else
             bl_gpio_drive(1);   /* 别处可能把 PA33 改回输入，这里每次重申输出使能 */
-        /* 这块前光在寄存器约 130 以上就到亮度上限，线性映射到 255 会让滑条上半段全在饱和区。
-         * 用 b = p*(256-p)/100：100% 对应 156，滑条全程都有可见变化。 */
-        level = (uint8_t)((v * (256 - v)) / 100);
-        if ((level & 0xFC) == 0)
-            level = 4;
+        if (warm)
+        {
+            /* 暖光沿用原曲线：100% 对应 156，滑条全程都有可见变化。 */
+            level = (uint8_t)((v * (256 - v)) / 100);
+            if ((level & 0xFC) == 0)
+                level = 4;
+        }
+        else
+        {
+            /* 背光强度：冷光通道实测到寄存器约 103（旧曲线滑条 50% 处）就到亮度上限，
+             * 旧曲线把 50%~100% 映射到 103~156，上半段滑条调不亮。
+             * 改成线性映射 1% = 4、100% = 103，滑条每一段都有可见变化。 */
+            level = (uint8_t)(4 + (v * 99) / 100);
+        }
         i2c3_lock_take();
         bl_ctrl_bits = (uint8_t)((bl_ctrl_bits & 0x7F) | bit);
         mm_wr(hwp_i2c3, LM3630A_ADDR, 0x00, bl_ctrl_bits);
@@ -432,6 +441,8 @@ void bc601_frontlight_apply(int cold_pct, int warm_pct)
     if (cold_pct > 100) cold_pct = 100;
     if (warm_pct < 0) warm_pct = 0;
     if (warm_pct > 100) warm_pct = 100;
+    /* cold_pct 现在表示“背光强度”：最低 0 = 整块前光关闭，暖光不能单独点亮。 */
+    if (cold_pct == 0) warm_pct = 0;
 
     fl_cur_cold = cold_pct;
     fl_cur_warm = warm_pct;
@@ -1442,7 +1453,7 @@ static int light(int argc, char **argv)
     r0 = mm_rd(hwp_i2c3, LM3630A_ADDR, 0x00, &v0);
     r3 = mm_rd(hwp_i2c3, LM3630A_ADDR, 0x03, &v3);
     r4 = mm_rd(hwp_i2c3, LM3630A_ADDR, 0x04, &v4);
-    rt_kprintf("frontlight cold=%d warm=%d\n", cold, warm);
+    rt_kprintf("frontlight brightness=%d warm=%d\n", cold, warm);
     rt_kprintf("bl r=%d,%d,%d reg0=%02X reg3=%02X reg4=%02X\n", r0, r3, r4, v0, v3, v4);
     return 0;
 }

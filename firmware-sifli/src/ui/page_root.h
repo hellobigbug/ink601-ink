@@ -13,9 +13,6 @@ public:
   void draw(UiApp &app, Renderer *renderer) override;
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
   UiEventResult onInput(UiApp &app, const UiInput &input) override;
-  void onDragStart(UiApp &app, int id, int x, int y) override;
-  void onDragMove(UiApp &app, int id, int x, int y) override;
-  void onDragEnd(UiApp &app, int id, int x, int y) override;
 private:
   void applyLight(int id, int x);
   int m_kind;

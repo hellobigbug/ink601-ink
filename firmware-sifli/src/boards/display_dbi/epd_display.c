@@ -185,8 +185,12 @@ static int force_reinforce_next;
 static int force_wipe_next;
 static volatile uint32_t g_wipe_completed;
 uint32_t epd_display_wipe_completed(void) { return g_wipe_completed; }
+/* 快照提交时刻（tick 即毫秒），用于统计“提交→扫描开始”的排队延迟 */
+static volatile uint32_t g_submit_tick;
+void epd_display_note_submit(void) { g_submit_tick = (uint32_t)rt_tick_get(); }
 static volatile int g_epd_scan_active;
 static volatile int g_epd_power_off_pending;
+int epd_display_scan_busy(void) { return g_epd_scan_active; }
 void epd_display_request_wipe(int direction) { force_wipe_next = direction > 0 ? 1 : -1; }
 void epd_display_cancel_wipe(void) { force_wipe_next = 0; }
 void epd_display_request_reinforce(void)
@@ -779,6 +783,7 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
 
     uint32_t start_tick = rt_tick_get();
     g_epd_scan_active = 1;
+    if (g_submit_tick) rt_kprintf("[scan] queue %u ms\n", (unsigned)(start_tick - g_submit_tick));
     /* 每刷上下电（避免电源轨持续带电干扰触摸感应）；延时在 lcd_task 后台，不阻塞主循环。
      * epdhold 1 可改为电源常驻。 */
     epd_power_up();

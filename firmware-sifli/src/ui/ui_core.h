@@ -129,6 +129,7 @@ typedef struct
   uint16_t x;
   uint16_t y;
   uint8_t evt; // 1=DOWN 2=MOVE 3=UP
+  uint32_t ms; // 上报时刻（毫秒），用于统计“点击→处理”的输入延迟
 } UiTouchEvent;
 
 enum
@@ -142,6 +143,7 @@ extern "C"
 {
   extern rt_mq_t ui_touch_queue;
   extern volatile int ui_new_input_enabled;
+  extern volatile int ui_touch_sleeping;   /* 1 = 睡眠态：触摸不上报、不唤醒 */
   extern volatile int ui_request_sleep;
   extern volatile int ui_request_redraw;
   extern volatile int ui_skip_flush_once;   /* 本帧内容尚未就绪：跳过本次 EPD 刷新，等排版完成后的重绘 */

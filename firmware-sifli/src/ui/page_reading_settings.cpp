@@ -29,6 +29,9 @@ const int ID_IMAGES = 654, ID_IMMERSIVE = 655;
 const int ID_AUTO_TURN = 656;
 const int ID_TURN_MINUS = 657, ID_TURN_PLUS = 658;
 const int ID_PAGE_WIPE_MINUS = 659, ID_PAGE_WIPE_PLUS = 660;
+const int ID_EDGE_MINUS = 661, ID_EDGE_PLUS = 662;
+const int ID_FINE_MINUS = 663, ID_FINE_PLUS = 664;
+const int ID_AA = 665;
 
 const int M = 32;
 const int CW = Kk::W - 2 * M;
@@ -72,14 +75,53 @@ void step_row(Renderer *r, int ry, const char *label, const char *caption, const
   r->fill_rect(M, ry + SETTING_ROW_H - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
 }
 
-void toggle_row(Renderer *r, int i, const char *label, bool on, int id)
+void toggle_row_at(Renderer *r, int ry, const char *label, bool on, int id)
 {
-  const int ry = LIST_Y + i * SETTING_ROW_H;
   const int cy = ry + SETTING_ROW_H / 2;
   Kk::text(r, M, cy - Kk::T_TITLE3 / 2, label, Kk::T_TITLE3, true, Kk::INK);
   Kk::toggle(r, Kk::W - M, cy, on);
   g_ui_controls.add(M, ry, CW, SETTING_ROW_H, id, UI_CTL_TAP);
   r->fill_rect(M, ry + SETTING_ROW_H - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
+}
+
+void toggle_row(Renderer *r, int i, const char *label, bool on, int id)
+{
+  toggle_row_at(r, LIST_Y + i * SETTING_ROW_H, label, on, id);
+}
+
+/* 排版页底部预览卡：按当前行距/段距/字重展示示例，改设置后立即可见。 */
+void draw_layout_preview(Renderer *r)
+{
+  const int y = LIST_Y + 4 * SETTING_ROW_H + 10;   /* 658 */
+  const int h = 276;                               /* 到 934 */
+  Kk::fill(r, M, y, CW, h, 18, Kk::PAPER);
+  Kk::outline(r, M, y, CW, h, 18, Kk::HAIR);
+  Kk::text(r, M + 22, y + 16, "排版预览", Kk::T_FOOTNOTE, false, Kk::INK);
+  char info[64];
+  rt_snprintf(info, sizeof(info), "行距 %.1fx · 字距 %d · 段距 %d%%",
+              reading_settings_get_spacing() / 10.0f, reading_settings_get_letter(),
+              reading_settings_get_para());
+  Kk::text_r(r, M + CW - 22, y + 16, info, Kk::T_FOOTNOTE, false, Kk::INK);
+
+  int px = reading_settings_get_size();
+  if (px > 32) px = 32;
+  if (px < 22) px = 22;
+  const bool bold = reading_settings_get_bold() >= 1;
+  const int spacing = reading_settings_get_spacing();
+  const int pitch = px * spacing / 10;
+  const int tx_w = CW - 52;
+  const int x = M + 26;
+  const int y0 = y + 56;
+  const char *l0 = "山光悦鸟性，潭影空人心。";
+  const char *l1 = "万籁此都寂，但余钟磬音。";
+  const char *l2 = "—— 常建《题破山寺后禅院》";
+  Kk::text_fit(r, x + px * 2, y0, tx_w - px * 2, l0, px, bold, Kk::INK);
+  const int y1 = y0 + pitch;
+  if (y1 + px <= y + h - 12)
+    Kk::text_fit(r, x, y1, tx_w, l1, px, bold, Kk::INK);
+  const int y2 = y1 + pitch + pitch * reading_settings_get_para() / 100;
+  if (y2 + Kk::T_FOOTNOTE <= y + h - 12)
+    Kk::text_fit(r, x, y2, tx_w, l2, Kk::T_FOOTNOTE, false, Kk::INK);
 }
 }
 
@@ -186,8 +228,19 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
              size <= 24, size >= 48);
     static const char *kBoldNames[3] = {"细", "中", "粗"};
     const int b = reading_settings_get_bold();
-    step_row(renderer, 397, "字重", "细 / 中 / 粗", kBoldNames[b >= 0 && b <= 2 ? b : 0],
+    step_row(renderer, 397, "字重", "细 / 中 / 粗，整档加粗", kBoldNames[b >= 0 && b <= 2 ? b : 0],
              ID_BOLD_MINUS, ID_BOLD_PLUS, b <= 0, b >= 2);
+    static const char *kEdgeNames[3] = {"浓墨", "标准", "锐利"};
+    const int edge = reading_settings_get_edge();
+    step_row(renderer, 516, "字缘", "抗锯齿边缘：浓墨 / 标准 / 锐利",
+             kEdgeNames[edge >= 0 && edge <= 2 ? edge : 1],
+             ID_EDGE_MINUS, ID_EDGE_PLUS, edge <= 0, edge >= 2);
+    const int fine = reading_settings_get_stroke_fine();
+    if (fine > 0) rt_snprintf(vb, sizeof(vb), "+%d", fine);
+    else rt_snprintf(vb, sizeof(vb), "%d", fine);
+    step_row(renderer, 635, "笔画微调", "-8 — +8，每档 1/16 像素", vb,
+             ID_FINE_MINUS, ID_FINE_PLUS, fine <= -8, fine >= 8);
+    toggle_row_at(renderer, 754, "抗锯齿", reading_settings_get_antialias() != 0, ID_AA);
   }
   else if (m_tab == 1)
   {
@@ -207,6 +260,7 @@ void ReadingSettingsPage::draw(UiApp &app, Renderer *renderer)
     rt_snprintf(vb, sizeof(vb), "%d%%", para);
     step_row(renderer, LIST_Y + 3 * SETTING_ROW_H, "段间距", "0 — 80%，按档调整", vb, ID_PARA_MINUS, ID_PARA_PLUS,
              para <= 0, para >= 80);
+    draw_layout_preview(renderer);
   }
   else if (m_tab == 2)
   {
@@ -351,6 +405,11 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
   case ID_PARA_PLUS:     reading_settings_step_para(1); break;
   case ID_BOLD_MINUS:    reading_settings_step_bold(-1); break;
   case ID_BOLD_PLUS:     reading_settings_step_bold(1); break;
+  case ID_EDGE_MINUS:    reading_settings_step_edge(-1); break;
+  case ID_EDGE_PLUS:     reading_settings_step_edge(1); break;
+  case ID_FINE_MINUS:    reading_settings_step_stroke_fine(-1); break;
+  case ID_FINE_PLUS:     reading_settings_step_stroke_fine(1); break;
+  case ID_AA:            reading_settings_toggle_antialias(); break;
   default:
     return UiEventResult::IGNORED;
   }

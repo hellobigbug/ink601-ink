@@ -38,6 +38,14 @@ int reading_settings_get_book_images(void);  /* 书内图片 0/1 */
 int reading_settings_get_immersive(void);    /* 全屏沉浸 0/1 */
 void reading_settings_toggle_book_images(void);
 void reading_settings_toggle_immersive(void);
+/* 阅读清晰度：抗锯齿开关、字缘浓淡（0浓墨/1标准/2锐利）、笔画微调(-8..+8，每档1/16px) */
+int reading_settings_get_antialias(void);
+void reading_settings_toggle_antialias(void);
+int reading_settings_get_edge(void);
+void reading_settings_step_edge(int dir);
+float reading_settings_get_edge_gamma(void);
+int reading_settings_get_stroke_fine(void);
+void reading_settings_step_stroke_fine(int dir);
 /* 1=阅读页使用用户字体，0=UI 使用内置字体 */
 void reading_settings_use_reader_face(int reader);
 const char *reading_settings_get_font_name(void);

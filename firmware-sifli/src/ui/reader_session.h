@@ -64,6 +64,16 @@ public:
 
   void render(Renderer *renderer, unsigned char *framebuffer);
 
+  /** 空闲时推进下一页正文的预绘：每次最多画一行/列，max_ms 时间预算。
+   *  返回 1 完成、0 进行中、-1 不可预绘（无下一页/插图页/失败）。 */
+  int prefetchStep(int max_ms);
+  /** 当前页命中缓存时直接出图（正文拷贝 + 页脚），返回 true；未命中返回 false。 */
+  bool renderCached(Renderer *renderer, unsigned char *framebuffer);
+  /** 重绘新页面前调用：把仍在屏幕上的上一页整帧存下，供立即回翻命中。 */
+  void stashShown(unsigned char *framebuffer);
+  /** 浮层返回后帧缓冲已不是书页内容：丢弃“屏幕上是什么页”的记录。 */
+  void forgetShown();
+
   /** 调试：把当前页起始的正文按十六进制打印到串口（msh dumptext）。 */
   void debugDumpText(size_t bytes);
   /** 调试：把整章已加载正文按十六进制打印到串口（msh dumptext all）。 */

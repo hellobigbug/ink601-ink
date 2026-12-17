@@ -45,6 +45,13 @@ rt_err_t SF32_TouchControls::tp_rx_indicate(rt_device_t dev, rt_size_t size)
         static bool s_pressed = false;
         static rt_tick_t s_last_send = 0;
         static int s_last_x = 0, s_last_y = 0;
+        /* 睡眠态只认电源键：触摸既不入队也不唤醒主循环。
+         * 同时清掉按压状态，唤醒后第一下触摸仍按 DOWN 处理。 */
+        if (ui_touch_sleeping)
+        {
+            s_pressed = false;
+            return RT_EOK;
+        }
         UiTouchEvent evt;
         bool send = false;
         rt_tick_t now = rt_tick_get();
@@ -76,6 +83,7 @@ rt_err_t SF32_TouchControls::tp_rx_indicate(rt_device_t dev, rt_size_t size)
         {
             evt.x = x;
             evt.y = y;
+            evt.ms = (uint32_t)rt_tick_get_millisecond();
             if (rt_mq_send(ui_touch_queue, &evt, sizeof(evt)) == RT_EOK)
             {
                 if (evt.evt == UI_TP_DOWN)

@@ -94,6 +94,20 @@ bool ui_reader_pending_layout(void)
   return false;
 }
 
+static int s_prefetch_state = -1;
+
+void ui_reader_prefetch_idle(int max_ms)
+{
+  if (s_active_reader) s_prefetch_state = s_active_reader->prefetchStep(max_ms);
+  else s_prefetch_state = -1;
+}
+
+bool ui_reader_prefetch_active(void)
+{
+  /* 开始下一页预绘后，主循环缩短等待间隔直到画完（通常在一次刷屏内完成）。 */
+  return s_prefetch_state == 0 && s_active_reader != nullptr;
+}
+
 void ui_reader_persist(void)
 {
   if (s_active_reader)
@@ -154,6 +168,7 @@ void PageReader::enter(UiApp &app)
   m_wipe_interval_seen = ui_settings().page_wipe;
   m_wipe_due = false;
   m_wipe_completed_seen = app.renderer() ? app.renderer()->completed_page_wipes() : 0;
+  s_prefetch_state = -1;
   m_sv_valid = false;
   m_sv_idx = -1;
   applyReaderMargins();
@@ -415,6 +430,9 @@ void PageReader::applyReaderMargins()
 void PageReader::resume(UiApp &app)
 {
   applyReaderMargins();
+  /* 浮层/设置页返回后帧缓冲不一定是书页，先丢弃“屏幕上页”记录；
+   * 本页重新绘制后会自动恢复记录。 */
+  if (m_reader) m_reader->forgetShown();
   if (m_reader && m_reader->isSuspended())
   {
     /* 从 U 盘模式、深度休眠或改设置前的挂起中恢复。 */
@@ -608,7 +626,9 @@ void PageReader::turnOne(UiApp &app, int direction)
   const int old_section = m_reader->chapter();
   const int old_page = m_reader->page();
   const size_t old_offset = m_reader->chapterOffset();
+  const rt_tick_t t_turn = rt_tick_get_millisecond();
   if (!(direction > 0 ? m_reader->next() : m_reader->prev())) return;
+  const rt_tick_t t_next = rt_tick_get_millisecond();
   const bool same_part = m_reader->chapter() == old_section &&
                          m_reader->page() == old_page + (direction > 0 ? 1 : -1) &&
                          (direction > 0 ? m_reader->chapterOffset() > old_offset :
@@ -625,6 +645,8 @@ void PageReader::turnOne(UiApp &app, int direction)
   const bool animate = clean_due && same_part && !old_image &&
                        !m_reader->currentPageHasImage() && app.requestPageWipe(direction);
   afterTurn();
+  rt_kprintf("[turn] next %u ms, state %u ms\n", (unsigned)(t_next - t_turn),
+             (unsigned)(rt_tick_get_millisecond() - t_next));
   if (animate) rt_kprintf("[wipe] due interval=%d dir=%d\n", ui_settings().page_wipe, direction);
 }
 
@@ -670,11 +692,16 @@ void PageReader::draw(UiApp &app, Renderer *renderer)
     return;
   }
 
-  renderer->clear_screen();
   unsigned char *fb = renderer->raw_framebuffer();
+  if (fb && m_reader) m_reader->stashShown(fb);   /* 清屏前保存屏幕上的上一页 */
+  renderer->clear_screen();
   if (fb)
   {
-    m_reader->render(renderer, fb);
+    const rt_tick_t t_render = rt_tick_get_millisecond();
+    if (!m_reader->renderCached(renderer, fb))
+      m_reader->render(renderer, fb);
+    const rt_tick_t render_ms = rt_tick_get_millisecond() - t_render;
+    if (render_ms > 30) rt_kprintf("[turn] render %u ms\n", (unsigned)render_ms);
     applyReaderMargins();
   }
 

@@ -28,6 +28,20 @@ const int kReaderTopInset = 24;
 const int kReaderSafeBottom = 975;
 const int kReaderFooterHeight = 40;
 const int kReaderFooterPx = 18;
+/* 原生 4bpp 帧缓冲大小（与 EpdiyFrameBufferRenderer::clear_screen 一致） */
+const size_t kReaderFrameBytes = (size_t)UiTheme::SCREEN_W * UiTheme::SCREEN_H / 2;
+
+/* 极速模式有意使用黑白字形，保留其速度；其他模式保留灰阶抗锯齿。 */
+bool reader_fast_bw()
+{
+  return screen_get_full_refresh_period() < 0 && !ui_settings().official_refresh;
+}
+
+/* 正文是否绘制灰阶抗锯齿边缘：极速黑白模式或用户关闭抗锯齿时为纯黑白。 */
+bool reader_effective_aa(bool fast_bw)
+{
+  return !fast_bw && reading_settings_get_antialias() != 0;
+}
 
 int clampIndex(int value, int count)
 {
@@ -91,6 +105,105 @@ struct ReaderSession::Impl
   int px = 28;
   DimsContext dims = {};
 
+  /* 预画缓存：空闲时分段把下一页正文画进整屏缓冲，翻页命中时直接拷贝。
+   * 排版/换章/换字体都会让 layout_gen 变化，旧缓存随之失效。 */
+  uint32_t layout_gen = 0;
+  uint8_t *page_cache = nullptr;
+  bool cache_started = false;
+  bool cache_ready = false;
+  uint32_t cache_gen = 0;
+  size_t cache_page = 0;
+  bool cache_bw = false;
+  book_layout_draw_cursor_t cache_cursor = {};
+
+  /* 上一页整帧备份：离开一页时把屏幕上的整帧（含页脚/插图）存下，
+   * 立刻回翻到上一页可直接恢复，不必重新排版绘制。 */
+  uint8_t *prev_fb_cache = nullptr;
+  bool prev_valid = false;
+  bool prev_alloc_tried = false;
+  size_t prev_page = 0;
+  uint32_t prev_gen = 0;
+  bool prev_bw = false;
+  bool prev_aa = false;
+  bool prev_immersive = false;
+
+  /* 最近一次真正画进帧缓冲的是哪一页。 */
+  bool shown_valid = false;
+  size_t shown_page = 0;
+  uint32_t shown_gen = 0;
+  bool shown_bw = false;
+  bool shown_aa = false;
+  bool shown_immersive = false;
+
+  void markShown(bool fast_bw, bool aa, bool immersive)
+  {
+    shown_valid = true;
+    shown_page = page;
+    shown_gen = layout_gen;
+    shown_bw = fast_bw;
+    shown_aa = aa;
+    shown_immersive = immersive;
+  }
+
+  void forgetShown() { shown_valid = false; }
+
+  void stashShown(uint8_t *fb)
+  {
+    if (!fb || !shown_valid) return;
+    const bool fast_bw = reader_fast_bw();
+    const bool aa = reader_effective_aa(fast_bw);
+    const bool immersive = reading_settings_get_immersive() != 0;
+    if (shown_gen != layout_gen || shown_bw != fast_bw || shown_aa != aa ||
+        shown_immersive != immersive)
+    {
+      shown_valid = false;
+      return;
+    }
+    /* 备份里正好是即将显示的页：保留它供回翻命中，不用当前页覆盖。 */
+    if (prev_valid && prev_gen == layout_gen && prev_page == page &&
+        prev_bw == fast_bw && prev_aa == aa && prev_immersive == immersive)
+      return;
+    if (shown_page == page) return;   /* 同一页重绘，无需备份 */
+    if (!prev_fb_cache)
+    {
+      if (prev_alloc_tried) return;
+      prev_alloc_tried = true;
+      prev_fb_cache = (uint8_t *)epub_mem_malloc(kReaderFrameBytes);
+      if (!prev_fb_cache)
+      {
+        rt_kprintf("[cache] prev alloc %u bytes failed\n", (unsigned)kReaderFrameBytes);
+        return;
+      }
+    }
+    memcpy(prev_fb_cache, fb, kReaderFrameBytes);
+    prev_valid = true;
+    prev_page = shown_page;
+    prev_gen = shown_gen;
+    prev_bw = shown_bw;
+    prev_aa = shown_aa;
+    prev_immersive = shown_immersive;
+  }
+
+  bool prevCacheMatches(size_t index) const
+  {
+    const bool fast_bw = reader_fast_bw();
+    return prev_valid && prev_fb_cache && prev_gen == layout_gen && prev_page == index &&
+           prev_bw == fast_bw && prev_aa == reader_effective_aa(fast_bw) &&
+           prev_immersive == (reading_settings_get_immersive() != 0);
+  }
+
+  bool page_has_image(size_t index) const
+  {
+    return book_layout_page_image_count(index) > 0 || book_layout_page_image(index) >= 0;
+  }
+
+  void cacheReset()
+  {
+    cache_started = false;
+    cache_ready = false;
+    cache_cursor = {};
+  }
+
   void releaseChapter()
   {
     book_layout_free();
@@ -105,6 +218,85 @@ struct ReaderSession::Impl
     part_base = 0;
     part_text_len = 0;
     part_more = false;
+    cacheReset();
+    prev_valid = false;
+    shown_valid = false;
+  }
+
+  /* 发起对指定页的预绘；已就绪或该页有插图（需现解码）时不启动。 */
+  bool prefetchBegin(size_t index)
+  {
+    const bool fast_bw = reader_fast_bw();
+    if (cache_ready && cache_gen == layout_gen && cache_page == index && cache_bw == fast_bw)
+      return false;
+    cacheReset();
+    if (page_has_image(index)) return false;
+    if (!page_cache)
+    {
+      page_cache = (uint8_t *)epub_mem_malloc(kReaderFrameBytes);
+      if (!page_cache)
+      {
+        rt_kprintf("[cache] alloc %u bytes failed\n", (unsigned)kReaderFrameBytes);
+        return false;
+      }
+    }
+    memset(page_cache, 0xFF, kReaderFrameBytes);
+    cache_page = index;
+    cache_gen = layout_gen;
+    cache_bw = fast_bw;
+    cache_cursor = {};
+    cache_started = true;
+    return true;
+  }
+
+  /* 分段推进预绘：每次调用最多画一行/列，直到 max_ms 用完或整页完成。 */
+  int prefetchStep(int max_ms)
+  {
+    if (!opened || !layout_ready || page_count <= 0) return -1;
+    const bool fast_bw = reader_fast_bw();
+    if (cacheMatches(page + 1) && cache_bw == fast_bw) return 1;
+    if (!cache_started || cache_ready || cache_page != page + 1 ||
+        cache_gen != layout_gen || cache_bw != fast_bw)
+    {
+      if (page + 1 >= (size_t)page_count)
+      {
+        cacheReset();
+        return -1;
+      }
+      prefetchBegin(page + 1);
+    }
+    if (!cache_started || cache_gen != layout_gen || cache_bw != reader_fast_bw())
+    {
+      cacheReset();
+      return -1;
+    }
+    const rt_tick_t start = rt_tick_get_millisecond();
+    for (;;)
+    {
+      ttf_set_antialias(reader_effective_aa(cache_bw));
+      ttf_font_select(TTF_FONT_SLOT_SYSTEM);
+      ttf_draw_set_runs(NULL, 0);
+      const int r = book_layout_draw_slice(page_cache, cache_page, rect, px, &cache_cursor);
+      ttf_set_antialias(true);
+      if (r == 1)
+      {
+        cache_ready = true;
+        cache_started = false;
+        return 1;
+      }
+      if (r < 0)
+      {
+        cacheReset();
+        return -1;
+      }
+      if ((int)(rt_tick_get_millisecond() - start) >= max_ms) return 0;
+    }
+  }
+
+  bool cacheMatches(size_t index) const
+  {
+    return cache_ready && page_cache && cache_gen == layout_gen &&
+           cache_page == index && cache_bw == reader_fast_bw();
   }
 
   void ensureNavigation()
@@ -119,7 +311,9 @@ struct ReaderSession::Impl
     static const int weights[3] = {400, 500, 650};
     static const int strokes[3] = {0, 4, 8};
     ttf_set_weight(weights[bold]);
-    ttf_set_stroke_adjust_fine(strokes[bold]);
+    /* 粗调三档 + 细调 ±8 档（每档 1/16 像素），细调 0 时与原先一致。 */
+    ttf_set_stroke_adjust_fine(strokes[bold] + reading_settings_get_stroke_fine());
+    ttf_aa_tune_set_cover_gamma(reading_settings_get_edge_gamma());
     ttf_set_antialias(true);
   }
 
@@ -229,6 +423,8 @@ struct ReaderSession::Impl
     layout_ready = true;
     page_count = pages > 0 ? (int)pages : 1;
     page = (size_t)clampIndex((int)page, page_count);
+    ++layout_gen;          /* 排版变了：旧缓存失效 */
+    cacheReset();
     return true;
   }
 
@@ -434,6 +630,20 @@ void ReaderSession::close()
   }
   /* 释放系统槽占用的字体文件句柄和 PSRAM 映射。 */
   ttf_font_unload();
+  if (m_impl->page_cache)
+  {
+    epub_mem_free(m_impl->page_cache);
+    m_impl->page_cache = nullptr;
+  }
+  if (m_impl->prev_fb_cache)
+  {
+    epub_mem_free(m_impl->prev_fb_cache);
+    m_impl->prev_fb_cache = nullptr;
+  }
+  m_impl->prev_valid = false;
+  m_impl->prev_alloc_tried = false;
+  m_impl->shown_valid = false;
+  m_impl->cacheReset();
   m_impl->opened = false;
   m_impl->suspended = false;
   m_impl->chapter_count = 0;
@@ -711,15 +921,18 @@ void ReaderSession::render(Renderer *renderer, unsigned char *framebuffer)
     return;
 
   const bool immersive = reading_settings_get_immersive() != 0;
-  /* 极速模式有意使用黑白字形，保留其速度；其他模式保留灰阶抗锯齿。 */
-  const bool fast_bw = screen_get_full_refresh_period() < 0 && !ui_settings().official_refresh;
-  ttf_set_antialias(!fast_bw);
+  const bool fast_bw = reader_fast_bw();
+  const bool antialias = reader_effective_aa(fast_bw);
+  ttf_set_antialias(antialias);
   /* book2 直接写帧缓冲，不经过 Renderer::draw_pixel 的灰阶检测。
    * 明确声明灰阶，确保小字、稀疏页面也走 GL16，而非被驱动量化成黑白。 */
-  if (!fast_bw) renderer->needs_gray(0x88);
+  if (antialias) renderer->needs_gray(0x88);
   ttf_font_select(TTF_FONT_SLOT_SYSTEM);
   ttf_draw_set_runs(NULL, 0);
+  const rt_tick_t t0 = rt_tick_get_millisecond();
   book_layout_draw_page(framebuffer, m_impl->page, m_impl->rect, m_impl->px);
+  const rt_tick_t draw_ms = rt_tick_get_millisecond() - t0;
+  if (draw_ms > 20) rt_kprintf("[cache] miss draw %u ms\n", (unsigned)draw_ms);
 
   /* 图像解码器通过 Renderer::draw_pixel 绘制，会叠加 Renderer 自己的边距；
    * 这里使用绝对屏幕坐标，临时把边距清零，绘制完由 PageReader 恢复。 */
@@ -730,6 +943,57 @@ void ReaderSession::render(Renderer *renderer, unsigned char *framebuffer)
   m_impl->renderImages(renderer, m_impl->page);
   m_impl->drawFooter(renderer, framebuffer, immersive, bookProgressPct());
   ttf_set_antialias(true);
+  m_impl->markShown(fast_bw, antialias, immersive);
+}
+
+int ReaderSession::prefetchStep(int max_ms)
+{
+  if (!isOpen() || !m_impl->layout_ready) return -1;
+  return m_impl->prefetchStep(max_ms);
+}
+
+void ReaderSession::stashShown(unsigned char *framebuffer)
+{
+  if (isOpen()) m_impl->stashShown(framebuffer);
+}
+
+void ReaderSession::forgetShown()
+{
+  if (m_impl) m_impl->forgetShown();
+}
+
+bool ReaderSession::renderCached(Renderer *renderer, unsigned char *framebuffer)
+{
+  if (!isOpen() || !m_impl->layout_ready || !renderer || !framebuffer) return false;
+  const bool fast_bw = reader_fast_bw();
+  const bool antialias = reader_effective_aa(fast_bw);
+  const bool immersive = reading_settings_get_immersive() != 0;
+  const rt_tick_t t0 = rt_tick_get_millisecond();
+
+  /* 上一页整帧备份（已含页脚）：回翻上一页时直接恢复。 */
+  if (!m_impl->cacheMatches(m_impl->page) && m_impl->prevCacheMatches(m_impl->page))
+  {
+    memcpy(framebuffer, m_impl->prev_fb_cache, kReaderFrameBytes);
+    if (antialias) renderer->needs_gray(0x88);
+    m_impl->markShown(fast_bw, antialias, immersive);
+    rt_kprintf("[cache] prev hit draw %u ms\n", (unsigned)(rt_tick_get_millisecond() - t0));
+    return true;
+  }
+  if (!m_impl->cacheMatches(m_impl->page)) return false;
+
+  memcpy(framebuffer, m_impl->page_cache, kReaderFrameBytes);
+  /* 与 render() 保持一致：声明灰阶、页脚用同一种抗锯齿状态、边距清零。 */
+  if (antialias) renderer->needs_gray(0x88);
+  ttf_set_antialias(antialias);
+  renderer->set_margin_top(0);
+  renderer->set_margin_left(0);
+  renderer->set_margin_right(0);
+  renderer->set_margin_bottom(0);
+  m_impl->drawFooter(renderer, framebuffer, immersive, bookProgressPct());
+  ttf_set_antialias(true);
+  m_impl->markShown(fast_bw, antialias, immersive);
+  rt_kprintf("[cache] hit draw %u ms\n", (unsigned)(rt_tick_get_millisecond() - t0));
+  return true;
 }
 
 void ReaderSession::debugDumpText(size_t bytes)

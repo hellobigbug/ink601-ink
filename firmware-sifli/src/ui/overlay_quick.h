@@ -17,12 +17,8 @@ public:
   void draw(UiApp &app, Renderer *renderer) override;
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
   UiEventResult onInput(UiApp &app, const UiInput &input) override;
-  void onDragStart(UiApp &app, int id, int x, int y) override;
-  void onDragMove(UiApp &app, int id, int x, int y) override;
-  void onDragEnd(UiApp &app, int id, int x, int y) override;
 
 private:
   int m_reader_font_size = 0;
   bool m_show_refresh_modes = false;
-  void applySlider(int id, int x);
 };

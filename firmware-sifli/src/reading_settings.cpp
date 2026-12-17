@@ -69,6 +69,12 @@ static int g_letter_idx = 0;
 static int g_para_idx = 2;         /* 默认段距 30% */
 static int g_book_images = 1;
 static int g_immersive = 1;
+/* 清晰度：抗锯齿默认开；字缘默认“标准”(gamma 0.8)，笔画微调默认 0 */
+static int g_antialias = 1;
+static int g_edge_idx = 1;
+static int g_stroke_fine = 0;
+static const float EDGE_GAMMAS[] = {0.5f, 0.8f, 1.0f};
+static const int EDGE_COUNT = sizeof(EDGE_GAMMAS) / sizeof(EDGE_GAMMAS[0]);
 static bool g_settings_changed = false;
 static bool g_font_changed = false;
 
@@ -119,7 +125,10 @@ void reading_settings_save(void)
                        "letter_spacing=%d\n"
                        "para_spacing=%d\n"
                        "book_images=%d\n"
-                       "immersive=%d\n",
+                       "immersive=%d\n"
+                       "antialias=%d\n"
+                       "edge=%d\n"
+                       "stroke_fine=%d\n",
                        font_manager_get_name(g_font_type_idx),
                        FONT_SIZES[g_font_size_idx],
                        BOLD_LEVELS[g_bold_idx],
@@ -128,7 +137,10 @@ void reading_settings_save(void)
                        LETTERS[g_letter_idx],
                        PARAS[g_para_idx],
                        g_book_images,
-                       g_immersive);
+                       g_immersive,
+                       g_antialias,
+                       g_edge_idx,
+                       g_stroke_fine);
 
     write(fd, buf, len);
     close(fd);
@@ -195,6 +207,7 @@ void reading_settings_load(Renderer *renderer)
     char font_name[48] = {0};
     int font_size = 0, bold = 0, line_spacing = 0, margin = 0;
     int letter_spacing = -1, para_spacing = -1, book_images = -1, immersive = -1;
+    int antialias = -1, edge = -1, stroke_fine = 0;
     bool file_loaded = false;
 
     int fd = open(SETTINGS_FILE_PATH, O_RDONLY);
@@ -227,6 +240,12 @@ void reading_settings_load(Renderer *renderer)
                     book_images = atoi(line + 12);
                 } else if (strncmp(line, "immersive=", 10) == 0) {
                     immersive = atoi(line + 10);
+                } else if (strncmp(line, "antialias=", 10) == 0) {
+                    antialias = atoi(line + 10);
+                } else if (strncmp(line, "edge=", 5) == 0) {
+                    edge = atoi(line + 5);
+                } else if (strncmp(line, "stroke_fine=", 12) == 0) {
+                    stroke_fine = atoi(line + 12);
                 }
                 line = strtok(NULL, "\n");
             }
@@ -259,6 +278,11 @@ void reading_settings_load(Renderer *renderer)
     if (para_spacing >= 0) g_para_idx = find_index(PARAS, PARAS_COUNT, para_spacing, 2);
     if (book_images >= 0) g_book_images = book_images ? 1 : 0;
     if (immersive >= 0) g_immersive = immersive ? 1 : 0;
+    if (antialias >= 0) g_antialias = antialias ? 1 : 0;
+    if (edge >= 0 && edge < EDGE_COUNT) g_edge_idx = edge;
+    if (stroke_fine < -8) stroke_fine = -8;
+    if (stroke_fine > 8) stroke_fine = 8;
+    g_stroke_fine = stroke_fine;
 
     int font_idx = find_font_by_name(font_name);
     if (font_idx < 0) {
@@ -328,6 +352,25 @@ int reading_settings_get_book_images(void) { return g_book_images; }
 int reading_settings_get_immersive(void)   { return g_immersive; }
 void reading_settings_toggle_book_images(void) { g_book_images = !g_book_images; g_settings_changed = true; }
 void reading_settings_toggle_immersive(void)   { g_immersive = !g_immersive; g_settings_changed = true; }
+int reading_settings_get_antialias(void) { return g_antialias; }
+void reading_settings_toggle_antialias(void) { g_antialias = !g_antialias; g_settings_changed = true; }
+int reading_settings_get_edge(void) { return g_edge_idx; }
+void reading_settings_step_edge(int dir)
+{
+    int n = g_edge_idx + dir;
+    if (n < 0) n = 0;
+    if (n >= EDGE_COUNT) n = EDGE_COUNT - 1;
+    if (n != g_edge_idx) { g_edge_idx = n; g_settings_changed = true; }
+}
+float reading_settings_get_edge_gamma(void) { return EDGE_GAMMAS[g_edge_idx]; }
+int reading_settings_get_stroke_fine(void) { return g_stroke_fine; }
+void reading_settings_step_stroke_fine(int dir)
+{
+    int n = g_stroke_fine + dir;
+    if (n < -8) n = -8;
+    if (n > 8) n = 8;
+    if (n != g_stroke_fine) { g_stroke_fine = n; g_settings_changed = true; }
+}
 
 /* UI 与阅读页分开用字：UI/书架/设置固定内置字体（XIP，毫秒级）；
  * 只有阅读页（及其浮层）才加载用户选的 TTF。否则选一个 30MB 字体后

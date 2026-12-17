@@ -150,6 +150,14 @@ void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int
                int id_base);
 // 滑条：已选段实心，其余网点；圆钮
 void slider(Renderer *r, int x, int cy, int w, int value, int id);
+// 档位条：[-] 50 个细密小方框 [+]，每格 2%。
+// minus_id / plus_id 每次 ±1（最细一档）；bar_id 点哪个方框就跳到对应档位。
+const int LEVEL_STEPS = 50;
+const int LEVEL_BTN = 44;   // 两端加减按钮边长
+void level_bar(Renderer *r, int x, int cy, int w, int value, int minus_id, int plus_id,
+               int bar_id);
+// 点在方框区域返回对应档位（2..100）；点在区域外返回 -1
+int level_bar_value_at(int x, int w, int px);
 // 步进器：[-] 数值 [+]，返回是否注册
 void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, int plus_id);
 // 按钮：实心（黑底白字）或线框（白底黑字）

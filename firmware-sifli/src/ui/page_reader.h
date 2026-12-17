@@ -85,6 +85,9 @@ private:
 // 供主循环判断 SD 卡是否可休眠 / 休眠前落盘
 bool ui_reader_active(void);
 bool ui_reader_pending_layout(void);
+/* 空闲时推进“下一页预绘”（分段画每行，不推屏）；由主循环在等待输入超时后调用。 */
+void ui_reader_prefetch_idle(int max_ms);
+bool ui_reader_prefetch_active(void);
 void ui_reader_persist(void);
 /* U 盘模式与深度休眠前：落盘并释放全部文件句柄。 */
 void ui_reader_quiesce(void);

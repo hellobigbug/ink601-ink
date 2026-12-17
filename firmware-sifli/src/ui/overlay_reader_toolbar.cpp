@@ -110,7 +110,7 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
     Kk::text_c(renderer, cx, SY + 210, items[i].label, Kk::T_FOOTNOTE, false, Kk::INK);
     g_ui_controls.add(x0, SY + 150, x1 - x0, 86, items[i].id, UI_CTL_TAP);
   }
-  Kk::text_c(renderer, W / 2, SY + 257, "上滑或长按呼出工具栏", Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text_c(renderer, W / 2, SY + 257, "轻触正文区域收起工具栏", Kk::T_FOOTNOTE, false, Kk::INK);
 }
 
 UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)

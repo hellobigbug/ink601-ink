@@ -36,6 +36,8 @@ void ui_board_epd_request_partial(void);  /* 快速局刷（纯黑白） */
 void ui_board_epd_request_reinforce(void); /* 隐形全刷：清残影但不黑屏 */
 /* 空闲下电（唤醒刷新时重新上电） */
 void ui_board_epd_power_down(void);
+/* 墨水屏扫描进行中（true 时不要做耗 CPU 的预绘，避免拖慢正在刷新的画面） */
+bool ui_board_epd_scan_busy(void);
 /* 全刷周期 → 驱动局刷计数：N>0 每 N 次局刷插一次全刷；0 每次全刷；-1 极速黑白 */
 void ui_board_epd_set_full_refresh_period(int period);
 /* 「全局官方刷新」：1 = 禁用自造快速表，所有刷新走官方波形 */

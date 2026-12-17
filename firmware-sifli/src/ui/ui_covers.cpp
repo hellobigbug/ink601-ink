@@ -4,6 +4,7 @@
 #include <dfs_posix.h>
 #include <sys/stat.h>
 #include <string>
+#include <string.h>
 #include <strings.h>
 
 #include "Renderer/Renderer.h"
@@ -29,6 +30,12 @@ namespace
     bool ok = false;
     uint8_t *thumb = nullptr;
     int tw = 0, th = 0;
+    /* 最近按目标尺寸缩放好的封面（列格式，与竖屏帧缓冲一致），重绘时直接拷贝。
+     * 每个封面保留两种尺寸：同一本书在主推卡片和网格里尺寸不同，避免互相挤掉。 */
+    uint8_t *scaled[2] = {nullptr, nullptr};
+    int sw[2] = {0, 0}, sh[2] = {0, 0};
+    bool scaled_gray[2] = {false, false};
+    int scaled_next = 0;
   };
   CoverSlot s_slots[MAX_BOOKS];
 
@@ -218,10 +225,85 @@ namespace
     return (sum_y + weights_y / 2) / weights_y;
   }
 
+  void free_scaled(CoverSlot &slot)
+  {
+    for (int i = 0; i < 2; i++)
+    {
+      if (slot.scaled[i]) { epub_mem_free(slot.scaled[i]); slot.scaled[i] = nullptr; }
+      slot.sw[i] = 0;
+      slot.sh[i] = 0;
+      slot.scaled_gray[i] = false;
+    }
+    slot.scaled_next = 0;
+  }
+
+  /* 预缩放成“每列 h 个 4bit 像素”的列格式（竖屏下一列就是帧缓冲的一行）。
+   * 命中缓存返回 true 并带出槽位下标；未命中则生成并返回 true；内存不足返回 false。 */
+  bool ensure_scaled(CoverSlot &slot, int w, int h, int *out_idx)
+  {
+    for (int i = 0; i < 2; i++)
+    {
+      if (slot.scaled[i] && slot.sw[i] == w && slot.sh[i] == h)
+      {
+        if (out_idx) *out_idx = i;
+        return true;
+      }
+    }
+    int idx = -1;
+    if (!slot.scaled[0]) idx = 0;
+    else if (!slot.scaled[1]) idx = 1;
+    else idx = slot.scaled_next & 1;
+    if (slot.scaled[idx]) { epub_mem_free(slot.scaled[idx]); slot.scaled[idx] = nullptr; }
+    slot.scaled_next = idx + 1;
+    const int bw = (slot.tw + 1) / 2;
+    const int colb = (h + 1) / 2;
+    uint8_t *buf = (uint8_t *)epub_mem_malloc((size_t)w * colb);
+    if (!buf) return false;
+    const bool identity = w == slot.tw && h == slot.th;
+    bool gray = false;
+    SampleSpan *ys_map = nullptr;
+    if (!identity)
+    {
+      ys_map = (SampleSpan *)epub_mem_malloc((size_t)h * sizeof(SampleSpan));
+      if (ys_map)
+        for (int dy = 0; dy < h; ++dy) ys_map[dy] = sample_span(dy, h, slot.th);
+    }
+    for (int dx = 0; dx < w; ++dx)
+    {
+      const SampleSpan xs = identity ? SampleSpan{} : sample_span(dx, w, slot.tw);
+      uint8_t *col = buf + (size_t)dx * colb;
+      memset(col, 0, colb);
+      for (int dy = 0; dy < h; ++dy)
+      {
+        int v;
+        if (identity)
+        {
+          const uint8_t byte = slot.thumb[dy * bw + dx / 2];
+          v = (dx & 1) ? (byte >> 4) : (byte & 0x0F);
+        }
+        else
+        {
+          const SampleSpan ys = ys_map ? ys_map[dy] : sample_span(dy, h, slot.th);
+          v = (thumb_gray(slot, bw, xs, ys) + 8) / 17;
+        }
+        if (v > 0 && v < 15) gray = true;
+        if (dy & 1) col[dy / 2] |= (uint8_t)(v << 4);
+        else col[dy / 2] |= (uint8_t)v;
+      }
+    }
+    if (ys_map) epub_mem_free(ys_map);
+    slot.scaled[idx] = buf;
+    slot.sw[idx] = w;
+    slot.sh[idx] = h;
+    slot.scaled_gray[idx] = gray;
+    if (out_idx) *out_idx = idx;
+    return true;
+  }
+
   /* 竖屏时 UI 列是连续的原生缓冲行；其它情况用同色游程写入。
    * 原生格式：0=黑、15=白，偶数物理 x 在低半字节。两条路径都覆盖背景。
    * 直接写帧缓冲会绕过 Renderer 的灰阶检测，因此必须显式声明。 */
-  void blit_gray(Renderer *r, const CoverSlot &slot, int px, int py, int w, int h)
+  void blit_gray(Renderer *r, CoverSlot &slot, int px, int py, int w, int h)
   {
     const int bw = (slot.tw + 1) / 2;
     uint8_t *fb = r->raw_framebuffer();
@@ -230,6 +312,49 @@ namespace
     const bool identity = w == slot.tw && h == slot.th;
     if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT)
     {
+      /* 命中缩放缓存：每列直接整字节拷贝进帧缓冲，重绘书库时每个封面几毫秒。 */
+      int scaled_idx = -1;
+      if (ensure_scaled(slot, w, h, &scaled_idx))
+      {
+        const int colb = (h + 1) / 2;
+        const int fy = py + r->get_margin_top();
+        int c0 = fy < 0 ? 0 : fy;
+        int c1 = fy + h - 1;
+        if (c1 >= EPD_WIDTH) c1 = EPD_WIDTH - 1;
+        const int fx = px + r->get_margin_left();
+        for (int dx = 0; dx < w; ++dx)
+        {
+          const int by = EPD_HEIGHT - 1 - (fx + dx);
+          if (by < 0 || by >= EPD_HEIGHT || c1 < c0) continue;
+          const uint8_t *col = slot.scaled[scaled_idx] + (size_t)dx * colb;
+          uint8_t *row = fb + (size_t)by * (EPD_WIDTH / 2);
+          /* 缓存列从本封面顶部(y=0)开始存，屏幕位置 c 对应缓存行 c - fy。 */
+          int c = c0;
+          while (c <= c1)
+          {
+            const int dy = c - fy;
+            const uint8_t nib = (dy & 1) ? (col[dy / 2] >> 4) : (col[dy / 2] & 0x0F);
+            if (c & 1)
+            {
+              row[c / 2] = (uint8_t)((row[c / 2] & 0x0F) | (nib << 4));
+              c++;
+              continue;
+            }
+            if (c + 1 > c1)
+            {
+              row[c / 2] = (uint8_t)((row[c / 2] & 0xF0) | nib);
+              c++;
+              continue;
+            }
+            const int dy1 = dy + 1;
+            const uint8_t nib1 = (dy1 & 1) ? (col[dy1 / 2] >> 4) : (col[dy1 / 2] & 0x0F);
+            row[c / 2] = (uint8_t)(nib | (nib1 << 4));
+            c += 2;
+          }
+        }
+        if (slot.scaled_gray[scaled_idx]) r->needs_gray(0x88);
+        return;
+      }
       // 即使封面高于屏幕，也只存屏幕可见的部分。
       uint8_t pat[EPD_WIDTH];
       /* y 方向映射与列无关，预计算一次，避免每个像素做 64 位除法。
@@ -424,10 +549,13 @@ static void cover_worker(void *param)
     }
     if (ok)
     {
+      free_scaled(s_slots[idx]);
+      if (s_slots[idx].thumb) epub_mem_free(s_slots[idx].thumb);
       s_slots[idx] = tmp;
     }
     else
     {
+      free_scaled(s_slots[idx]);
       s_slots[idx].tried = true;
       s_slots[idx].ok = false;
     }
@@ -489,6 +617,7 @@ void ui_covers_invalidate(void)
   for (int i = 0; i < MAX_BOOKS; i++)
   {
     CoverSlot &s = s_slots[i];
+    free_scaled(s);
     if (s.thumb) epub_mem_free(s.thumb);
     s.thumb = nullptr;
     s.tried = false;

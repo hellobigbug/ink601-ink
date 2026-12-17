@@ -491,6 +491,50 @@ void slider(Renderer *r, int x, int cy, int w, int value, int id)
   g_ui_controls.add(x - 24, cy - 44, w + 48, 88, id, UI_CTL_DRAG);
 }
 
+/* 档位条两端按钮占用：按钮 + 间距 */
+static const int LEVEL_PAD = LEVEL_BTN + 12;
+
+void level_bar(Renderer *r, int x, int cy, int w, int value, int minus_id, int plus_id,
+               int bar_id)
+{
+  if (value < 0) value = 0;
+  if (value > 100) value = 100;
+  const int b = LEVEL_BTN;
+  const int mx = x + b / 2, px = x + w - b / 2;
+  /* 减号：白底描边；加号：黑底。左右两端一眼可辨。 */
+  r->fill_circle(mx, cy, b / 2, PAPER);
+  ui_round_stroke(r, mx - b / 2, cy - b / 2, b, b, b / 2, HAIR, INK);
+  icon(r, IC_MINUS, mx, cy, 20, INK);
+  fill(r, px - b / 2, cy - b / 2, b, b, b / 2, INK);
+  icon(r, IC_PLUS, px, cy, 20, PAPER);
+  g_ui_controls.add(mx - b / 2, cy - b / 2, b, b, minus_id, UI_CTL_TAP);
+  g_ui_controls.add(px - b / 2, cy - b / 2, b, b, plus_id, UI_CTL_TAP);
+
+  const int bx0 = x + LEVEL_PAD;
+  const int bw = w - 2 * LEVEL_PAD;
+  const int h = 12;
+  for (int i = 0; i < LEVEL_STEPS; i++)
+  {
+    const int cx0 = bx0 + i * bw / LEVEL_STEPS;
+    const int cx1 = bx0 + (i + 1) * bw / LEVEL_STEPS - 2;   /* 留 2px 缝 */
+    r->fill_rect(cx0, cy - h / 2, cx1 - cx0, h, INK);
+    if (value < (i + 1) * 100 / LEVEL_STEPS)
+      r->fill_rect(cx0 + 1, cy - h / 2 + 1, cx1 - cx0 - 2, h - 2, PAPER);   /* 未选：空心 */
+  }
+  g_ui_controls.add(bx0, cy - 24, bw, 48, bar_id, UI_CTL_TAP);
+}
+
+int level_bar_value_at(int x, int w, int px)
+{
+  const int bx0 = x + LEVEL_PAD;
+  const int bw = w - 2 * LEVEL_PAD;
+  if (bw <= 0 || px < bx0 || px >= bx0 + bw) return -1;
+  int idx = (px - bx0) * LEVEL_STEPS / bw;
+  if (idx < 0) idx = 0;
+  if (idx >= LEVEL_STEPS) idx = LEVEL_STEPS - 1;
+  return (idx + 1) * 100 / LEVEL_STEPS;
+}
+
 void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, int plus_id)
 {
   const int d = 44, gap = 84;

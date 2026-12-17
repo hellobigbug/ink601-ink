@@ -55,15 +55,14 @@ namespace
   const int ID_SET_BACK = 90;
   const int ID_SET_BT = 100;
   const int ID_SET_AA = 101;
-  const int ID_SET_DOUBLE = 102;
   const int ID_SET_REFRESH = 120;
   const int ID_SET_LOCK_STYLE = 121;
   const int ID_SET_SLEEP = 122;
   const int ID_SET_FULL = 123;
   const int ID_SET_PAN = 124;
   const int ID_SET_OFFICIAL = 125;
-  const int ID_SET_COLD = 140;
-  const int ID_SET_WARM = 141;
+  const int ID_SET_COLD_MINUS = 140, ID_SET_COLD_PLUS = 141, ID_SET_COLD_BAR = 142;
+  const int ID_SET_WARM_MINUS = 143, ID_SET_WARM_PLUS = 144, ID_SET_WARM_BAR = 145;
 
   // 书库管理
   const int ID_MG_BACK = 200;
@@ -639,8 +638,12 @@ public:
       draw_cover(renderer, last, it, ROOT_M, 168, 138, 196);
       const int tx = 194, tw = Kk::W - ROOT_M - tx;
       Kk::text_fit(renderer, tx, 180, tw, book_title(it), Kk::T_TITLE1, true, Kk::INK);
-      char chapter[48];
-      rt_snprintf(chapter, sizeof(chapter), "位置 %d", it.current_section + 1);
+      char chapter[64];
+      if (it.pages_in_current_section > 0)
+        rt_snprintf(chapter, sizeof(chapter), "第 %d 章 · 第 %d 页",
+                    it.current_section + 1, it.current_page + 1);
+      else
+        rt_snprintf(chapter, sizeof(chapter), "第 %d 章", it.current_section + 1);
       Kk::text(renderer, tx, 230, chapter, Kk::T_SUBHEAD, false, Kk::INK);
       Kk::text(renderer, tx, 296, "阅读进度", Kk::T_SUBHEAD, false, Kk::INK);
       char pb[16];
@@ -1363,14 +1366,22 @@ UiEventResult RootPage::onInput(UiApp &app, const UiInput &input)
 // ===========================================================================
 void SettingsSubPage::applyLight(int id, int x)
 {
-  /* 与 draw() 里的滑条轨道一致：左起 M+80，右止 W-M-80。 */
-  const int x0 = Kk::MARGIN + 80, x1 = Kk::W - Kk::MARGIN - 80;
-  int pct = (x - x0) * 100 / (x1 - x0);
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
-  if (id == ID_SET_COLD) ui_settings().cold = pct;
-  else if (id == ID_SET_WARM) ui_settings().warm = pct;
-  else return;
+  /* 与 draw() 里的档位条几何一致：左起 M+20，宽 CW-40。 */
+  int *value = (id <= ID_SET_COLD_BAR) ? &ui_settings().cold : &ui_settings().warm;
+  if (id == ID_SET_COLD_MINUS || id == ID_SET_WARM_MINUS)
+  {
+    if (*value > 0) --*value;
+  }
+  else if (id == ID_SET_COLD_PLUS || id == ID_SET_WARM_PLUS)
+  {
+    if (*value < 100) ++*value;
+  }
+  else
+  {
+    const int pct = Kk::level_bar_value_at(Kk::MARGIN + 20, Kk::CONTENT_W - 40, x);
+    if (pct < 0) return;
+    *value = pct;
+  }
   ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
 }
 
@@ -1395,9 +1406,9 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
   {
     Kk::group_header(r, y, "前光");
     const int SY = y + GROUP_HEAD_GAP, RH = 88;
-    struct { const char *label; int value; int id; } sl[2] = {
-        {"冷光", ui_settings().cold, ID_SET_COLD},
-        {"暖光", ui_settings().warm, ID_SET_WARM}};
+    struct { const char *label; int value; int minus; int plus; int bar; } sl[2] = {
+        {"背光强度", ui_settings().cold, ID_SET_COLD_MINUS, ID_SET_COLD_PLUS, ID_SET_COLD_BAR},
+        {"暖光", ui_settings().warm, ID_SET_WARM_MINUS, ID_SET_WARM_PLUS, ID_SET_WARM_BAR}};
     for (int i = 0; i < 2; i++)
     {
       const int ry = SY + i * RH;
@@ -1405,7 +1416,8 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
       char vb[16];
       rt_snprintf(vb, sizeof(vb), "%d%%", sl[i].value);
       Kk::text_r(r, M + CW - 20, ry + 14, vb, Kk::T_CALLOUT, false, Kk::INK);
-      Kk::slider(r, M + 80, ry + 62, CW - 160, sl[i].value, sl[i].id);
+      Kk::level_bar(r, M + 20, ry + 62, CW - 40, sl[i].value, sl[i].minus, sl[i].plus,
+                    sl[i].bar);
       if (i == 0) Kk::separator(r, M, ry + RH - 2, CW, 20);
     }
     y = SY + RH * 2 + GROUP_TAIL_GAP;
@@ -1440,11 +1452,10 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     int ls = ui_settings().lock_style;
     if (ls < 0 || ls > 3) ls = 0;
     Kk::group_header(r, y, "锁屏");
-    Row lock[2] = {
-        {Kk::IC_LOCK, "锁屏样式", kLockStyles[ls], false, false, true, ID_SET_LOCK_STYLE},
-        {Kk::IC_CHECK, "双击解锁", "", true, ui_settings().double_unlock != 0, false, ID_SET_DOUBLE}};
-    draw_group(r, y + GROUP_HEAD_GAP, lock, 2);
-    y += GROUP_HEAD_GAP + Kk::ROW_H * 2 + GROUP_TAIL_GAP;
+    Row lock[1] = {
+        {Kk::IC_LOCK, "锁屏样式", kLockStyles[ls], false, false, true, ID_SET_LOCK_STYLE}};
+    draw_group(r, y + GROUP_HEAD_GAP, lock, 1);
+    y += GROUP_HEAD_GAP + Kk::ROW_H + GROUP_TAIL_GAP;
     Kk::group_header(r, y, "电源");
     Row power[2] = {
         {Kk::IC_MOON, "自动休眠", sleep_text(screen_get_timeout_shutdown_minutes()), false, false,
@@ -1483,9 +1494,17 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
 
 UiEventResult SettingsSubPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
 {
-  (void)gesture; (void)x; (void)y;
+  (void)gesture; (void)y;
   UiSettingsData &s = ui_settings();
   if (id == ID_SET_BACK) { app.requestPop(1); return UiEventResult::HANDLED; }
+  if (id >= ID_SET_COLD_MINUS && id <= ID_SET_WARM_BAR)
+  {
+    /* 前光档位条：加减每次 1%，点方框直接跳到对应档位。 */
+    applyLight(id, x);
+    ui_settings_save_deferred();
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
   switch (id)
   {
   case ID_SET_BT:
@@ -1494,10 +1513,6 @@ UiEventResult SettingsSubPage::onControl(UiApp &app, int id, UiGesture gesture, 
     break;
   case ID_SET_AA:
     s.ui_gray_aa = s.ui_gray_aa ? 0 : 1;
-    ui_settings_save_deferred();
-    break;
-  case ID_SET_DOUBLE:
-    s.double_unlock = !s.double_unlock;
     ui_settings_save_deferred();
     break;
   case ID_SET_OFFICIAL:
@@ -1543,16 +1558,4 @@ UiEventResult SettingsSubPage::onInput(UiApp &app, const UiInput &input)
     return UiEventResult::HANDLED;
   }
   return UiEventResult::IGNORED;
-}
-void SettingsSubPage::onDragStart(UiApp &app, int id, int x, int y)
-{
-  (void)y; applyLight(id, x); app.markDirty();
-}
-void SettingsSubPage::onDragMove(UiApp &app, int id, int x, int y)
-{
-  (void)y; applyLight(id, x); app.markDirty();
-}
-void SettingsSubPage::onDragEnd(UiApp &app, int id, int x, int y)
-{
-  (void)y; applyLight(id, x); ui_settings_save_deferred(); app.markDirty();
 }

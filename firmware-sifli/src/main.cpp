@@ -180,6 +180,8 @@ Renderer *renderer = nullptr;
 TouchControls *touch_controls = nullptr;
 rt_mq_t ui_queue = RT_NULL;
 
+static void ui_drain_touch_queue(bool dispatch);
+
 /* ---- 系统页（欢迎/低电/充电/关机）沿用旧式状态栏绘制 ---- */
 
 void draw_battery_level(Renderer *renderer, float voltage, float percentage)
@@ -371,7 +373,7 @@ static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh
   {
     renderer->fill_circle(x, 908, 12, 0x77);
   }
-  Kk::text_c(renderer, W / 2, 956, "轻触唤醒", Kk::PX_SMALL, false, Kk::PAPER);
+  Kk::text_c(renderer, W / 2, 956, "按电源键唤醒", Kk::PX_SMALL, false, Kk::PAPER);
 }
 
 static void draw_lock_cover(Renderer *renderer, int last, bool has_book, int hh, int mm)
@@ -390,7 +392,7 @@ static void draw_lock_cover(Renderer *renderer, int last, bool has_book, int hh,
   if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
   else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
   Kk::text(renderer, 40, 34, tb, 44, true, Kk::PAPER);
-  Kk::text_c(renderer, W / 2, 956, "轻触唤醒", Kk::PX_SMALL, false, Kk::PAPER);
+  Kk::text_c(renderer, W / 2, 956, "按电源键唤醒", Kk::PX_SMALL, false, Kk::PAPER);
 }
 
 static void draw_lock_plain(Renderer *renderer, int last, bool has_book, int hh, int mm,
@@ -409,7 +411,7 @@ static void draw_lock_plain(Renderer *renderer, int last, bool has_book, int hh,
   if (has_book)
     Kk::text_c(renderer, W / 2, 480, epub_list_state.epub_list[last].title, 30, false,
                Kk::INK);
-  Kk::text_c(renderer, W / 2, 760, "轻触唤醒", Kk::PX_SMALL, false, Kk::SUBTLE);
+  Kk::text_c(renderer, W / 2, 760, "按电源键唤醒", Kk::PX_SMALL, false, Kk::SUBTLE);
 }
 
 static void draw_lock_collage(Renderer *renderer, int hh, int mm)
@@ -454,6 +456,10 @@ void draw_welcome_page(Battery *battery)
 {
   if (ui_state == WELCOME_PAGE) return;
   ui_state = WELCOME_PAGE;
+  /* 睡眠态只认电源键：关闭触摸（省电、防误触），丢弃睡眠前残留的触摸事件。 */
+  ui_touch_sleeping = 1;
+  ui_drain_touch_queue(false);
+  if (::touch_controls) ::touch_controls->powerOffTouch();
   renderer->set_margin_top(0);
   renderer->set_margin_left(0);
   renderer->set_margin_right(0);
@@ -941,6 +947,8 @@ static void ui_drain_touch_queue(bool dispatch)
     }
     if (produced && allow)
     {
+      rt_kprintf("[input] up->dispatch %u ms\n",
+                 (unsigned)(rt_tick_get_millisecond() - evt.ms));
       g_ui->handleInput(input);
     }
   }
@@ -1188,7 +1196,8 @@ void main_task(void *param)
     UIAction msg_data = NONE;
     /* 有被推迟的 EPD 快照时用短超时轮询，扫描一结束就立刻补交新帧；
      * 否则保持 100ms 空闲轮询，兼顾误丢唤醒时的触摸补排空延迟。 */
-    const int wait_ms = (renderer && renderer->flush_pending()) ? 5 : 100;
+    const int wait_ms = (renderer && renderer->flush_pending()) ? 5
+                      : ((ui_reader_prefetch_active() || ui_board_epd_scan_busy()) ? 12 : 100);
     const bool got_msg =
         (rt_mq_recv(ui_queue, &msg_data, sizeof(UIAction), rt_tick_from_millisecond(wait_ms)) == RT_EOK);
     if (got_msg)
@@ -1265,10 +1274,18 @@ void main_task(void *param)
 
       rt_kprintf("no battery msg: %d\n", msg_data);
       board->wakeup_filesystem();
+      if (ui_state == WELCOME_PAGE && ui_action != MSG_POWER_WAKE)
+      {
+        /* 睡眠态只认电源键：触摸、翻页键等一律丢弃，不唤醒。 */
+        ui_drain_touch_queue(false);
+        continue;
+      }
       if (ui_action != NONE)
       {
         if(ui_state == WELCOME_PAGE)
         {
+          ui_touch_sleeping = 0;
+          if (touch_controls) touch_controls->powerOnTouch();
           ui_board_frontlight_resume();   /* 唤醒：恢复休眠前的前光 */
           ui_drain_touch_queue(false);   /* 丢弃唤醒用的按下/抬起，避免下一轮重复命中 */
           ui_state = MAIN_PAGE;
@@ -1381,7 +1398,12 @@ void main_task(void *param)
       // 若触摸唤醒消息恰好因 ui_queue 满而被丢弃，这里补一次队列排空，
       // 避免已入队的点击一直等到下一条按键消息才处理（最长 500ms 卡顿）。
       // ============================================================
-      ui_drain_touch_queue(true);
+      ui_drain_touch_queue(ui_state != WELCOME_PAGE);   /* 睡眠态只排空，不分发 */
+      /* 阅读页空闲：分段预绘下一页（每次约 35ms，用户有操作时下一轮立即响应）。
+       * 扫描进行中不预绘：CPU 争用会把屏幕刷新本身拖慢 200~400ms。 */
+      if (ui_state == MAIN_PAGE && g_ui && !g_ui->isDirty() && g_ui->top() &&
+          !strcmp(g_ui->top()->name(), "reader") && !ui_board_epd_scan_busy())
+        ui_reader_prefetch_idle(35);
     }
 
     /* 电源键长按：3 秒弹电源菜单，继续按到 10 秒强制重启 */
@@ -1497,7 +1519,7 @@ void main_task(void *param)
     }
     ui_flush_deferred_saves();
     // 空闲时才长延时；有消息时仅短让出，避免积压唤醒每条空转 50ms 造成滚雪球延迟
-    rt_thread_mdelay(got_msg ? 2 : 50);
+    rt_thread_mdelay((got_msg || ui_reader_prefetch_active()) ? 2 : 50);
   }
 
   if (g_ui) g_ui->cancelPageWipe();
