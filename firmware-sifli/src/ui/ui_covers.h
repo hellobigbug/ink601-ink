@@ -4,8 +4,9 @@
 
 class Renderer;
 
-// 书架封面缓存：从 EPUB 提取封面 → 解码缩略图（PSRAM 缓存）→
-// Bayer 抖动成纯黑白 blit（快速局刷波形只驱动纯黑白，灰阶会残影）。
+// 书架封面缓存：从 EPUB 提取 4bpp 灰阶缩略图（PSRAM + 磁盘），保持亮度绘制。
+// 含灰阶时通知 Renderer 请求 GL16；调用方必须正常 flush，不能强制黑白快刷。
+// BC-601 在显式 GL16 请求时保留小面积灰阶；更新速度与残影仍需真机验证。
 // 返回 false = 无封面/提取失败，调用方画首字占位块。
 bool ui_cover_blit(Renderer *r, int book_index, int x, int y, int w, int h);
 

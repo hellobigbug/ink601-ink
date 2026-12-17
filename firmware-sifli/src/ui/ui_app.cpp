@@ -55,6 +55,7 @@ bool UiApp::push(UiPage *page)
     delete page;
     return false;
   }
+  m_wipe_direction = 0;
   m_stack[m_depth++] = page;
   page->enter(*this);
   invalidateLowerCache();
@@ -69,6 +70,7 @@ bool UiApp::pop()
     rt_kprintf("[ui] refuse to pop root page\n");
     return false;
   }
+  m_wipe_direction = 0;
   m_depth--;
   UiPage *page = m_stack[m_depth];
   m_stack[m_depth] = nullptr;
@@ -137,6 +139,7 @@ bool UiApp::handleInput(const UiInput &input)
     return false;
   }
 
+  m_wipe_direction = 0;
   UiPage *page = top();
   UiEventResult result = UiEventResult::IGNORED;
 
@@ -185,6 +188,7 @@ bool UiApp::handleInput(const UiInput &input)
 
 void UiApp::handleKey(UIAction key)
 {
+  m_wipe_direction = 0;
   if (m_depth > 0 && m_stack[m_depth - 1]->onKey(*this, key) == UiEventResult::HANDLED)
   {
     invalidateLowerCache();
@@ -269,6 +273,8 @@ void UiApp::tick(bool flush)
 
   m_dirty = false;
 
+  const int wipe_direction = m_wipe_direction;
+  m_wipe_direction = 0;
   if (!flush)
   {
     return;
@@ -282,12 +288,25 @@ void UiApp::tick(bool flush)
     return;
   }
 
+  if (wipe_direction && top() && !strcmp(top()->name(), "reader") &&
+      !m_full_once && !m_reinforce_once && !m_gl16_once)
+    m_renderer->request_page_wipe(wipe_direction);
+
   if (m_full_once)
   {
     m_full_once = false;
     m_gl16_once = false;
+    m_reinforce_once = false;
     m_gray_pending = false;
     ui_board_epd_request_full();
+    m_fast_count = 0;
+  }
+  else if (m_reinforce_once)
+  {
+    m_reinforce_once = false;
+    m_gl16_once = false;
+    m_gray_pending = false;
+    ui_board_epd_request_reinforce();
     m_fast_count = 0;
   }
   else if (m_gl16_once)
@@ -295,13 +314,6 @@ void UiApp::tick(bool flush)
     m_gl16_once = false;
     m_gray_pending = false;
     ui_board_epd_request_gl16();
-  }
-  else if (m_reinforce_once)
-  {
-    m_reinforce_once = false;
-    m_gray_pending = false;
-    ui_board_epd_request_reinforce();
-    m_fast_count = 0;
   }
   else if (fast_top && ui_aa)
   {

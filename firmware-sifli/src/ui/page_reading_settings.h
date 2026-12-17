@@ -1,7 +1,7 @@
 #pragma once
 #include "ui_app.h"
 
-// 阅读排版设置：全屏页，三个分段（文字 / 排版 / 更多），改动即时生效并落盘。
+// 阅读排版设置：全屏页，四个分段（文字 / 排版 / 更多 / 手势），改动即时生效并落盘。
 class ReadingSettingsPage : public UiPage
 {
 public:
@@ -21,10 +21,10 @@ public:
 
 private:
   int m_reader_font_size = 0;
-  int m_tab = 0;       // 0 文字 1 排版 2 更多
+  int m_tab = 0;       // 0 文字 1 排版 2 更多 3 手势
   bool m_font_list_open = false;
   int m_font_count = 0;
-  char m_fonts[20][64];
+  int m_font_page = 0;
   void scan_fonts();
 };
 

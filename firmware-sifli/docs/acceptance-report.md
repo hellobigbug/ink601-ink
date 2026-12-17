@@ -3,7 +3,7 @@
 - 验收日期：2026-12-05
 - 验收人：独立验收监督员（只读代码 + 跑构建；未改任何源码、未烧录、未 git 操作）
 - 验收对象：
-  1. `docs/reader-system-proposals.md`（调研：三版系统方案）
+  1. 原系统调研方案（已清理，历史记录见 Git）
   2. `docs/repo-cleanup-report.md`（重构：前端/驱动分离 + 旧 UI 清理 + 版权清单）
   3. `docs/audit-report.md`（审计：P0×4 / P1×12 / P2×16 / P3×8 + 修复记录）
   4. 修复 agent 代码改动（font_ft 持锁协议、quiesce_layout、USB 守卫、EpubList 边界、封面失效、I2C3 锁、afterTurn debounce）
@@ -160,7 +160,7 @@ scons --board=sf32-oed-epd_bc601 --board_search_path=.. --no-sf-pkg -j4
 
 ## F. 文档质量 —— 通过
 
-### reader-system-proposals.md
+### 原系统调研方案（历史版本）
 - 三版方案（A 精简稳定 / B 完整体验 / C 差异化）功能清单、优先级、架构图、分期路线、风险对策齐全。
 - **硬件约束**：§3.1 能做 / §3.2 有条件（PDF 走 PC 预渲染、PAN 低带宽、OTA 单槽+回滚）/ §3.3 明确排除（无 WiFi/无音频/无环境光传感器/无源笔）✓
 - **预算**：§3.4 物理事实（388KB 前缓冲/776KB 混合缓冲/dhara 写放大禁忌）；§4.4 A 版 PSRAM 峰值 ~13.3MB + NAND 分区表；§5.4 B 增量峰值 ~15.5MB 超限 → 互斥纪律 ≤14MB；§6.4 C 带宽预算 20-100KB/s ✓

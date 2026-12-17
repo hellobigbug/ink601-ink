@@ -30,6 +30,7 @@ public:
 
   const char *name() const override { return "root"; }
   bool fastRefresh() const override { return true; }
+  bool showingLibrary() const { return m_tab == 0; }
   void onStorageExit() override;
   void enter(UiApp &app) override;
   void draw(UiApp &app, Renderer *renderer) override;

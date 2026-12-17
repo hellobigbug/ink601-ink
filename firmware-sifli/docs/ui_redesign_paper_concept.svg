@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3332" height="2440" viewBox="0 0 3332 2440">
+<title>INK601 · 纸间 — 墨水屏界面设计提案</title>
+<desc>八张 758 × 1024 的静态界面：书库、文件、设置、阅读、阅读工具栏、阅读设置、快捷面板和目录。所有书名、数值及正文均为示例，不代表设备实际数据。</desc>
+<style>
+  .ui { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif; fill: #000; }
+  .serif { font-family: "Microsoft YaHei", "Noto Serif CJK SC", "Songti SC", "SimSun", serif; }
+  .book { font-family: "Noto Serif CJK SC", "Songti SC", "SimSun", serif; }
+  .latin { font-family: Georgia, "Times New Roman", serif; }
+  .muted { fill: #444; }
+  .white { fill: #fff; }
+  .light { fill: #ddd; }
+  .faint { fill: #777; }
+  .line { stroke: #bbb; stroke-width: 2; fill: none; }
+  .inkline { stroke: #000; stroke-width: 2; fill: none; }
+  .frame { fill: #fff; stroke: #bbb; stroke-width: 2; }
+  .icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .cap { font-size: 18px; fill: #444; }
+  .body { font-size: 24px; }
+  .small { font-size: 18px; }
+  .title { font-size: 44px; font-weight: 700; }
+  .section { font-size: 24px; font-weight: 700; }
+  .row { font-size: 24px; font-weight: 600; }
+  .board-label { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 20px; font-weight: 700; fill: #333; }
+</style>
+<defs>
+  <symbol id="status" viewBox="0 0 758 36">
+    <text x="32" y="25" class="ui small" font-weight="700">09:41</text>
+    <text x="681" y="25" text-anchor="end" class="ui small">78%</text>
+    <rect x="692" y="10" width="32" height="16" rx="3" fill="none" stroke="#000" stroke-width="2"/>
+    <rect x="695" y="13" width="21" height="10" rx="1" fill="#000"/><path d="M726 15v6" stroke="#000" stroke-width="2"/>
+  </symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path class="icon" d="M15 5 8 12l7 7"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path class="icon" d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="bookIcon" viewBox="0 0 24 24"><path class="icon" d="M3 5.5c3-1 6-.7 9 1.4 3-2.1 6-2.4 9-1.4v13c-3-1-6-.7-9 1.4-3-2.1-6-2.4-9-1.4zM12 7v13"/></symbol>
+  <symbol id="folderIcon" viewBox="0 0 24 24"><path class="icon" d="M3 6h7l2 2h9v11H3z"/></symbol>
+  <symbol id="pictureIcon" viewBox="0 0 24 24"><rect class="icon" x="3" y="4" width="18" height="16" rx="2"/><circle class="icon" cx="16.5" cy="8.5" r="1.5"/><path class="icon" d="m5 18 5-6 3.5 4 2-2 3.5 4"/></symbol>
+  <symbol id="usbIcon" viewBox="0 0 24 24"><path class="icon" d="M12 4v16m0-11L8 12v3m4-4 4 3v3M9.5 6 12 3l2.5 3"/><circle cx="8" cy="17" r="1.5" fill="currentColor"/><rect x="14.5" y="17" width="3" height="3" fill="currentColor"/></symbol>
+  <symbol id="bluetooth" viewBox="0 0 24 24"><path class="icon" d="M7 7l10 10-5 4V3l5 4L7 17"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle class="icon" cx="12" cy="12" r="4"/><path class="icon" d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path class="icon" d="M20 8a8 8 0 1 0 1 6M20 3v5h-5"/></symbol>
+  <symbol id="bookmark" viewBox="0 0 24 24"><path class="icon" d="M6 3.5h12v17l-6-4-6 4z"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path class="icon" d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.3"/><circle cx="3.5" cy="12" r="1.3"/><circle cx="3.5" cy="18" r="1.3"/></symbol>
+  <symbol id="bars" viewBox="0 0 24 24"><path class="icon" d="M4 20h16M6 16v-5m6 5V5m6 11V9"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect class="icon" x="4" y="4" width="6" height="6"/><rect class="icon" x="14" y="4" width="6" height="6"/><rect class="icon" x="4" y="14" width="6" height="6"/><rect class="icon" x="14" y="14" width="6" height="6"/></symbol>
+  <symbol id="nav-shelf" viewBox="0 0 758 72"><path d="M32 0H726" class="line"/><text x="147" y="40" text-anchor="middle" class="ui body" font-weight="700">书库</text><path d="M126 57h42" stroke="#000" stroke-width="4"/><text x="379" y="40" text-anchor="middle" class="ui body muted">文件</text><text x="611" y="40" text-anchor="middle" class="ui body muted">设置</text></symbol>
+  <symbol id="nav-files" viewBox="0 0 758 72"><path d="M32 0H726" class="line"/><text x="147" y="40" text-anchor="middle" class="ui body muted">书库</text><text x="379" y="40" text-anchor="middle" class="ui body" font-weight="700">文件</text><path d="M358 57h42" stroke="#000" stroke-width="4"/><text x="611" y="40" text-anchor="middle" class="ui body muted">设置</text></symbol>
+  <symbol id="nav-settings" viewBox="0 0 758 72"><path d="M32 0H726" class="line"/><text x="147" y="40" text-anchor="middle" class="ui body muted">书库</text><text x="379" y="40" text-anchor="middle" class="ui body muted">文件</text><text x="611" y="40" text-anchor="middle" class="ui body" font-weight="700">设置</text><path d="M590 57h42" stroke="#000" stroke-width="4"/></symbol>
+  <symbol id="cover-mountain" viewBox="0 0 154 218">
+    <rect width="154" height="218" rx="4" fill="#e1e1e1"/><path d="M0 160 40 103l25 30 30-53 59 80v58H0z" fill="#bbb"/><path d="M0 174 43 135l35 30 26-36 50 42v47H0z" fill="#777"/><path d="M16 20h122" stroke="#000" stroke-width="2"/><text x="18" y="54" class="ui" font-size="20" font-weight="700">远山来信</text><text x="18" y="77" class="ui" font-size="12">FICTION</text><circle cx="114" cy="95" r="11" fill="#fff"/>
+  </symbol>
+  <symbol id="cover-moon" viewBox="0 0 154 218">
+    <rect width="154" height="218" rx="4" fill="#222"/><circle cx="77" cy="112" r="41" fill="none" stroke="#fff" stroke-width="2"/><path d="M24 112h106M77 59v106" stroke="#999" stroke-width="2"/><circle cx="77" cy="112" r="7" fill="#fff"/><text x="77" y="42" text-anchor="middle" class="ui white" font-size="19" font-weight="700">月光与海</text><text x="77" y="195" text-anchor="middle" class="ui light" font-size="12">A QUIET JOURNEY</text>
+  </symbol>
+  <symbol id="cover-garden" viewBox="0 0 154 218">
+    <rect width="154" height="218" rx="4" fill="#f3f3f3" stroke="#bbb" stroke-width="2"/><path d="M32 160c12-32 31-56 63-87M54 130c-9-13-12-22-10-31m27 10c-1-16 2-26 12-36m-1 22c16-2 25-8 33-18m-36 30c12 3 22 3 33-1" fill="none" stroke="#444" stroke-width="3"/><text x="20" y="38" class="ui" font-size="19" font-weight="700">四季之书</text><path d="M20 186h114" stroke="#777" stroke-width="2"/>
+  </symbol>
+  <symbol id="reader-content" viewBox="0 0 758 975">
+    <rect width="758" height="975" fill="#fff"/>
+    <text x="44" y="77" class="ui small muted">远山来信</text><text x="714" y="77" text-anchor="end" class="ui small muted">第 03 章</text>
+    <path d="M44 101H714" class="line"/>
+    <text x="44" y="165" class="ui" font-size="34" font-weight="700">第三章　山那边的光</text>
+    <g class="ui book" font-size="28" fill="#000">
+      <text x="44" y="235">　　清晨的雾还没有散去，山谷里静得能听见</text>
+      <text x="44" y="282">溪水流过石头的声音。她推开窗，远处的山峰</text>
+      <text x="44" y="329">在薄雾中若隐若现，像一幅刚刚展开的画。</text>
+      <text x="44" y="398">　　桌上的信已经读过许多遍。纸张的边缘微</text>
+      <text x="44" y="445">微卷起，字迹却依然清晰。她把信折好，放进</text>
+      <text x="44" y="492">随身的书里，准备沿着山路走到村子另一边。</text>
+      <text x="44" y="561">　　路旁的树叶上还留着雨水。阳光穿过枝叶，</text>
+      <text x="44" y="608">在石阶上投下细碎的影子。她走得很慢，仿佛</text>
+      <text x="44" y="655">每一步都能让这个早晨再长一些。</text>
+      <text x="44" y="724">　　转过最后一道弯，远处传来了熟悉的钟声。</text>
+      <text x="44" y="771">她抬起头，看见山那边有一小片明亮的天空。</text>
+    </g>
+    <path d="M44 897H714" class="line"/><text x="44" y="934" class="ui small muted">第 12 页 / 本章 34 页</text><text x="714" y="934" text-anchor="end" class="ui small muted">全书 42%</text>
+  </symbol>
+</defs>
+
+<!-- 画板：所有屏幕均按设备逻辑像素 1:1 绘制。 -->
+<rect width="3332" height="2440" fill="#ededed"/>
+<text x="72" y="67" class="ui" font-size="34" font-weight="700">INK601 · 纸间</text>
+<text x="72" y="106" class="ui" font-size="20" fill="#444">系统界面提案  /  留白、秩序与阅读感</text>
+<text x="3260" y="67" text-anchor="end" class="ui" font-size="20" fill="#444">CONCEPT 01  ·  758 × 1024  ·  16 GRAYS</text>
+<text x="3260" y="106" text-anchor="end" class="ui" font-size="18" fill="#444">静态视觉评估稿 · 内容与状态均为示例</text>
+
+<text x="72" y="177" class="board-label">01  /  书库</text>
+<text x="882" y="177" class="board-label">02  /  文件</text>
+<text x="1692" y="177" class="board-label">03  /  设置</text>
+<text x="2502" y="177" class="board-label">04  /  阅读</text>
+
+<!-- 01 书库：继续阅读 + 固定分页网格 -->
+<g transform="translate(72 202)">
+  <rect width="758" height="1024" class="frame"/><use xlink:href="#status" width="758" height="36"/>
+  <text x="32" y="100" class="ui title">书库</text>
+  <text x="726" y="94" text-anchor="end" class="ui small muted">上滑翻页</text>
+  <path d="M32 122H726" class="inkline"/>
+  <text x="32" y="160" class="ui small muted">继续阅读</text>
+  <text x="726" y="160" text-anchor="end" class="ui small muted">点击继续  →</text>
+  <use xlink:href="#cover-mountain" x="32" y="182" width="140" height="198"/>
+  <text x="204" y="216" class="ui" font-size="34" font-weight="700">远山来信</text>
+  <text x="204" y="252" class="ui small muted">第三章　山那边的光</text>
+  <text x="204" y="319" class="ui small muted">阅读进度</text>
+  <text x="726" y="319" text-anchor="end" class="ui small" font-weight="700">42%</text>
+  <path d="M204 341H726" stroke="#bbb" stroke-width="3"/><path d="M204 341H423" stroke="#000" stroke-width="5"/>
+  <text x="32" y="440" class="ui section">全部图书</text><text x="726" y="440" text-anchor="end" class="ui small muted">1 / 2</text>
+  <path d="M32 458H726" class="line"/>
+  <use xlink:href="#cover-mountain" x="32" y="484" width="154" height="218"/>
+  <use xlink:href="#cover-moon" x="212" y="484" width="154" height="218"/>
+  <use xlink:href="#cover-garden" x="392" y="484" width="154" height="218"/>
+  <g transform="translate(572 484)"><rect width="154" height="218" rx="4" fill="#ccc"/><path d="M0 144 154 67v24L0 168z" fill="#777"/><text x="18" y="42" class="ui" font-size="20" font-weight="700">行走之间</text><text x="18" y="67" class="ui" font-size="12">ON THE ROAD</text></g>
+  <text x="32" y="735" class="ui small" font-weight="700">远山来信</text><text x="212" y="735" class="ui small" font-weight="700">月光与海</text><text x="392" y="735" class="ui small" font-weight="700">四季之书</text><text x="572" y="735" class="ui small" font-weight="700">行走之间</text>
+  <text x="32" y="763" class="ui small muted">已读 42%</text><text x="212" y="763" class="ui small muted">已读 18%</text><text x="392" y="763" class="ui small muted">未开始</text><text x="572" y="763" class="ui small muted">未开始</text>
+  <path d="M32 822H726" class="line"/><text x="32" y="858" class="ui small muted">长按书籍进入管理</text><text x="726" y="858" text-anchor="end" class="ui small muted">下滑返回上一页</text>
+  <use xlink:href="#nav-shelf" x="0" y="903" width="758" height="72"/>
+</g>
+
+<!-- 02 文件 -->
+<g transform="translate(882 202)">
+  <rect width="758" height="1024" class="frame"/><use xlink:href="#status" width="758" height="36"/>
+  <text x="32" y="100" class="ui title">文件</text><path d="M32 122H726" class="inkline"/>
+  <text x="32" y="163" class="ui small muted">存储卡</text>
+  <text x="32" y="222" class="ui" font-size="34" font-weight="700">3.1 <tspan font-size="24">GB</tspan></text><text x="220" y="222" class="ui small muted">已用 / 共 7.5 GB</text>
+  <path d="M32 254H726" stroke="#bbb" stroke-width="4"/><path d="M32 254H319" stroke="#000" stroke-width="6"/>
+  <text x="32" y="293" class="ui small muted">书籍、字体与图片都在这里</text>
+  <path d="M32 326H726" class="line"/>
+  <g class="ui">
+    <use xlink:href="#folderIcon" x="32" y="365" width="28" height="28"/><text x="86" y="388" class="row">存储空间</text><text x="86" y="417" class="small muted">浏览文件与目录</text><use xlink:href="#arrow" x="700" y="371" width="24" height="24"/><path d="M86 447H726" class="line"/>
+    <use xlink:href="#pictureIcon" x="32" y="482" width="28" height="28"/><text x="86" y="505" class="row">相册</text><text x="86" y="534" class="small muted">查看存储卡里的图片</text><use xlink:href="#arrow" x="700" y="488" width="24" height="24"/><path d="M86 564H726" class="line"/>
+    <use xlink:href="#usbIcon" x="32" y="599" width="28" height="28"/><text x="86" y="622" class="row">U 盘模式</text><text x="86" y="651" class="small muted">连接电脑，传输文件</text><use xlink:href="#arrow" x="700" y="605" width="24" height="24"/><path d="M86 681H726" class="line"/>
+    <use xlink:href="#bluetooth" x="32" y="716" width="28" height="28"/><text x="86" y="739" class="row">蓝牙联网</text><text x="86" y="768" class="small muted">通过手机代理连接</text><text x="675" y="741" text-anchor="end" class="small muted">已关闭</text><use xlink:href="#arrow" x="700" y="722" width="24" height="24"/>
+  </g>
+  <use xlink:href="#nav-files" x="0" y="903" width="758" height="72"/>
+</g>
+
+<!-- 03 设置 -->
+<g transform="translate(1692 202)">
+  <rect width="758" height="1024" class="frame"/><use xlink:href="#status" width="758" height="36"/>
+  <text x="32" y="100" class="ui title">设置</text><path d="M32 122H726" class="inkline"/>
+  <text x="32" y="170" class="ui small muted">阅读</text>
+  <text x="32" y="220" class="ui row">阅读设置</text><text x="684" y="220" text-anchor="end" class="ui small muted">字体 · 排版 · 手势</text><use xlink:href="#arrow" x="700" y="201" width="24" height="24"/><path d="M32 244H726" class="line"/>
+  <text x="32" y="291" class="ui row">书库显示</text><text x="684" y="291" text-anchor="end" class="ui small muted">封面网格</text><use xlink:href="#arrow" x="700" y="272" width="24" height="24"/>
+  <text x="32" y="353" class="ui small muted">设备</text>
+  <text x="32" y="404" class="ui row">显示与亮度</text><text x="684" y="404" text-anchor="end" class="ui small muted">前光 · 刷新</text><use xlink:href="#arrow" x="700" y="385" width="24" height="24"/><path d="M32 428H726" class="line"/>
+  <text x="32" y="475" class="ui row">蓝牙与联网</text><text x="684" y="475" text-anchor="end" class="ui small muted">已关闭</text><use xlink:href="#arrow" x="700" y="456" width="24" height="24"/><path d="M32 499H726" class="line"/>
+  <text x="32" y="546" class="ui row">锁屏与电源</text><text x="684" y="546" text-anchor="end" class="ui small muted">30 分钟</text><use xlink:href="#arrow" x="700" y="527" width="24" height="24"/>
+  <text x="32" y="608" class="ui small muted">信息</text>
+  <text x="32" y="659" class="ui row">关于本机</text><use xlink:href="#arrow" x="700" y="640" width="24" height="24"/>
+  <use xlink:href="#nav-settings" x="0" y="903" width="758" height="72"/>
+</g>
+
+<!-- 04 阅读页 -->
+<g transform="translate(2502 202)">
+  <rect width="758" height="1024" class="frame"/><use xlink:href="#reader-content" x="0" y="0" width="758" height="975"/>
+</g>
+
+<text x="72" y="1318" class="board-label">05  /  阅读工具栏</text>
+<text x="882" y="1318" class="board-label">06  /  阅读设置</text>
+<text x="1692" y="1318" class="board-label">07  /  快捷面板</text>
+<text x="2502" y="1318" class="board-label">08  /  目录</text>
+
+<!-- 05 阅读工具栏：正文保留，底部不透明面板 -->
+<g transform="translate(72 1344)">
+  <rect width="758" height="1024" class="frame"/><use xlink:href="#reader-content" width="758" height="975"/>
+  <rect x="0" y="672" width="758" height="303" fill="#fff"/><path d="M0 672H758" stroke="#000" stroke-width="2"/>
+  <text x="32" y="719" class="ui small muted">本章进度</text><text x="726" y="719" text-anchor="end" class="ui small">12 / 34 页</text>
+  <path d="M72 761H686" stroke="#bbb" stroke-width="4"/><path d="M72 761H289" stroke="#000" stroke-width="6"/><circle cx="289" cy="761" r="13" fill="#fff" stroke="#000" stroke-width="4"/>
+  <use xlink:href="#back" x="29" y="748" width="26" height="26"/><use xlink:href="#arrow" x="703" y="748" width="26" height="26"/>
+  <path d="M32 808H726" class="line"/>
+  <use xlink:href="#list" x="83" y="839" width="28" height="28"/><text x="97" y="900" text-anchor="middle" class="ui small">目录</text>
+  <use xlink:href="#bookmark" x="224" y="839" width="28" height="28"/><text x="238" y="900" text-anchor="middle" class="ui small">书签</text>
+  <text x="379" y="863" text-anchor="middle" class="ui" font-size="28" font-weight="700">Aa</text><text x="379" y="900" text-anchor="middle" class="ui small">排版</text>
+  <use xlink:href="#bars" x="506" y="839" width="28" height="28"/><text x="520" y="900" text-anchor="middle" class="ui small">统计</text>
+  <use xlink:href="#bookIcon" x="647" y="839" width="28" height="28"/><text x="661" y="900" text-anchor="middle" class="ui small">书库</text>
+  <text x="379" y="946" text-anchor="middle" class="ui small muted">上滑或长按呼出工具栏</text>
+</g>
+
+<!-- 06 阅读设置 -->
+<g transform="translate(882 1344)">
+  <rect width="758" height="1024" class="frame"/><use xlink:href="#back" x="29" y="28" width="28" height="28"/><text x="64" y="51" class="ui body">返回</text><text x="379" y="52" text-anchor="middle" class="ui" font-size="28" font-weight="700">阅读设置</text>
+  <path d="M32 78H726" class="inkline"/>
+  <text x="116" y="127" text-anchor="middle" class="ui body" font-weight="700">文字</text><text x="291" y="127" text-anchor="middle" class="ui body muted">排版</text><text x="466" y="127" text-anchor="middle" class="ui body muted">更多</text><text x="641" y="127" text-anchor="middle" class="ui body muted">手势</text><path d="M93 146h46" stroke="#000" stroke-width="4"/><path d="M32 148H92M140 148H726" class="line"/>
+  <text x="32" y="202" class="ui small muted">字体</text><text x="32" y="250" class="ui row">内置字体</text><use xlink:href="#arrow" x="700" y="230" width="24" height="24"/><path d="M32 278H726" class="line"/>
+  <text x="32" y="337" class="ui row">字号</text><text x="32" y="367" class="ui small muted">24 — 48 px，按档调整</text>
+  <rect x="454" y="308" width="68" height="56" rx="10" fill="#fff" stroke="#000" stroke-width="2"/><path d="M477 336h22" stroke="#000" stroke-width="2"/>
+  <text x="590" y="345" text-anchor="middle" class="ui body" font-weight="700">28</text>
+  <rect x="658" y="308" width="68" height="56" rx="10" fill="#fff" stroke="#000" stroke-width="2"/><path d="M681 336h22m-11-11v22" stroke="#000" stroke-width="2"/>
+  <path d="M32 397H726" class="line"/>
+  <text x="32" y="456" class="ui row">字重</text><text x="32" y="486" class="ui small muted">细 / 中 / 粗</text>
+  <rect x="454" y="427" width="68" height="56" rx="10" fill="#fff" stroke="#000" stroke-width="2"/><path d="M477 455h22" stroke="#000" stroke-width="2"/>
+  <text x="590" y="464" text-anchor="middle" class="ui body" font-weight="700">中</text>
+  <rect x="658" y="427" width="68" height="56" rx="10" fill="#fff" stroke="#000" stroke-width="2"/><path d="M681 455h22m-11-11v22" stroke="#000" stroke-width="2"/>
+  <path d="M32 516H726" class="line"/>
+  <text x="32" y="582" class="ui small muted">效果预览</text>
+  <rect x="32" y="608" width="694" height="198" fill="#fff" stroke="#bbb" stroke-width="2"/>
+  <text x="64" y="671" class="ui book" font-size="28">山间的风，轻轻翻过书页。</text><text x="64" y="721" class="ui book" font-size="28">在这里，给阅读留一点时间。</text>
+  <text x="32" y="864" class="ui small muted">设置以实际生效的字体与字号为准</text>
+</g>
+
+<!-- 07 快捷面板：浅色实底替代透明/网点 -->
+<g transform="translate(1692 1344)">
+  <rect width="758" height="1024" class="frame"/>
+  <rect x="0" y="618" width="758" height="357" fill="#eee"/>
+  <path d="M0 618H758" stroke="#000" stroke-width="2"/>
+  <path d="M350 21h58" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+  <text x="32" y="71" class="ui" font-size="34" font-weight="700">快捷面板</text><text x="726" y="69" text-anchor="end" class="ui body">收起  ↑</text>
+  <path d="M32 100H726" class="inkline"/>
+  <use xlink:href="#sun" x="32" y="133" width="28" height="28"/><text x="78" y="155" class="ui row">冷光</text><text x="726" y="155" text-anchor="end" class="ui body">40%</text>
+  <path d="M80 190H706" stroke="#bbb" stroke-width="4"/><path d="M80 190H330" stroke="#000" stroke-width="6"/><circle cx="330" cy="190" r="13" fill="#fff" stroke="#000" stroke-width="4"/>
+  <use xlink:href="#sun" x="32" y="232" width="28" height="28"/><text x="78" y="254" class="ui row">暖光</text><text x="726" y="254" text-anchor="end" class="ui body">25%</text>
+  <path d="M80 289H706" stroke="#bbb" stroke-width="4"/><path d="M80 289H237" stroke="#000" stroke-width="6"/><circle cx="237" cy="289" r="13" fill="#fff" stroke="#000" stroke-width="4"/>
+  <path d="M32 330H726" class="line"/>
+  <use xlink:href="#bluetooth" x="32" y="350" width="28" height="28"/><text x="78" y="372" class="ui row">蓝牙</text><text x="587" y="372" text-anchor="end" class="ui small muted">已关闭</text><rect x="644" y="341" width="80" height="46" rx="23" fill="#fff" stroke="#000" stroke-width="2"/><circle cx="667" cy="364" r="17" fill="#000"/>
+  <path d="M78 407H726" class="line"/>
+  <use xlink:href="#refresh" x="32" y="427" width="28" height="28"/><text x="78" y="449" class="ui row">官方刷新</text><text x="587" y="449" text-anchor="end" class="ui small muted">已开启</text><rect x="644" y="418" width="80" height="46" rx="23" fill="#000"/><circle cx="701" cy="441" r="17" fill="#fff"/>
+  <rect x="32" y="511" width="335" height="64" rx="10" fill="#fff" stroke="#000" stroke-width="2"/><text x="199" y="552" text-anchor="middle" class="ui body" font-weight="700">清除残影</text>
+  <rect x="391" y="511" width="335" height="64" rx="10" fill="#000"/><text x="558" y="552" text-anchor="middle" class="ui body white" font-weight="700">休眠</text>
+  <text x="379" y="754" text-anchor="middle" class="ui small muted">点击面板外区域收起</text>
+</g>
+
+<!-- 08 目录：当前章节明确标识，固定分页 -->
+<g transform="translate(2502 1344)">
+  <rect width="758" height="1024" class="frame"/><use xlink:href="#back" x="29" y="28" width="28" height="28"/><text x="64" y="51" class="ui body">返回</text><text x="379" y="52" text-anchor="middle" class="ui" font-size="28" font-weight="700">目录</text><text x="726" y="51" text-anchor="end" class="ui small muted">1 / 3</text>
+  <path d="M32 78H726" class="inkline"/>
+  <text x="32" y="133" class="ui small muted">远山来信</text><text x="32" y="177" class="ui" font-size="28" font-weight="700">第一卷　山与来信</text><path d="M32 202H726" class="line"/>
+  <text x="32" y="258" class="ui small muted">01</text><text x="90" y="258" class="ui body">雨停之后</text><use xlink:href="#arrow" x="700" y="239" width="24" height="24"/><path d="M90 286H726" class="line"/>
+  <text x="32" y="342" class="ui small muted">02</text><text x="90" y="342" class="ui body">旧车站</text><use xlink:href="#arrow" x="700" y="323" width="24" height="24"/><path d="M90 370H726" class="line"/>
+  <rect x="32" y="388" width="4" height="48" fill="#000"/><text x="52" y="426" class="ui small" font-weight="700">03</text><text x="90" y="426" class="ui body" font-weight="700">山那边的光</text><text x="678" y="426" text-anchor="end" class="ui small" font-weight="700">正在阅读</text><path d="M90 454H726" class="line"/>
+  <text x="32" y="510" class="ui small muted">04</text><text x="90" y="510" class="ui body">给远方的回信</text><use xlink:href="#arrow" x="700" y="491" width="24" height="24"/><path d="M90 538H726" class="line"/>
+  <text x="32" y="594" class="ui small muted">05</text><text x="90" y="594" class="ui body">穿过树林</text><use xlink:href="#arrow" x="700" y="575" width="24" height="24"/><path d="M90 622H726" class="line"/>
+  <text x="32" y="678" class="ui small muted">06</text><text x="90" y="678" class="ui body">晚风里的灯</text><use xlink:href="#arrow" x="700" y="659" width="24" height="24"/><path d="M90 706H726" class="line"/>
+  <text x="32" y="762" class="ui small muted">07</text><text x="90" y="762" class="ui body">下一段旅程</text><use xlink:href="#arrow" x="700" y="743" width="24" height="24"/>
+  <path d="M32 861H726" class="line"/><text x="32" y="904" class="ui small muted">下滑上一页</text><text x="726" y="904" text-anchor="end" class="ui small muted">上滑下一页</text>
+</g>
+
+<text x="72" y="2410" class="ui small muted">设计原则：黑白为主 · 固定分页 · 大触控区 · 正文优先 · 不依赖动画或透明效果</text>
+<text x="3260" y="2410" text-anchor="end" class="ui small muted">评估稿  /  示例书名与数据  /  底部 49 px 为保护区</text>
+</svg>

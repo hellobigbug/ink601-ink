@@ -48,6 +48,10 @@ public:
   /* 原生 4bpp 帧缓冲（竖屏旋转下按“UI 列”连续写入可快一个数量级）；不可用则返回 nullptr */
   virtual uint8_t *raw_framebuffer() { return nullptr; }
   virtual void flush_area(int x, int y, int width, int height){};
+  /* Page transition operates on the next rendered frame only; unsupported renderers ignore it. */
+  virtual void request_page_wipe(int direction) { (void)direction; }
+  virtual void cancel_page_wipe() {}
+  virtual uint32_t completed_page_wipes() const { return 0; }
   /* 上一次异步扫描未完成时被推迟的刷屏，在主循环空闲处重试 */
   virtual void poll_rescan(){};
   /* 是否有被推迟的快照等待提交（主循环据此缩短等待超时） */

@@ -18,6 +18,7 @@ struct UiSettingsData
   int ui_gray_aa;        // 界面灰阶抗锯齿（1=开：更细腻但每次刷新慢一倍以上）
   char shelf_path[96];  // 书架扫描目录（用户指定）
   int official_refresh; // 1 = 所有刷新一律用官方波形（含阅读翻页，不用极速黑白）
+  int page_wipe;        // 水波纹清屏周期：5/10/20/30，0 永不
 };
 
 void ui_settings_load(void);

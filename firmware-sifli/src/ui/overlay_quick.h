@@ -2,8 +2,8 @@
 
 #include "ui_app.h"
 
-// 顶部下拉快捷面板：圆环按钮 + 可拖拽亮度滑条 + 背景黑点遮罩。
-// 非不透明页：先由 UiApp 绘制下层页面，再覆盖面板与遮罩。
+// 顶部下拉快捷面板：白底、清晰开关与可拖拽前光滑条。
+// 非不透明页：UiApp 缓存下层画面，关闭面板后恢复。
 class QuickPanelPage : public UiPage
 {
 public:
@@ -23,5 +23,6 @@ public:
 
 private:
   int m_reader_font_size = 0;
+  bool m_show_refresh_modes = false;
   void applySlider(int id, int x);
 };

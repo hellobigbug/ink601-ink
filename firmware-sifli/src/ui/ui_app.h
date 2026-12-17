@@ -97,6 +97,11 @@ public:
   void requestFullRefresh() { m_full_once = true; }
   // 下一次刷新走 GL16 灰阶差分（不闪、清灰阶残影）：tab 切换等大面积变化
   void requestGl16() { m_gl16_once = true; }
+  // 页面结构大幅变化时做一次无黑闪的全屏重驱，减轻旧封面残影。
+  void requestReinforce() { m_reinforce_once = true; }
+  /* 多个事件在一帧内合并时禁止动画，避免旧页方向与实际页不符。 */
+  bool requestPageWipe(int direction) { if (m_dirty) return false; m_wipe_direction = direction; return true; }
+  void cancelPageWipe() { m_wipe_direction = 0; if (m_renderer) m_renderer->cancel_page_wipe(); }
   // 快速局刷之后是否还欠一次灰阶“润色”（把抗锯齿灰阶真正驱动到面板）
   bool grayPolishPending() const { return m_gray_pending; }
   // 用当前帧缓冲直接做一次 GL16 刷新（不重绘），用于交互停顿后的抗锯齿润色
@@ -131,6 +136,7 @@ private:
   bool m_gray_pending = false;
   bool m_reinforce_once = false;   /* 下一次刷新做隐形全刷 */   // 快速局刷后欠一次 GL16 抗锯齿润色
   int m_drag_id;
+  int m_wipe_direction = 0;
   int m_fast_count;   // 快速局刷计数，周期性插一次 GC16 清残影
   rt_tick_t m_last_tick = 0;   // 最近一次刷屏时刻
   /* 非不透明浮层（快捷面板/阅读工具栏）下的底层页面像素缓存：

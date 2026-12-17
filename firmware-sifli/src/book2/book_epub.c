@@ -1998,10 +1998,10 @@ static void epub_preload_faces(book_epub_t* book, const char* css, size_t len) {
             break;
         }
         if (!at_rule) {
-            const char* value = css_find_key(at, open, "font-family");
+            const char* value = css_find_key(open + 1, shut, "font-family");
             if (value != NULL) {
                 const char* stop = value;
-                while (stop < open && *stop != ';') ++stop;
+                while (stop < shut && *stop != ';') ++stop;
                 epub_collect_picks(book, value, stop, picks, &pick_n);
             }
         }
@@ -2061,10 +2061,13 @@ static char *chapter_css(book_epub_t *book, const char *chapter_path,
         while (attrs_end > tag + 5 && space(attrs_end[-1])) --attrs_end;
         if (attrs_end > tag + 5 && attrs_end[-1] == '/') --attrs_end;
         token_t t = {.attrs = {tag + 5, (size_t)(attrs_end - tag - 5)}};
-        if (attribute(t, "rel", sc->rel, sizeof(sc->rel)) &&
-            attribute(t, "href", sc->href, sizeof(sc->href)) &&
-            attribute(t, "type", sc->type, sizeof(sc->type)) && sc->href[0] &&
-            (word(sc->rel, "stylesheet") || !strcasecmp(sc->type, "text/css"))) {
+        bool valid = attribute(t, "rel", sc->rel, sizeof(sc->rel)) &&
+                     attribute(t, "href", sc->href, sizeof(sc->href)) &&
+                     attribute(t, "type", sc->type, sizeof(sc->type));
+        /* attribute() 对缺少属性返回成功并输出空串；rel="stylesheet" 本身即可识别 CSS。 */
+        if (valid && sc->href[0] &&
+            (word(sc->rel, "stylesheet") || !strcasecmp(sc->type, "text/css")) &&
+            (!sc->type[0] || !strcasecmp(sc->type, "text/css"))) {
             if (resolve_path(chapter_path, sc->href, sc->path)) {
                 int index = zip_find(book->zip, sc->path);
                 size_t n = index >= 0 ? zip_entry_size(book->zip, index) : 0;

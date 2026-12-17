@@ -9,6 +9,8 @@ extern "C" {
 #include "system_bf0_ap.h"
 extern void epd_display_request_full(void);
 extern void epd_display_request_gl16(void);
+extern void epd_display_request_wipe(int direction);
+extern uint32_t epd_display_wipe_completed(void);
 
 #ifdef SF32LB52x
 #include "epd_pin_defs.h"
@@ -41,6 +43,8 @@ private:
   uint8_t idle_mode_on = 0;
   uint8_t *m_scan_buffer = nullptr;   // 异步快照扫描缓冲（PSRAM）
   bool m_rescan_pending = false;      // 扫描忙时被推迟的刷屏，poll_rescan 重试
+  int m_wipe_request = 0;             // 仅属于下一个 UI 帧
+  bool m_completed_once = false;      // 禁止首次或不确定状态下动画
   static struct rt_semaphore s_scan_sem;    // 扫描完成信号量（SF32Paper.cpp 定义）
 public:
   SF32PaperRenderer(
@@ -100,22 +104,42 @@ public:
       return RT_EOK;
   }
 
+  void request_page_wipe(int direction) override { m_wipe_request = direction > 0 ? 1 : -1; }
+  void cancel_page_wipe() override { m_wipe_request = 0; }
+  uint32_t completed_page_wipes() const override { return epd_display_wipe_completed(); }
+
   /* 快照当前 UI 帧到独立缓冲并异步提交。上一次扫描未完成时不阻塞主循环，
    * 置推迟标记由 poll_rescan 重试（帧缓冲内容始终是最新 UI 帧）。 */
   bool submit_async()
   {
+    const int wipe = m_wipe_request;
+    m_wipe_request = 0;
     if (!lcd_device || !m_scan_buffer)
     {
+      if (wipe) epd_display_request_gl16();
       return false;
     }
+    const bool had_pending = m_rescan_pending;
     if (rt_sem_take(&s_scan_sem, 0) != RT_EOK)
     {
       m_rescan_pending = true;
+      if (wipe)
+      {
+        needs_gray_flush = true; /* 动画回退时保留明确的 GL16 请求，等旧扫描完成再应用 */
+        rt_kprintf("[wipe] skip busy\n");
+      }
       return false;
     }
+    const bool can_wipe = wipe && m_completed_once && !had_pending &&
+                          epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT;
+    m_completed_once = true; /* 持有信号量说明前一轮已完成，第一轮后才启用 */
+    m_rescan_pending = false;
     const uint32_t bytes = EPD_WIDTH * EPD_HEIGHT / 2;
     memcpy(m_scan_buffer, m_frame_buffer, bytes);
     mpu_dcache_clean(m_scan_buffer, bytes);
+    if (needs_gray_flush || wipe) epd_display_request_gl16();
+    if (can_wipe) epd_display_request_wipe(wipe);
+    else if (wipe) rt_kprintf("[wipe] skip pending/first/rotation\n");
     rt_graphix_ops(lcd_device)->draw_rect_async((const char *)m_scan_buffer,
         0, 0, LCD_HOR_RES_MAX - 1, LCD_VER_RES_MAX - 1);
     return true;
@@ -134,6 +158,7 @@ public:
       return;
     }
     m_rescan_pending = false;
+    m_completed_once = true;
     if (needs_gray_flush)
     {
       epd_display_request_gl16();   /* 与 flush_display 一致：灰阶走差分，不黑闪 */
@@ -180,15 +205,6 @@ public:
  
   void flush_display()
   {
-    if (needs_gray_flush)
-    {
-      /* 含灰阶（界面浅灰承托框 / 抗锯齿文字）走 GL16 灰阶差分：
-       * 一样能把 16 级灰驱动到面板，但不做「先全黑再刷」的清屏 pass，
-       * 所以不闪。残影由每 12 帧一次的 GC16 clean 统一收拾。
-       * 注意：显式请求的 full（m_full_once / 周期清屏）优先级更高，
-       * 在 epd_display 里 want_full 会覆盖 want_gl16。 */
-      epd_display_request_gl16();
-    }
     if (submit_async())
     {
       needs_gray_flush = false;
@@ -204,15 +220,7 @@ public:
 
   void flush_area(int x, int y, int width, int height)
   {
-    if (needs_gray_flush)
-    {
-      epd_display_request_gl16();
-    }
-    // there's probably a way of only sending the data we need to send for the area
-    // driver.WriteFullGram4bpp(m_frame_buffer);
-    // // don't forger we're rotated
-    // driver.UpdateArea(y, x, height, width, needs_gray_flush ? UPDATE_MODE_GC16 : UPDATE_MODE_DU);
-    // needs_gray_flush = false;
+    // 全屏提交；波形选择与快照的实际提交绑定。
     (void)x; (void)y; (void)width; (void)height;
     if (submit_async())
     {

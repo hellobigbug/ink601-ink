@@ -150,6 +150,10 @@ void PageReader::enter(UiApp &app)
   g_last_read_index = m_index;
   m_session_start = rt_tick_get_millisecond();
   m_turns = 0;
+  m_wipe_turns = 0;
+  m_wipe_interval_seen = ui_settings().page_wipe;
+  m_wipe_due = false;
+  m_wipe_completed_seen = app.renderer() ? app.renderer()->completed_page_wipes() : 0;
   m_sv_valid = false;
   m_sv_idx = -1;
   applyReaderMargins();
@@ -285,6 +289,11 @@ int PageReader::pagesInSection() const
   if (m_reader) return m_reader->pageCount();
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
   return epub_list_state.epub_list[m_index].pages_in_current_section;
+}
+
+bool PageReader::chapterIsWindowed() const
+{
+  return m_reader && m_reader->chapterIsWindowed();
 }
 
 unsigned int PageReader::chapterOffset() const
@@ -455,9 +464,21 @@ void PageReader::resume(UiApp &app)
   app.markDirty();
 }
 
+void PageReader::syncWipeCompletion(Renderer *renderer)
+{
+  const uint32_t completed = renderer ? renderer->completed_page_wipes() : m_wipe_completed_seen;
+  if (completed == m_wipe_completed_seen) return;
+  m_wipe_completed_seen = completed;
+  /* 扫描期间仍可翻页；只扣除一次周期，保守保留其后的翻页。 */
+  const int period = m_wipe_interval_seen;
+  if (period > 0 && m_wipe_turns >= period) m_wipe_turns -= period;
+  m_wipe_due = period > 0 && m_wipe_turns >= period;
+}
+
 void PageReader::afterTurn()
 {
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
+  syncWipeCompletion(UiServices::renderer());
   syncStateFromReader();
   EpubListItem &it = epub_list_state.epub_list[m_index];
 
@@ -469,21 +490,24 @@ void PageReader::afterTurn()
     m_turn_page = it.current_page;
     m_turn_offset = it.current_offset;
     m_turns++;
+    const int wipe_period = ui_settings().page_wipe;
+    if (wipe_period != m_wipe_interval_seen)
+    {
+      m_wipe_interval_seen = wipe_period;
+      m_wipe_turns = 0;
+      m_wipe_due = false;
+    }
+    if (wipe_period > 0)
+    {
+      if (m_wipe_turns < 1000000) ++m_wipe_turns;
+      m_wipe_due = m_wipe_turns >= wipe_period;
+    }
 
     int period = screen_get_full_refresh_period();
-    const bool need_full = (period == 0) ||
-                           (period > 0 ? (m_turns % period == 0) : (m_turns % 10 == 0));
     if (sec_changed)
     {
-      /* 新引擎同步完成整章分页，换章时已经知道页数，可以直接决定是否隐形全刷。 */
-      if (m_reader && m_reader->pageCount() > 15)
-        ui_board_epd_request_reinforce();
-      else
-        ui_board_epd_request_gl16();
-    }
-    else if (need_full)
-    {
-      ui_board_epd_request_reinforce();
+      /* 到期的水波纹留到稳定的下一次翻页；换章不能提前消耗清屏计数。 */
+      ui_board_epd_request_gl16();
     }
     else if (ui_settings().official_refresh)
     {
@@ -577,6 +601,33 @@ void PageReader::toolbarJump(int page)
   if (m_reader->goToPage(page)) afterTurn();
 }
 
+void PageReader::turnOne(UiApp &app, int direction)
+{
+  if (!m_reader) return;
+  const bool old_image = m_reader->currentPageHasImage();
+  const int old_section = m_reader->chapter();
+  const int old_page = m_reader->page();
+  const size_t old_offset = m_reader->chapterOffset();
+  if (!(direction > 0 ? m_reader->next() : m_reader->prev())) return;
+  const bool same_part = m_reader->chapter() == old_section &&
+                         m_reader->page() == old_page + (direction > 0 ? 1 : -1) &&
+                         (direction > 0 ? m_reader->chapterOffset() > old_offset :
+                                          m_reader->chapterOffset() < old_offset);
+  syncWipeCompletion(app.renderer());
+  if (ui_settings().page_wipe != m_wipe_interval_seen)
+  {
+    m_wipe_interval_seen = ui_settings().page_wipe;
+    m_wipe_turns = 0;
+    m_wipe_due = false;
+  }
+  const bool clean_due = ui_settings().page_wipe > 0 &&
+                         (m_wipe_due || m_wipe_turns + 1 >= ui_settings().page_wipe);
+  const bool animate = clean_due && same_part && !old_image &&
+                       !m_reader->currentPageHasImage() && app.requestPageWipe(direction);
+  afterTurn();
+  if (animate) rt_kprintf("[wipe] due interval=%d dir=%d\n", ui_settings().page_wipe, direction);
+}
+
 UiEventResult PageReader::onKey(UiApp &app, UIAction key)
 {
   if (!m_reader)
@@ -587,12 +638,12 @@ UiEventResult PageReader::onKey(UiApp &app, UIAction key)
   }
   if (key == DOWN)
   {
-    if (m_reader->next()) afterTurn();
+    turnOne(app, 1);
     return UiEventResult::HANDLED;
   }
   if (key == UP)
   {
-    if (m_reader->prev()) afterTurn();
+    turnOne(app, -1);
     return UiEventResult::HANDLED;
   }
   return UiEventResult::IGNORED;
@@ -662,12 +713,12 @@ UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x
   }
   if (id == ID_PREV)
   {
-    if (m_reader->prev()) afterTurn();
+    turnOne(app, -1);
     return UiEventResult::HANDLED;
   }
   if (id == ID_NEXT)
   {
-    if (m_reader->next()) afterTurn();
+    turnOne(app, 1);
     return UiEventResult::HANDLED;
   }
   if (id == ID_MENU)
@@ -695,10 +746,10 @@ UiEventResult PageReader::onInput(UiApp &app, const UiInput &input)
   switch (input.gesture)
   {
   case UiGesture::SWIPE_LEFT:
-    if (m_reader->next()) afterTurn();
+    turnOne(app, 1);
     return UiEventResult::HANDLED;
   case UiGesture::SWIPE_RIGHT:
-    if (m_reader->prev()) afterTurn();
+    turnOne(app, -1);
     return UiEventResult::HANDLED;
   case UiGesture::SWIPE_UP:
   case UiGesture::LONG:

@@ -628,8 +628,8 @@ void ui_draw_status_bar(Renderer *renderer)
 
 void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
 {
-  const int bx = Kk::MARGIN;
-  const int bw = Kk::W - Kk::MARGIN * 2;
+  const int bx = 32;
+  const int bw = Kk::W - bx * 2;
   const int slot = bw / UiTheme::TAB_COUNT;
   x = bx + index * slot;
   w = (index == UiTheme::TAB_COUNT - 1) ? (bx + bw - x) : slot;
@@ -637,7 +637,7 @@ void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
   h = Kk::TAB_H;
 }
 
-/* 底栏：一条发丝线分隔内容与导航；选中项图标+文字加粗并带短横条，不铺黑底。 */
+/* 底栏沿用原来的三等分命中区；白底、分隔线和短下划线对应「纸间」稿。 */
 void ui_draw_bottom_nav(Renderer *renderer, int selected)
 {
   static const char *kLabels[UiTheme::TAB_COUNT] = {"书库", "文件", "设置"};
@@ -646,13 +646,11 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  const int bx = Kk::MARGIN;
+  const int bx = 32;
   const int by = Kk::TAB_Y;
-  const int bw = Kk::W - Kk::MARGIN * 2;
-  const int bh = Kk::TAB_H;
-
-  Kk::fill(renderer, bx, by, bw, bh, Kk::R_CONTROL, Kk::PAPER);
-  Kk::outline(renderer, bx, by, bw, bh, Kk::R_CONTROL, Kk::HAIR);
+  const int bw = Kk::W - bx * 2;
+  renderer->fill_rect(bx, by, bw, Kk::TAB_H, Kk::PAPER);
+  renderer->fill_rect(bx, by, bw, Kk::HAIR, Kk::is_bw() ? Kk::INK : 187);
 
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
@@ -660,15 +658,8 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
     ui_get_bottom_nav_rect(i, x, y, w, h);
     const int cx = x + w / 2;
     const bool sel = (i == selected);
-    if (sel)
-    {
-      /* 选中块占满 1/3 槽位，四周与导航栏描边保持相同 6px 间距（圆角同心） */
-      const int pad = 6;
-      Kk::fill(renderer, x + pad, y + pad, w - pad * 2, h - pad * 2, Kk::R_CONTROL - pad, Kk::INK);
-    }
-    /* 纯文字标签，垂直居中 */
-    Kk::text_c(renderer, cx, y + (UiTheme::NAV_H - 20) / 2, kLabels[i], 20, sel,
-               sel ? Kk::PAPER : Kk::INK);
+    Kk::text_c(renderer, cx, y + 17, kLabels[i], Kk::T_TITLE3, sel, Kk::INK);
+    if (sel) renderer->fill_rect(cx - 21, y + 55, 42, 4, Kk::INK);
   }
 }
 
@@ -676,7 +667,7 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
 static uint8_t *s_chrome_status = nullptr;
 static uint8_t *s_chrome_tabs = nullptr;
 static uint32_t s_chrome_key = 0xFFFFFFFFu;
-static const int CHROME_TAB_Y0 = 871;
+static const int CHROME_TAB_Y0 = Kk::TAB_Y - 1;
 
 /* 竖屏帧缓冲：屏幕的一列 x 对应一段连续字节；按列整段拷贝。
  * save：帧缓冲 → 紧凑缓存；load：紧凑缓存 → 帧缓冲 */

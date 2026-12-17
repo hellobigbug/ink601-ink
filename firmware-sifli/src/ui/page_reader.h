@@ -35,6 +35,7 @@ public:
   int currentSection() const;
   int currentPage() const;
   int pagesInSection() const;
+  bool chapterIsWindowed() const;
   /* 当前页在整章内的正文偏移；书签与进度必须用它，页码在大章节里会重复。 */
   unsigned int chapterOffset() const;
   int bookProgressPct() const;
@@ -58,6 +59,8 @@ private:
   void openReaderAtOffset(int section, unsigned int offset);
   void syncStateFromReader();
   void afterTurn();
+  void syncWipeCompletion(Renderer *renderer);
+  void turnOne(UiApp &app, int direction);
 
   int m_index;
   ReaderSession *m_reader;
@@ -70,6 +73,10 @@ private:
   // 本次阅读统计
   rt_tick_t m_session_start = 0;
   int m_turns = 0;
+  int m_wipe_turns = 0;          // 自上次水波纹清屏后的翻页数
+  int m_wipe_interval_seen = -1;
+  bool m_wipe_due = false;
+  uint32_t m_wipe_completed_seen = 0;
   uint16_t m_turn_sec = 0;
   uint16_t m_turn_page = 0;
   uint32_t m_turn_offset = 0;

@@ -188,6 +188,50 @@ static uint8_t css_length_percent(const char* value, size_t len) {
     return (uint8_t)(percent + 0.5);
 }
 
+// Block margin shorthand: preserve existing top/bottom units and ignore invalid tokens.
+// Horizontal margins are parsed for validation but not applied to the reading column.
+static bool css_margin_percent(const char* value, size_t len, uint8_t* result) {
+    size_t n = 0;
+    while (n < len && ((value[n] >= '0' && value[n] <= '9') || value[n] == '.')) ++n;
+    if (!n) return false;
+    size_t digits = 0, dots = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (value[i] == '.') ++dots;
+        else ++digits;
+    }
+    if (!digits || dots > 1) return false;
+    size_t unit_len = len - n;
+    const char* unit = value + n;
+    bool zero = true;
+    for (size_t i = 0; i < n; ++i)
+        if (value[i] >= '1' && value[i] <= '9') { zero = false; break; }
+    if (!unit_len) {
+        if (!zero) return false;
+    } else if (!((unit_len == 1 && unit[0] == '%') ||
+                 (unit_len == 2 && (!strncasecmp(unit, "em", 2) ||
+                                    !strncasecmp(unit, "px", 2) ||
+                                    !strncasecmp(unit, "pt", 2))))) return false;
+    *result = css_length_percent(value, len);
+    return true;
+}
+
+static bool css_margin_shorthand(const char* value, size_t len, uint8_t* top, uint8_t* bottom) {
+    uint8_t values[4];
+    size_t count = 0, at = 0;
+    while (at < len) {
+        while (at < len && ascii_space((unsigned char)value[at])) ++at;
+        if (at == len) break;
+        size_t start = at;
+        while (at < len && !ascii_space((unsigned char)value[at])) ++at;
+        if (count == 4 || !css_margin_percent(value + start, at - start, &values[count])) return false;
+        ++count;
+    }
+    if (!count) return false;
+    *top = values[0];
+    *bottom = count >= 3 ? values[2] : values[0];
+    return true;
+}
+
 static void css_declarations(writer_t* w, const char* at, const char* end, css_style_t* style) {
     while (at < end) {
         while (at < end && (ascii_space((unsigned char)*at) || *at == ';')) ++at;
@@ -208,6 +252,12 @@ static void css_declarations(writer_t* w, const char* at, const char* end, css_s
             style->mask |= CSS_ALIGN;
         } else if (kn == 11 && !strncasecmp(key, "text-indent", 11)) {
             style->indent = css_length_percent(value, vn); style->mask |= CSS_INDENT;
+        } else if (kn == 6 && !strncasecmp(key, "margin", 6)) {
+            uint8_t before, after;
+            if (css_margin_shorthand(value, vn, &before, &after)) {
+                style->before = before; style->after = after;
+                style->mask |= CSS_BEFORE | CSS_AFTER;
+            }
         } else if (kn == 10 && !strncasecmp(key, "margin-top", 10)) {
             style->before = css_length_percent(value, vn); style->mask |= CSS_BEFORE;
         } else if (kn == 13 && !strncasecmp(key, "margin-bottom", 13)) {

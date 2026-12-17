@@ -221,16 +221,20 @@ void icon(Renderer *r, Icon ic, int cx, int cy, int size, uint8_t color)
 // ---------------------------------------------------------------------------
 // 文字
 // ---------------------------------------------------------------------------
-static void enter_text(int px, int bold, int *ps, int *pb)
+static void enter_text(int px, int bold, int *ps, int *pb, int *pl)
 {
   *ps = epd_font_ft_get_size();
   *pb = epd_font_ft_get_bold();
+  *pl = epd_font_ft_get_letter_spacing();
   if (*ps != px) epd_font_ft_set_size(px);
   const int wb = bold ? WEIGHT_BOLD : WEIGHT_REG;
   if (*pb != wb) epd_font_ft_set_bold(wb);
+  /* 阅读字间距不能泄漏到 UI 字体；测宽和绘制须使用同一字距。 */
+  if (*pl != 0) epd_font_ft_set_letter_spacing(0);
 }
-static void leave_text(int ps, int pb)
+static void leave_text(int ps, int pb, int pl)
 {
+  if (epd_font_ft_get_letter_spacing() != pl) epd_font_ft_set_letter_spacing(pl);
   if (epd_font_ft_get_bold() != pb) epd_font_ft_set_bold(pb);
   if (epd_font_ft_get_size() != ps) epd_font_ft_set_size(ps);
 }
@@ -238,22 +242,22 @@ static void leave_text(int ps, int pb)
 void text(Renderer *r, int x, int y_top, const char *s, int px, bool bold, uint8_t color)
 {
   if (!s || !s[0]) return;
-  int ps, pb;
-  enter_text(px, bold, &ps, &pb);
+  int ps, pb, pl;
+  enter_text(px, bold, &ps, &pb, &pl);
   color = snap(color);
   r->set_text_fg(color >> 4);
   ui_text(r, x, y_top, s, false);
   r->set_text_fg(0);
-  leave_text(ps, pb);
+  leave_text(ps, pb, pl);
 }
 
 int text_width(Renderer *r, const char *s, int px, bool bold)
 {
   if (!s || !s[0]) return 0;
-  int ps, pb;
-  enter_text(px, bold, &ps, &pb);
+  int ps, pb, pl;
+  enter_text(px, bold, &ps, &pb, &pl);
   const int w = r->get_text_width(s, false);
-  leave_text(ps, pb);
+  leave_text(ps, pb, pl);
   return w;
 }
 
@@ -318,8 +322,8 @@ int wrap_lines(Renderer *r, const char *s, int max_w, int px, int bold, int *sta
                int max_lines, int *lens)
 {
   if (!s) return 0;
-  int ps, pb;
-  enter_text(px, bold, &ps, &pb);
+  int ps, pb, pl;
+  enter_text(px, bold, &ps, &pb, &pl);
   const int n = (int)strlen(s);
   char tmp[160];
   int pos = 0, li = 0;
@@ -348,7 +352,7 @@ int wrap_lines(Renderer *r, const char *s, int max_w, int px, int bold, int *sta
     li++;
     pos = last;
   }
-  leave_text(ps, pb);
+  leave_text(ps, pb, pl);
   return li;
 }
 

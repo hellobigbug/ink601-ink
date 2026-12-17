@@ -1086,6 +1086,7 @@ void main_task(void *param)
       const bool want_usb = cfg && ui_usb_mode_request != 0;
       if (want_usb && !s_usb_mode)
       {
+        g_ui->cancelPageWipe();
         /* SD 引脚可能被 UI 空闲/休眠逻辑复用成 GPIO → 进入 USB 存储模式前先还原为 SPI1，
          * 否则 PC 侧读 sd0 全部拿到 0x00（U 盘挂不上/超时）。 */
         SD_card_power_on();
@@ -1168,6 +1169,7 @@ void main_task(void *param)
     {
       if (!have_idle_state)
       {
+        g_ui->cancelPageWipe();
         have_idle_state = true;
         board->wakeup_filesystem();
         ui_flush_deferred_saves();
@@ -1238,6 +1240,7 @@ void main_task(void *param)
       }
       if (ui_action == MSG_DRAW_LOW_POWER_PAGE || ui_action == MSG_DRAW_CHARGE_PAGE || ui_action == MSG_DRAW_WELCOME_PAGE)
       {
+        g_ui->cancelPageWipe();
         rt_kprintf("battery msg: %d\n", ui_action);
         switch (ui_action)
         {
@@ -1358,6 +1361,7 @@ void main_task(void *param)
       g_ui->tick();
       if (ui_request_sleep)
       {
+        g_ui->cancelPageWipe();
         ui_request_sleep = 0;
         have_idle_state = false;
         ui_board_frontlight_sleep();
@@ -1466,7 +1470,9 @@ void main_task(void *param)
        * 否则每张封面都触发一次整页重画+刷屏，回到书架会连续闪好几下。 */
       static rt_tick_t s_last_cover_redraw = 0;
       bool cover_ok = (why != 2);
-      if (why == 2 && g_ui->depth() == 1)
+      if (why == 2 && g_ui->depth() == 1 && g_ui->top() &&
+          !strcmp(g_ui->top()->name(), "root") &&
+          static_cast<RootPage *>(g_ui->top())->showingLibrary())
       {
         rt_tick_t now = rt_tick_get_millisecond();
         if (now - s_last_cover_redraw >= 1500) { s_last_cover_redraw = now; cover_ok = true; }
@@ -1494,6 +1500,7 @@ void main_task(void *param)
     rt_thread_mdelay(got_msg ? 2 : 50);
   }
 
+  if (g_ui) g_ui->cancelPageWipe();
   g_monitor_stop = 1;   /* 进入关机/深睡，停止心跳监控避免误复位 */
   ulog_i("main", "Saving state");
   /* 深度休眠会下电 TF 卡：先让阅读会话落盘并释放 ZIP、字体与章节句柄。 */

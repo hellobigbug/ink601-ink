@@ -52,6 +52,7 @@
 #include "drv_epic.h"
 #include "epd_pin_defs.h"
 #include "epd_configs.h"
+#include "epd_wipe.h"
 #include "epd_tps.h"
 #include "mem_section.h"
 
@@ -180,6 +181,14 @@ void epd_display_request_partial(void)
  * 官方表会把每个像素当作一次完整的黑<->白过渡来驱动，于是所有像素（包括没变化的）
  * 都被重新推到目标状态、残影被清除，但像素直接奔向目标，不会先整屏变黑。 */
 static int force_reinforce_next;
+/* 动效方向只在扫描缓冲已独占、提交目标帧之前写入。 */
+static int force_wipe_next;
+static volatile uint32_t g_wipe_completed;
+uint32_t epd_display_wipe_completed(void) { return g_wipe_completed; }
+static volatile int g_epd_scan_active;
+static volatile int g_epd_power_off_pending;
+void epd_display_request_wipe(int direction) { force_wipe_next = direction > 0 ? 1 : -1; }
+void epd_display_cancel_wipe(void) { force_wipe_next = 0; }
 void epd_display_request_reinforce(void)
 {
     force_reinforce_next = 1;
@@ -216,6 +225,12 @@ static void epd_power_force_down(void)
 
 void epd_display_power_down(void)
 {
+    /* 扫描中的 VCOM 不能被 UI 线程提前关闭；完成后 epd_power_down 自行下电。 */
+    rt_uint32_t level = rt_hw_interrupt_disable();
+    const int active = g_epd_scan_active;
+    if (active) g_epd_power_off_pending = 1;
+    rt_hw_interrupt_enable(level);
+    if (active) return;
     if (g_epd_power_on) epd_power_force_down();
 }
 
@@ -763,6 +778,7 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
 
 
     uint32_t start_tick = rt_tick_get();
+    g_epd_scan_active = 1;
     /* 每刷上下电（避免电源轨持续带电干扰触摸感应）；延时在 lcd_task 后台，不阻塞主循环。
      * epdhold 1 可改为电源常驻。 */
     epd_power_up();
@@ -783,11 +799,13 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     int want_partial = force_partial_next;
     int want_gl16 = force_gl16_next;
     int want_reinforce = force_reinforce_next;
+    int want_wipe = force_wipe_next;
     int clean_now = 0;
     force_full_next = 0;
     force_partial_next = 0;
     force_gl16_next = 0;
     force_reinforce_next = 0;
+    force_wipe_next = 0;
     /* 极速模式没有周期 GC16，残影清理全靠界面请求的隐形全刷；这里兜底：
      * 连续 FAST_CLEAN_LIMIT 次刷新都没清过，就由驱动强制做一次（界面漏请求时也不会无限累积）。 */
     if (g_fast_mode && !g_official_only && !want_full && !want_reinforce &&
@@ -807,6 +825,16 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     {
         mode = EPD_DRAW_MODE_PARTIAL;    /* 官方 GL16 灰阶差分 / 极速黑白 */
     }
+    if (want_wipe && !clean_now &&
+        hlcdc->Layer[HAL_LCDC_LAYER_DEFAULT].data_format == LCDC_PIXEL_FORMAT_A4)
+    {
+        /* 每个条带使用原始 GC16 全刷波形，其余条带强制送零、不驱动。 */
+        mode = EPD_DRAW_MODE_FULL;
+        want_reinforce = 1;
+        g_fast_streak = 0;
+    }
+    else
+        want_wipe = 0;
     /* 波形表在下面看过本帧内容之后再选：灰阶帧、隐形全刷、GC16 都必须走官方表。 */
     extern int epd_wave_gl16_once;
 
@@ -817,18 +845,50 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     lut_copy_ticks = 0;
     dirty_rows_skipped = 0;
     single_ticks = 0;
-    /* 单遍刷新：真实 old->new 交给 GC16/GL16 波形处理（官方也是单遍 32 帧）。
-     * 周期清屏不再先做一次“new 清 0”的 clear_pass（旧实现等于 60 帧 + 两次整屏闪），
-     * 去残影交给 GC16 自身；需要不闪的彻底重驱时用隐形全刷（reinforce）。 */
-    for (int pass = 0; pass <= 0; pass++)
+    /* 常规刷新单遍；水波纹分两段运行完整 GC16 全刷波形。 */
+    uint32_t begin = 0, end = LCD_VER_RES_MAX;
+    const int passes = want_wipe ? 2 : 1;
+    if (want_wipe) rt_kprintf("[wipe] start dir=%d stages=%d\n", want_wipe, passes);
+    for (int pass = 0; pass < passes; pass++)
     {
         s_frame_has_gray = 0;
         wave_trans_reset();
-        CopyToMixedGrayBuffer(hlcdc, RGBCode, Xpos0, Ypos0, Xpos1, Ypos1);
-        /* 零星灰阶像素（不到 1%，多为残留）按纯黑白处理：就近取黑/白。
-         * s_frame_has_gray 按 4 像素一组计数（nib_has_gray 对一组只加 1），阈值必须同样按组换算，
-         * 否则会把 4% 的像素当成“不到 1%”压成黑白，正文页的抗锯齿边缘会被抹掉。 */
-        if (s_frame_has_gray > 0 &&
+        if (want_wipe)
+        {
+            /* 一条竖屏列对应一个物理栅极行；非当前段保持上次目标灰度。
+             * 每个像素只在一个阶段经历完整旧→新波形，不截断 LUT 脉冲。 */
+            epd_wipe_rows(LCD_VER_RES_MAX, (unsigned)pass, (unsigned)passes,
+                          want_wipe, &begin, &end);
+            memset(s_row_dirty, 0, sizeof(s_row_dirty));
+            for (uint32_t row = 0; row < LCD_VER_RES_MAX; ++row)
+            {
+                const int active = row >= begin && row < end;
+                const uint8_t *src = RGBCode + row * (LCD_HOR_RES_MAX / 2);
+                uint8_t *dst = mixed_framebuffer + row * LCD_HOR_RES_MAX;
+                for (uint32_t x = 0; x < LCD_HOR_RES_MAX; x += 4)
+                {
+                    const uint8_t a = src[x / 2], b = src[x / 2 + 1];
+                    const uint32_t nv = ((uint32_t)(b >> 4) << 24) |
+                                        ((uint32_t)(b & 15) << 16) |
+                                        ((uint32_t)(a >> 4) << 8) | (a & 15);
+                    uint32_t *p = (uint32_t *)(dst + x);
+                    /* GC16 使用真实旧灰度；未到当前条带的像素保持原样。 */
+                    const uint32_t mixed = epd_wipe_transition(*p, nv, active);
+                    const uint32_t next = mixed & 0x0f0f0f0fu;
+                    if (active) s_row_dirty[row] = 1;
+                    if (nib_has_gray(next)) ++s_frame_has_gray;
+                    *p = mixed;
+                    wave_trans_add_group(mixed);
+                }
+            }
+            rt_kprintf("[wipe] stage=%d/%d dir=%d rows=%u..%u\n",
+                       pass + 1, passes, want_wipe, (unsigned)begin, (unsigned)end);
+        }
+        else
+            CopyToMixedGrayBuffer(hlcdc, RGBCode, Xpos0, Ypos0, Xpos1, Ypos1);
+        /* 零星灰阶通常是旧帧遗留，但不能丢掉调用方显式声明的灰阶内容。
+         * 计数按四像素组进行，因此阈值也需要除以 4。 */
+        if (s_frame_has_gray > 0 && !want_gl16 && !want_full && !want_reinforce &&
             s_frame_has_gray < (int)(LCD_HOR_RES_MAX * LCD_VER_RES_MAX / 100 / 4))
         {
             uint32_t *p = (uint32_t *)mixed_framebuffer;
@@ -850,7 +910,7 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
             }
             s_frame_has_gray = 0;
         }
-        if (want_reinforce)
+        if (want_reinforce && !want_wipe)
         {
             /* 隐形全刷要重新驱动每一个像素：不能因为某行内容没变化就跳过它 */
             memset(s_row_dirty, 1, sizeof(s_row_dirty));
@@ -941,14 +1001,19 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
         uint16_t *next_line_epic_out = NULL;
         for (line = 0; line < DISPLAY_ROWS; line++)                 //共有DISPLAY_ROWS列数据
         {
-            const int blank = can_skip && !s_row_dirty[line];
+            /* GC16 对未变化像素也会驱动；分段时必须明确屏蔽非活动条带。 */
+            const int blank = (want_wipe && (line < begin || line >= end)) ||
+                              (can_skip && !s_row_dirty[line]);
+            const int next_blank = line + 1 < DISPLAY_ROWS &&
+                ((want_wipe && (line + 1 < begin || line + 1 >= end)) ||
+                 (can_skip && !s_row_dirty[line + 1]));
             uint32_t line_type = (line == 0) ? 0 : (line == DISPLAY_ROWS - 1) ? 2 : 1;   //首行/中间行/末行
 
             cur_line_epic_out = next_line_epic_out;  //如果下一行已经转换过了，就复用它
             next_line_epic_out = NULL; //复用后就清空下一行
             if (!blank && cur_line_epic_out == NULL)
                 cur_line_epic_out = mixed_gray_to_epic_out(&mixed_framebuffer[line * line_bytes], LCD_HOR_RES_MAX);
-            if (!blank && line < DISPLAY_ROWS - 1 && !(can_skip && !s_row_dirty[line + 1]))
+            if (!blank && line < DISPLAY_ROWS - 1 && !next_blank)
                 next_line_epic_out = mixed_gray_to_epic_out(&mixed_framebuffer[(line + 1) * line_bytes], LCD_HOR_RES_MAX);
             if (blank) dirty_rows_skipped++;
 
@@ -979,6 +1044,20 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     EPD_CPV_L_hs();
 
     epd_power_down();
+    {
+        rt_uint32_t level = rt_hw_interrupt_disable();
+        int requested = g_epd_power_off_pending;
+        g_epd_power_off_pending = 0;
+        g_epd_scan_active = 0;
+        rt_hw_interrupt_enable(level);
+        if (requested && g_epd_power_on) epd_power_force_down();
+    }
+    if (want_wipe)
+    {
+        ++g_wipe_completed;
+        rt_kprintf("[wipe] complete dir=%d elapsed=%u ms count=%u\n", want_wipe,
+                   (unsigned)(rt_tick_get() - start_tick), (unsigned)g_wipe_completed);
+    }
     LOG_I("Total %d frames (range %d..%d of %d), take time=%dms wait_lcd=%d(us), lut_copy=%d(us), blank_lines=%d, single=%d(us)\r\n", frame_end - frame_begin, frame_begin, frame_end, frame_times,
           rt_tick_get() - start_tick, wait_lcd_ticks / 240,
           lut_copy_ticks / 240, (int)dirty_rows_skipped, (int)(single_ticks / 240));

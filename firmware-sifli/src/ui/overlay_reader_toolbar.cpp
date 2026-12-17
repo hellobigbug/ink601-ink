@@ -22,9 +22,9 @@ const int ID_PG_PREV = 810;
 const int ID_PG_NEXT = 811;
 const int ID_PG_SLIDER = 812;
 
-const int SHEET_H = 210;
-const int SLIDER_X0 = Kk::MARGIN + 72;
-const int SLIDER_X1 = Kk::W - Kk::MARGIN - 72;
+const int SHEET_H = 303;
+const int SLIDER_X0 = 72;
+const int SLIDER_X1 = Kk::W - 72;
 }
 
 ReaderToolbarPage::ReaderToolbarPage(PageReader *readerPage) : m_page(readerPage) {}
@@ -52,56 +52,65 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *renderer)
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  /* 只画底部面板，正文保持原样（非不透明页）。面板底边落在局刷安全区内。 */
   const int W = Kk::W;
-  const int M = Kk::MARGIN;
-  const int CW = Kk::CONTENT_W;
+  const int M = 32;
+  const int CW = W - 2 * M;
   const int SY = Kk::SAFE_BOTTOM - SHEET_H;
 
-  /* 面板：白底 + 顶部一条发丝线，不画圆角粗描边。 */
-  renderer->fill_rect(0, SY, W, SHEET_H + Kk::R_SHEET, Kk::PAPER);
+  /* 只覆盖正文底部；保护区不放操作内容。 */
+  renderer->fill_rect(0, SY, W, Kk::H - SY, Kk::PAPER);
   renderer->fill_rect(0, SY, W, Kk::HAIR, Kk::INK);
-  renderer->fill_rect(0, Kk::SAFE_BOTTOM, W, Kk::R_SHEET + 4, Kk::PAPER);   // 安全区外保持全白
-  Kk::grabber(renderer, SY + 10);
-
   g_ui_controls.add(0, 0, W, SY, ID_BG, UI_CTL_TAP);
 
-  /* 本章进度：两侧翻页钮 + 可拖动滑条 */
   const int pages = m_page ? m_page->pagesInSection() : 0;
   const int cur = m_page ? m_page->currentPage() : 0;
-  const int value = pages > 1 ? cur * 100 / (pages - 1) : 100;
-  const int cy = SY + 58;
-  Kk::icon_button(renderer, M + 24, cy, 44, Kk::IC_CHEVRON_L, 22);
-  Kk::icon_button(renderer, W - M - 24, cy, 44, Kk::IC_CHEVRON_R, 22);
-  g_ui_controls.add(M, cy - 24, 48, 48, ID_PG_PREV, UI_CTL_TAP);
-  g_ui_controls.add(W - M - 48, cy - 24, 48, 48, ID_PG_NEXT, UI_CTL_TAP);
-  Kk::slider(renderer, SLIDER_X0, cy, SLIDER_X1 - SLIDER_X0, value, ID_PG_SLIDER);
+  int value = pages > 1 ? cur * 100 / (pages - 1) : 100;
+  if (value < 0) value = 0;
+  if (value > 100) value = 100;
   char pg[48];
   if (pages > 0)
-    rt_snprintf(pg, sizeof(pg), "第 %d 页 · 本章共 %d 页", cur + 1, pages);
+    rt_snprintf(pg, sizeof(pg), "%d / %d 页", cur + 1, pages);
   else
     rt_snprintf(pg, sizeof(pg), "正在排版…");
-  Kk::text_c(renderer, W / 2, cy + 32, pg, Kk::T_CAPTION, false, Kk::INK);
+  Kk::text(renderer, M, SY + 30, m_page && m_page->chapterIsWindowed() ? "本段进度" : "本章进度",
+           Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text_r(renderer, W - M, SY + 30, pg, Kk::T_FOOTNOTE, false, Kk::INK);
 
-  /* 工具条 */
+  /* 滑轨与翻页按钮的命中区互不重叠；跳页仍只在拖动结束时执行。 */
+  const int cy = SY + 89;
+  const int knob = SLIDER_X0 + (SLIDER_X1 - SLIDER_X0) * value / 100;
+  Kk::icon(renderer, Kk::IC_CHEVRON_L, 42, cy, 26, Kk::INK);
+  Kk::icon(renderer, Kk::IC_CHEVRON_R, W - 42, cy, 26, Kk::INK);
+  renderer->fill_rect(SLIDER_X0, cy - 1, SLIDER_X1 - SLIDER_X0, 2, Kk::INK);
+  if (knob > SLIDER_X0) renderer->fill_rect(SLIDER_X0, cy - 3, knob - SLIDER_X0, 6, Kk::INK);
+  renderer->fill_circle(knob, cy, 13, Kk::INK);
+  renderer->fill_circle(knob, cy, 9, Kk::PAPER);
+  g_ui_controls.add(14, cy - 28, 56, 56, ID_PG_PREV, UI_CTL_TAP);
+  g_ui_controls.add(SLIDER_X0, cy - 28, SLIDER_X1 - SLIDER_X0, 56,
+                    ID_PG_SLIDER, UI_CTL_DRAG);
+  g_ui_controls.add(W - 70, cy - 28, 56, 56, ID_PG_NEXT, UI_CTL_TAP);
+
   struct Item { Kk::Icon ic; const char *label; int id; };
   const Item items[5] = {
       {Kk::IC_TOC, "目录", ID_TOOL_TOC},
       {Kk::IC_BOOKMARK, "书签", ID_TOOL_BOOKMARK},
       {Kk::IC_FONT, "排版", ID_TOOL_SETTINGS},
       {Kk::IC_STATS, "统计", ID_TOOL_STATS},
-      {Kk::IC_SHELF, "书库", ID_TOOL_HOME}};
-  const int TY = SY + 132, TH = 66;
-  renderer->fill_rect(M, TY - 10, CW, Kk::HAIR, Kk::INK);
-  const int slot = CW / 5;
+      {Kk::IC_BOOK, "书库", ID_TOOL_HOME}};
+  renderer->fill_rect(M, SY + 136, CW, Kk::HAIR, Kk::INK);
   for (int i = 0; i < 5; i++)
   {
-    const int cx = M + slot * i + slot / 2;
-    Kk::icon(renderer, items[i].ic, cx, TY + 22, 28, Kk::INK);
-    Kk::text_c(renderer, cx, TY + 38, items[i].label, Kk::T_CAPTION, false, Kk::INK);
-    g_ui_controls.add(M + slot * i, TY, slot, TH, items[i].id, UI_CTL_TAP);
+    const int x0 = M + CW * i / 5;
+    const int x1 = M + CW * (i + 1) / 5;
+    const int cx = (x0 + x1) / 2;
+    if (items[i].id == ID_TOOL_SETTINGS)
+      Kk::text_c(renderer, cx, SY + 166, "Aa", Kk::T_TITLE2, true, Kk::INK);
+    else
+      Kk::icon(renderer, items[i].ic, cx, SY + 181, 28, Kk::INK);
+    Kk::text_c(renderer, cx, SY + 210, items[i].label, Kk::T_FOOTNOTE, false, Kk::INK);
+    g_ui_controls.add(x0, SY + 150, x1 - x0, 86, items[i].id, UI_CTL_TAP);
   }
-  renderer->fill_rect(M, TY - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
+  Kk::text_c(renderer, W / 2, SY + 257, "上滑或长按呼出工具栏", Kk::T_FOOTNOTE, false, Kk::INK);
 }
 
 UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)

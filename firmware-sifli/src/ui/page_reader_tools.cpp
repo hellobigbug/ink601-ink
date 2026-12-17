@@ -107,54 +107,62 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
     m_hit = -1;
   }
 
-  const int TOC_ROWS = 7;
   int pages = ((int)m_visible.size() + TOC_ROWS - 1) / TOC_ROWS;
   if (pages < 1) pages = 1;
   if (m_page >= pages) m_page = pages - 1;
   if (m_page < 0) m_page = 0;
 
   const int cur = m_reader->currentSection();
-  const int rh = Kk::ROW_H_PLAIN;
+  const int list_y = 180;
+  const int rh = 84;
   const int shown = (int)m_visible.size() - m_page * TOC_ROWS;
   const int rows = shown < TOC_ROWS ? shown : TOC_ROWS;
+
+  renderer->fill_rect(M, Kk::NAV_H + 6, CW, Kk::HAIR, Kk::INK);
+  Kk::text_fit(renderer, M, 111, CW - 150, m_reader->bookTitle(),
+               Kk::T_FOOTNOTE, false, Kk::INK);
+  char pg[32];
+  rt_snprintf(pg, sizeof(pg), "%d / %d", m_page + 1, pages);
+  Kk::text_r(renderer, Kk::W - M, 111, pg, Kk::T_FOOTNOTE, false, Kk::INK);
+  renderer->fill_rect(M, list_y - 2, CW, Kk::HAIR, Kk::INK);
+
   for (int r = 0; r < rows; r++)
   {
     const int idx = m_visible[m_page * TOC_ROWS + r];
-    const int ry = LIST_Y + r * rh;
+    const int ry = list_y + r * rh;
     const int cy = ry + rh / 2;
     const int level = m_reader->tocLevel(idx);
     const bool here = (m_reader->tocSpine(idx) == cur);
-    int x = M;
-    if (here)
-    {
-      renderer->fill_circle(x + 4, cy, 4, Kk::INK);
-      x += Kk::SP_3;
-    }
-    else
-    {
-      x += Kk::SP_3;
-    }
-    x += level * 30;
     const bool has_children = (level == 0 && idx + 1 < count && m_reader->tocLevel(idx + 1) > 0);
-    int right = M + CW - 24;
+    if (here) renderer->fill_rect(M, cy - 23, 4, 46, Kk::INK);
+
+    /* 层级缩进有上限，深层目录仍给标题保留可读空间。 */
+    const int indent = level > 4 ? 4 : (level < 0 ? 0 : level);
+    const int x = M + 18 + indent * 24;
+    int right = M + CW - 12;
     if (has_children)
     {
-      Kk::icon(renderer, idx == m_expanded ? Kk::IC_CHEVRON_D : Kk::IC_CHEVRON_R, right, cy, 22,
-               Kk::INK);
-      right -= 30;
+      Kk::icon(renderer, idx == m_expanded ? Kk::IC_CHEVRON_D : Kk::IC_CHEVRON_R,
+               right - 10, cy, 22, Kk::INK);
+      right -= 38;
     }
-    Kk::text_fit(renderer, x, cy - Kk::T_CALLOUT / 2, right - x, m_reader->tocTitle(idx),
-                 Kk::T_CALLOUT, level == 0, Kk::INK);
-    if (r < rows - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 32);
+    if (here)
+    {
+      Kk::text_r(renderer, right, cy - Kk::T_FOOTNOTE / 2, "当前", Kk::T_FOOTNOTE, true, Kk::INK);
+      right -= 58;
+    }
+    Kk::text_fit(renderer, x, cy - Kk::T_TITLE3 / 2, right - x, m_reader->tocTitle(idx),
+                 Kk::T_TITLE3, level == 0 || here, Kk::INK);
+    if (r < rows - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 18, 0);
     g_ui_controls.add(M, ry, CW, rh, ID_TOC_ROW_BASE + r, UI_CTL_TAP);
   }
-  Kk::page_dots(renderer, LIST_Y + rh * rows + 24, pages, m_page, 0);
   if (pages > 1)
   {
-    char pg[32];
-    rt_snprintf(pg, sizeof(pg), "第 %d / %d 页", m_page + 1, pages);
-    Kk::text_r(renderer, Kk::W - M, (Kk::NAV_H - Kk::T_FOOTNOTE) / 2, pg, Kk::T_FOOTNOTE, false,
-               Kk::INK);
+    const int hint_y = 840;
+    renderer->fill_rect(M, hint_y, CW, Kk::HAIR, Kk::INK);
+    if (m_page > 0) Kk::text(renderer, M, hint_y + 18, "下滑上一页", Kk::T_FOOTNOTE, false, Kk::INK);
+    if (m_page + 1 < pages)
+      Kk::text_r(renderer, Kk::W - M, hint_y + 18, "上滑下一页", Kk::T_FOOTNOTE, false, Kk::INK);
   }
   end_page();
 }

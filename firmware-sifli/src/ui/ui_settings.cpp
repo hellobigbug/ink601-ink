@@ -8,7 +8,7 @@
 #define UI_CFG_PATH "/ui.cfg"
 #define UI_CFG_BUF  1024
 
-static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, 0, "/sdcard/Documents"};
+static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, 0, "/sdcard/Documents", 0, 30};
 static char s_cfg_buf[UI_CFG_BUF];
 
 UiSettingsData &ui_settings(void)
@@ -67,6 +67,13 @@ void ui_settings_load(void)
       else if (!strcmp(key, "shelf_list")) s_settings.shelf_list = val ? 1 : 0;
       else if (!strcmp(key, "ui_gray_aa")) s_settings.ui_gray_aa = val ? 1 : 0;
       else if (!strcmp(key, "official_refresh")) s_settings.official_refresh = val ? 1 : 0;
+      else if (!strcmp(key, "page_wipe_interval")) {
+        if (val == 0 || val == 5 || val == 10 || val == 20 || val == 30) s_settings.page_wipe = val;
+      }
+      /* 旧实验开关 0/1 不改变新默认周期；只有明确设定的周期需要迁移。 */
+      else if (!strcmp(key, "page_wipe") && val > 1) {
+        if (val == 5 || val == 10 || val == 20 || val == 30) s_settings.page_wipe = val;
+      }
     }
     line = nl ? nl + 1 : NULL;
   }
@@ -90,7 +97,7 @@ void ui_settings_save(void)
                         "timeout_min=%d\nbt_enabled=%d\ncold=%d\nwarm=%d\n"
                         "pct_badge=%d\nbatt_pct=%d\nsound=%d\ndouble_unlock=%d\n"
                         "auto_turn=%d\nturn_sec=%d\nlock_style=%d\nshelf_list=%d\n"
-                        "ui_gray_aa=%d\nofficial_refresh=%d\n"
+                        "ui_gray_aa=%d\nofficial_refresh=%d\npage_wipe_interval=%d\n"
                         "shelf_path=%s\n",
                         s_settings.timeout_min,
                         s_settings.bt_enabled,
@@ -106,6 +113,7 @@ void ui_settings_save(void)
                         s_settings.shelf_list,
                         s_settings.ui_gray_aa,
                         s_settings.official_refresh ? 1 : 0,
+                        s_settings.page_wipe,
                         s_settings.shelf_path);
   int fd = open(UI_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
   if (fd < 0)

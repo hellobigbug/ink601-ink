@@ -19,7 +19,8 @@ extern EpubListState epub_list_state;
 
 namespace
 {
-  const int THUMB_W = 120, THUMB_H = 160;
+  // 书架最大封面约 154x218；保留足够分辨率，又限制 64 本的 PSRAM 占用。
+  const int THUMB_W = 160, THUMB_H = 224;
   const int MAX_BOOKS = 64;
 
   struct CoverSlot
@@ -30,17 +31,6 @@ namespace
     int tw = 0, th = 0;
   };
   CoverSlot s_slots[MAX_BOOKS];
-
-  /* 8x8 Bayer 有序抖动：灰阶 → 纯黑白（快速局刷安全） */
-  const uint8_t kBayer8[8][8] = {
-      {0, 32, 8, 40, 2, 34, 10, 42},
-      {48, 16, 56, 24, 50, 18, 58, 26},
-      {12, 44, 4, 36, 14, 46, 6, 38},
-      {60, 28, 52, 20, 62, 30, 54, 22},
-      {3, 35, 11, 43, 1, 33, 9, 41},
-      {51, 19, 59, 27, 49, 17, 57, 25},
-      {15, 47, 7, 39, 13, 45, 5, 37},
-      {63, 31, 55, 23, 61, 29, 53, 21}};
 
   /* 捕获式渲染器：解码器经 draw_pixel 输出灰阶，这里存进 4bpp 缩略图 */
   class ThumbnailRenderer : public Renderer
@@ -100,7 +90,8 @@ namespace
       h ^= (unsigned)((sz >> (i * 8)) & 0xff);
       h *= 16777619u;
     }
-    rt_snprintf(out, out_size, "/sdcard/.cache/cv_%08x.raw", (unsigned)h);
+    // CV2 采用较高分辨率；保留旧 CV1 文件，不把低分辨率结果误当作新缓存。
+    rt_snprintf(out, out_size, "/sdcard/.cache/cv2_%08x.raw", (unsigned)h);
   }
 
   bool cover_cache_read(const char *path, CoverSlot &slot)
@@ -113,7 +104,7 @@ namespace
       close(fd);
       return false;
     }
-    if (hdr[0] != 'C' || hdr[1] != 'V' || hdr[2] != '1')
+    if (hdr[0] != 'C' || hdr[1] != 'V' || hdr[2] != '2')
     {
       close(fd);
       return false;
@@ -121,7 +112,7 @@ namespace
     int tw = hdr[4] | (hdr[5] << 8);
     int th = hdr[6] | (hdr[7] << 8);
     int len = ((tw + 1) / 2) * th;
-    if (tw < 8 || th < 8 || tw > 400 || th > 600 || len > 120000)
+    if (tw < 1 || th < 1 || tw > THUMB_W || th > THUMB_H || len > ((THUMB_W + 1) / 2) * THUMB_H)
     {
       close(fd);
       return false;
@@ -153,7 +144,7 @@ namespace
     mkdir("/sdcard/.cache", 0777);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0) return;
-    uint8_t hdr[8] = {'C', 'V', '1', 0,
+    uint8_t hdr[8] = {'C', 'V', '2', 0,
                       (uint8_t)(slot.tw & 0xff), (uint8_t)(slot.tw >> 8),
                       (uint8_t)(slot.th & 0xff), (uint8_t)(slot.th >> 8)};
     write(fd, hdr, 8);
@@ -162,84 +153,155 @@ namespace
     close(fd);
   }
 
-  /* 缩小显示时取源图覆盖范围的平均灰阶（0..15），放大时取最近点。
-   * 抖动前先做面积平均，网点才干净，不随缩放比例出现丢行和摩尔纹。 */
-  inline int thumb_gray(const CoverSlot &slot, int bw, int dx, int dy, int w, int h)
+  struct SampleSpan
   {
-    int x0 = dx * slot.tw / w, x1 = (dx + 1) * slot.tw / w;
-    int y0 = dy * slot.th / h, y1 = (dy + 1) * slot.th / h;
-    if (x1 <= x0) x1 = x0 + 1;
-    if (y1 <= y0) y1 = y0 + 1;
-    if (x1 > slot.tw) x1 = slot.tw;
-    if (y1 > slot.th) y1 = slot.th;
-    if (x1 - x0 <= 1 && y1 - y0 <= 1)
+    int first, last, start, end;
+  };
+
+  // Q8 源像素坐标。缩小时按面积积分；放大时在像素中心之间线性插值。
+  SampleSpan sample_span(int pos, int dst, int src)
+  {
+    SampleSpan span;
+    if (dst < src)
     {
-      uint8_t byte = slot.thumb[y0 * bw + x0 / 2];
-      return (x0 & 1) ? (byte >> 4) : (byte & 0x0F);
+      span.start = (int)((int64_t)pos * src * 256 / dst);
+      span.end = (int)((int64_t)(pos + 1) * src * 256 / dst);
+      span.first = span.start / 256;
+      span.last = (span.end - 1) / 256;
     }
-    int sum = 0, n = 0;
-    for (int sy = y0; sy < y1; sy++)
+    else
     {
-      const uint8_t *row = slot.thumb + sy * bw;
-      for (int sx = x0; sx < x1; sx++)
-      {
-        uint8_t byte = row[sx / 2];
-        sum += (sx & 1) ? (byte >> 4) : (byte & 0x0F);
-        ++n;
-      }
+      int center = (int)(((int64_t)(2 * pos + 1) * src * 128) / dst) - 128;
+      if (center < 0) center = 0;
+      if (center > (src - 1) * 256) center = (src - 1) * 256;
+      span.first = center / 256;
+      span.last = span.first + (center % 256 != 0);
+      span.start = center;
+      span.end = center; // 放大时是线性插值，不是覆盖区间
     }
-    return n ? (sum + n / 2) / n : 15;
+    return span;
   }
 
-  /* 竖屏(INVERTED_PORTRAIT)下，UI 的同一列 x 在帧缓冲里是【连续】的一行字节；
-   * 而 UI 的同一行 y 是跨 512B 步长的散点（PSRAM 每点约 1µs）。
-   * 所以按列整段写：一张 150x200 封面从 ~30ms 降到 ~2ms。 */
-  void blit_dither(Renderer *r, const CoverSlot &slot, int px, int py, int w, int h)
+  int sample_weight(const SampleSpan &span, int i)
+  {
+    if (span.start == span.end)
+    {
+      if (span.first == span.last) return 256;
+      const int frac = span.start % 256;
+      return i == span.first ? 256 - frac : frac;
+    }
+    const int left = span.start > i * 256 ? span.start : i * 256;
+    const int right = span.end < (i + 1) * 256 ? span.end : (i + 1) * 256;
+    return right - left;
+  }
+
+  // 先横向、再纵向平均，保留 8 位中间精度，最后才量化成面板灰阶。
+  int thumb_gray(const CoverSlot &slot, int bw, const SampleSpan &xs, const SampleSpan &ys)
+  {
+    int sum_y = 0, weights_y = 0;
+    for (int sy = ys.first; sy <= ys.last; ++sy)
+    {
+      const uint8_t *row = slot.thumb + sy * bw;
+      int sum_x = 0, weights_x = 0;
+      for (int sx = xs.first; sx <= xs.last; ++sx)
+      {
+        const uint8_t byte = row[sx / 2];
+        const int gray = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
+        const int weight = sample_weight(xs, sx);
+        sum_x += gray * 17 * weight;
+        weights_x += weight;
+      }
+      const int weight = sample_weight(ys, sy);
+      sum_y += ((sum_x + weights_x / 2) / weights_x) * weight;
+      weights_y += weight;
+    }
+    return (sum_y + weights_y / 2) / weights_y;
+  }
+
+  /* 竖屏时 UI 列是连续的原生缓冲行；其它情况用同色游程写入。
+   * 原生格式：0=黑、15=白，偶数物理 x 在低半字节。两条路径都覆盖背景。
+   * 直接写帧缓冲会绕过 Renderer 的灰阶检测，因此必须显式声明。 */
+  void blit_gray(Renderer *r, const CoverSlot &slot, int px, int py, int w, int h)
   {
     const int bw = (slot.tw + 1) / 2;
     uint8_t *fb = r->raw_framebuffer();
-    if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT && h > 0 && h <= 520 && w > 0)
+    bool has_gray = false;
+    /* 单像素覆盖无需两轮加权除法：原样取值，结果与通用路径一致。 */
+    const bool identity = w == slot.tw && h == slot.th;
+    if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT)
     {
-      uint8_t pat[520];
-      for (int dx = 0; dx < w; dx++)
+      // 即使封面高于屏幕，也只存屏幕可见的部分。
+      uint8_t pat[EPD_WIDTH];
+      /* y 方向映射与列无关，预计算一次，避免每个像素做 64 位除法。
+       * 分配失败时回退原路径，不影响显示和缩放结果。 */
+      const int fy = py + r->get_margin_top();
+      int c0 = fy < 0 ? 0 : fy;
+      int c1 = fy + h - 1;
+      if (c1 >= EPD_WIDTH) c1 = EPD_WIDTH - 1;
+      const int visible_h = c1 >= c0 ? c1 - c0 + 1 : 0;
+      SampleSpan *ys_map = nullptr;
+      if (!identity && visible_h > 0)
       {
-        const uint8_t *bay = kBayer8[(px + dx) & 7];
-        for (int dy = 0; dy < h; dy++)
+        ys_map = (SampleSpan *)epub_mem_malloc((size_t)visible_h * sizeof(SampleSpan));
+        if (ys_map)
+          for (int i = 0; i < visible_h; ++i) ys_map[i] = sample_span(c0 + i - fy, h, slot.th);
+      }
+      const int fx = px + r->get_margin_left();
+      for (int dx = 0; dx < w; ++dx)
+      {
+        const int by = EPD_HEIGHT - 1 - (fx + dx);
+        if (by < 0 || by >= EPD_HEIGHT || visible_h <= 0) continue;
+        const SampleSpan xs = identity ? SampleSpan{} : sample_span(dx, w, slot.tw);
+        for (int c = c0; c <= c1; ++c)
         {
-          int v = thumb_gray(slot, bw, dx, dy, w, h);
-          pat[dy] = ((v * 4) > bay[(py + dy) & 7]) ? 0 : 15;
+          int v;
+          if (identity)
+          {
+            const int sy = c - fy;
+            const uint8_t byte = slot.thumb[sy * bw + dx / 2];
+            v = (dx & 1) ? (byte >> 4) : (byte & 0x0F);
+          }
+          else
+          {
+            const SampleSpan ys = ys_map ? ys_map[c - c0] : sample_span(c - fy, h, slot.th);
+            v = (thumb_gray(slot, bw, xs, ys) + 8) / 17;
+          }
+          pat[c - c0] = (uint8_t)v;
+          if (v > 0 && v < 15) has_gray = true;
         }
-        int by = EPD_HEIGHT - 1 - (px + dx);
-        if (by < 0 || by >= EPD_HEIGHT) continue;
-        int c0 = py, c1 = py + h - 1;
-        if (c0 < 0) c0 = 0;
-        if (c1 >= EPD_WIDTH) c1 = EPD_WIDTH - 1;
-        if (c0 > c1) continue;
         uint8_t *row = fb + (size_t)by * (EPD_WIDTH / 2);
-        int c = c0, i = c0 - py;
+        int c = c0, i = 0;
         if (c & 1) { row[c / 2] = (uint8_t)((row[c / 2] & 0x0F) | (pat[i] << 4)); c++; i++; }
         while (c + 1 <= c1) { row[c / 2] = (uint8_t)(pat[i] | (pat[i + 1] << 4)); c += 2; i += 2; }
         if (c <= c1) row[c / 2] = (uint8_t)((row[c / 2] & 0xF0) | pat[i]);
       }
-      return;
+      if (ys_map) epub_mem_free(ys_map);
     }
-    /* 其它旋转/无原生缓冲：退回逐行黑色游程填充 */
-    for (int dy = 0; dy < h; dy++)
+    else
     {
-      const uint8_t *bay = kBayer8[(py + dy) & 7];
-      int run0 = -1;
-      for (int dx = 0; dx <= w; dx++)
+      for (int dy = 0; dy < h; ++dy)
       {
-        bool on = false;
-        if (dx < w)
+        const SampleSpan ys = sample_span(dy, h, slot.th);
+        int run0 = 0, last = -1;
+        for (int dx = 0; dx <= w; ++dx)
         {
-          int v = thumb_gray(slot, bw, dx, dy, w, h);
-          on = (v * 4) > bay[(px + dx) & 7];
+          int v = -1;
+          if (dx < w)
+          {
+            const SampleSpan xs = sample_span(dx, w, slot.tw);
+            v = (thumb_gray(slot, bw, xs, ys) + 8) / 17;
+            if (v > 0 && v < 15) has_gray = true;
+          }
+          if (v != last)
+          {
+            if (last >= 0) r->fill_rect(px + run0, py + dy, dx - run0, 1, (uint8_t)(last * 17));
+            run0 = dx;
+            last = v;
+          }
         }
-        if (on && run0 < 0) run0 = dx;
-        else if (!on && run0 >= 0) { r->fill_rect(px + run0, py + dy, dx - run0, 1, 0); run0 = -1; }
       }
     }
+    if (has_gray) r->needs_gray(0x88);
   }
 
   bool extract(int idx, CoverSlot &slot)
@@ -271,11 +333,22 @@ namespace
     bool ok = helper && helper->get_size(data, size, &iw, &ih) && iw > 0 && ih > 0;
     if (ok)
     {
-      int tw = THUMB_W, th = THUMB_H;
-      if (iw * th > ih * tw) th = ih * tw / iw;
-      else tw = iw * th / ih;
-      if (tw < 8) tw = 8;
-      if (th < 8) th = 8;
+      int tw = iw, th = ih;
+      if (iw > THUMB_W || ih > THUMB_H)
+      {
+        if ((int64_t)iw * THUMB_H > (int64_t)ih * THUMB_W)
+        {
+          tw = THUMB_W;
+          th = (int)((int64_t)ih * THUMB_W / iw);
+        }
+        else
+        {
+          th = THUMB_H;
+          tw = (int)((int64_t)iw * THUMB_H / ih);
+        }
+      }
+      if (tw < 1) tw = 1;
+      if (th < 1) th = 1;
       uint8_t *buf = (uint8_t *)epub_mem_malloc(((tw + 1) / 2) * th);
       if (buf)
       {
@@ -313,21 +386,7 @@ bool ui_cover_blit(Renderer *r, int book_index, int x, int y, int w, int h)
   if (!slot.tried) extract(book_index, slot);
   if (!slot.ok || !slot.thumb) return false;
 
-  const int bw = (slot.tw + 1) / 2;
-  for (int dy = 0; dy < h; dy++)
-  {
-    int sy = dy * slot.th / h;
-    if (sy >= slot.th) sy = slot.th - 1;
-    for (int dx = 0; dx < w; dx++)
-    {
-      int sx = dx * slot.tw / w;
-      if (sx >= slot.tw) sx = slot.tw - 1;
-      uint8_t byte = slot.thumb[sy * bw + sx / 2];
-      int v = (sx & 1) ? (byte >> 4) : (byte & 0x0F);
-      bool on = (v * 4) > kBayer8[(y + dy) & 7][(x + dx) & 7];
-      r->draw_pixel(x + dx, y + dy, on ? 255 : 0);
-    }
-  }
+  blit_gray(r, slot, x, y, w, h);
   return true;
 }
 
@@ -353,7 +412,11 @@ static void cover_worker(void *param)
     unsigned epoch = s_cover_epoch;
     CoverSlot tmp;
     rt_memset(&tmp, 0, sizeof(tmp));
+    const rt_tick_t started = rt_tick_get_millisecond();
     bool ok = extract(idx, tmp);
+    const rt_tick_t elapsed = rt_tick_get_millisecond() - started;
+    if (elapsed >= 100)
+      rt_kprintf("[cover] load idx=%d %ums ok=%d\n", idx, (unsigned)elapsed, ok ? 1 : 0);
     if (epoch != s_cover_epoch)
     {
       if (tmp.thumb) epub_mem_free(tmp.thumb);
@@ -411,7 +474,11 @@ bool ui_cover_blit_fit_cached(Renderer *r, int book_index, int x, int y,
   if (out_w) *out_w = w;
   if (out_h) *out_h = h;
 
-  blit_dither(r, slot, px, py, w, h);
+  rt_tick_t t0 = rt_tick_get_millisecond();
+  blit_gray(r, slot, px, py, w, h);
+  const rt_tick_t elapsed = rt_tick_get_millisecond() - t0;
+  if (elapsed >= 30)
+    rt_kprintf("[cover] blit idx=%d %dx%d %ums\n", book_index, w, h, (unsigned)elapsed);
   return true;
 }
 
@@ -460,6 +527,6 @@ bool ui_cover_blit_fit(Renderer *r, int book_index, int x, int y,
   if (out_w) *out_w = w;
   if (out_h) *out_h = h;
 
-  blit_dither(r, slot, px, py, w, h);
+  blit_gray(r, slot, px, py, w, h);
   return true;
 }

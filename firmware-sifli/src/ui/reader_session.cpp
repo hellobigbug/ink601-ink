@@ -11,6 +11,7 @@
 #include "ui_settings.h"
 #include "epub_screen.h"
 #include "Renderer/Renderer.h"
+#include "kk_ui.h"
 
 extern "C" {
 #include "book_source.h"
@@ -287,19 +288,27 @@ struct ReaderSession::Impl
     return true;
   }
 
-  void drawFooter(unsigned char *framebuffer, bool immersive)
+  void drawFooter(Renderer *renderer, unsigned char *framebuffer, bool immersive, int progress)
   {
     if (immersive || page_count <= 0) return;
+    /* 仅占用原来预留的 40px 页脚，不改变正文分页与用户进度。 */
+    const int margin = 32;
+    renderer->fill_rect(margin, kReaderSafeBottom - kReaderFooterHeight,
+                        UiTheme::SCREEN_W - 2 * margin, Kk::HAIR, Kk::INK);
     char label[48];
     if (part_base > 0 || part_more)
       snprintf(label, sizeof(label), "%d/%d · 续", (int)page + 1, page_count);
     else
       snprintf(label, sizeof(label), "%d/%d", (int)page + 1, page_count);
+    char pct[24];
+    snprintf(pct, sizeof(pct), "%d%%", progress);
     ttf_font_select(TTF_FONT_SLOT_SYSTEM);
     ttf_draw_set_runs(NULL, 0);
     const int baseline = UiTheme::SCREEN_H - 55;
-    ttf_draw_text_px(framebuffer, UiTheme::SCREEN_W / 2, baseline, kReaderFooterPx,
-                     label, EPD_DRAW_ALIGN_CENTER, 0, 15);
+    ttf_draw_text_px(framebuffer, margin, baseline, kReaderFooterPx,
+                     label, EPD_DRAW_ALIGN_LEFT, 0, 15);
+    ttf_draw_text_px(framebuffer, UiTheme::SCREEN_W - margin, baseline, kReaderFooterPx,
+                     pct, EPD_DRAW_ALIGN_RIGHT, 0, 15);
   }
 
   void drawImage(Renderer *renderer, int image, int left, int top, int width, int height)
@@ -702,11 +711,12 @@ void ReaderSession::render(Renderer *renderer, unsigned char *framebuffer)
     return;
 
   const bool immersive = reading_settings_get_immersive() != 0;
-  /* 极速模式：正文与页脚按纯黑白落字（阈值化抗锯齿）。12 帧快速表只有纯黑白过渡
-   * 能被完整驱动，灰阶字缘会被欠驱动成发虚的浅灰并留下残影；官方波形下恢复 16 灰抗锯齿。
-   * 书内图片不受影响（图片页走官方 GL16）。 */
+  /* 极速模式有意使用黑白字形，保留其速度；其他模式保留灰阶抗锯齿。 */
   const bool fast_bw = screen_get_full_refresh_period() < 0 && !ui_settings().official_refresh;
   ttf_set_antialias(!fast_bw);
+  /* book2 直接写帧缓冲，不经过 Renderer::draw_pixel 的灰阶检测。
+   * 明确声明灰阶，确保小字、稀疏页面也走 GL16，而非被驱动量化成黑白。 */
+  if (!fast_bw) renderer->needs_gray(0x88);
   ttf_font_select(TTF_FONT_SLOT_SYSTEM);
   ttf_draw_set_runs(NULL, 0);
   book_layout_draw_page(framebuffer, m_impl->page, m_impl->rect, m_impl->px);
@@ -718,7 +728,7 @@ void ReaderSession::render(Renderer *renderer, unsigned char *framebuffer)
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
   m_impl->renderImages(renderer, m_impl->page);
-  m_impl->drawFooter(framebuffer, immersive);
+  m_impl->drawFooter(renderer, framebuffer, immersive, bookProgressPct());
   ttf_set_antialias(true);
 }
 
