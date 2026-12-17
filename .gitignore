@@ -1,8 +1,9 @@
-# 编译产物：用 README 里的 zig 命令自行生成，不入库
-firmware/build/
+# 编译产物
 *.o
 *.obj
 *.exe
+# 恢复固件自带烧录工具需要随仓库保留
+!official-firmware/restore/ImgDownUart.exe
 *.pdb
 *.map
 *.elf

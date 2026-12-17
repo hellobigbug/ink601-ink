@@ -1,9 +1,9 @@
-# INK601「墨芯」—— BC-601 自研墨水屏固件设计
+# INK601「墨芯」—— BC-601 自研墨水屏固件
 
 面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶 / 128 MB SPI NAND）
-的一套从零重写的墨水屏阅读器固件设计：设计文档 + 可编译的 C 固件骨架 + 可交互的 UI 原型。
+的自研墨水屏阅读器固件：可编译烧录的源码工程 + 设计文档 + 原厂固件恢复包。
 
-设计基线是 BC-601 原厂固件 v2.4.1 的全量静态逆向（38,056 个函数 + 18 份领域报告）。
+设计基线是 BC-601 原厂固件 v2.4.1 的全量静态逆向。
 逆向成果只提供**不可改的硬件事实**与**必须规避的缺陷清单**，不复用其代码。
 
 ---
@@ -12,23 +12,11 @@
 
 ```
 ink601/
-├── docs/                     设计文档（11 份）
-│   ├── 00_总览与设计决策.md    ⭐ 契约锚点：ADR-01~25、分区表、UI token
-│   ├── 01_系统架构.md          分层、启动双路径、线程与锁、内存与链接脚本
-│   ├── 02_显示与刷新引擎.md    帧缓冲、波形 bin、残影预算、刷新时序
-│   ├── 03_排版与渲染引擎.md    排版管线、禁则、字形缓存、雪花根治
-│   ├── 04_阅读器与书架.md      格式解析、进度书签、书架、导入
-│   ├── 05_系统服务.md          电源五态、电池充电、前光、RTC、NVM、BLE
-│   ├── 06_安全与OTA.md         威胁模型、签名、防回滚、A/B 槽
-│   ├── 07_UI规范与扩展应用.md  设计 token、组件、异常态、场景规格
-│   ├── 08_数据格式与接口.md    全部二进制格式字节定义 + API 索引
-│   ├── 09_视觉精修规范.md      ⭐ ADR-25 执行版：字号阶/圆角梯/竖直节奏/验收表
-│   └── 用户说明书.md           面向零基础用户的操作手册
-├── firmware/                 C 固件骨架（41 头文件 + 46 源文件 + 12 测试源 + 测试 + 工具）
-├── firmware-sifli/           自研固件实机工程（scons + SiFli SDK 板级适配，可编译烧录）
-├── official-firmware/        官方固件 NAND 整包与一键恢复脚本（刷回原厂用）
-├── prototype/                墨水屏 UI 交互原型（1:1 模拟 758×1024）
-└── .debug/ui-ink601-debug.md 设计手札与 Checkfix 实测结果
+├── docs/                     设计文档（ADRs、架构、显示/排版/服务/UI/数据格式、移植排障记录、用户说明书）
+├── firmware-sifli/           自研固件实机工程（scons + SiFli SDK，BC-601 板级适配，可编译烧录）
+├── official-firmware/        官方固件 NAND 整包与一键恢复脚本/工具（刷回原厂用）
+├── release/                  最新可刷写自研固件（main.bin / bootloader.bin / ftab.bin）与构建刷写说明
+└── tools/official_ui/        官方固件 UI 改造工具与协议说明
 ```
 
 ---
@@ -47,39 +35,33 @@ ink601/
 
 ## 快速开始
 
-### 看 UI 原型
-
-直接用浏览器打开 `prototype/index.html`（单页静态站点，无外部依赖）。
-左侧是 1:1 的墨水屏，右侧是调试面板（16 个场景、刷新方式强制、残影可视化、字号/行距/边距/夜间模式、前光亮度与色温）。
-
-键盘：`←` `→` 翻页 · `M` 菜单 · `N` 夜间 · `G` 残影可视化 · `B` 书签 · `1`–`9` 切场景。
-
-### 构建与测试固件骨架
+### 编译自研固件
 
 ```powershell
-# 主机编译 + 全部单元测试
-cd firmware
-.\tools\host_build.ps1
-
-# Cortex-M33 交叉编译
-.\tools\arm_build.ps1
+.\build.ps1
 ```
 
-没有 CMake 时可直接用 `zig cc`（`zig` 自带 clang）：
+`build.ps1` 调用 scons 编译 BC-601 工程，并把最新的
+`main.bin` / `ftab.bin` / `bootloader.bin` 同步到 `release\`。
+需要 SiFli SDK、`arm-none-eabi-gcc 14.2.1` 与 Python 包 `jinja2`、`rich`。
+手动构建见 `release/BUILD.md` 与 `firmware-sifli/README.md`。
+
+### 刷写自研固件
 
 ```powershell
-zig cc -std=c11 -Wall -Wextra -O1 -DINK_HOST -I include -I tests -o build/host/test.exe (Get-ChildItem -Recurse src -Filter *.c).FullName (Get-ChildItem tests -Filter *.c).FullName
-.\build\host\test.exe
+.\firmware-sifli\flash.ps1 -Port COM8
 ```
 
-规范构建见 `firmware/CMakeLists.txt`（`arm-none-eabi-gcc` 同样可用）。
+### 恢复原厂固件
 
-### 工具
+原厂整包镜像在 `official-firmware/images/`，恢复流程与烧录地址见
+`official-firmware/README.md`。也可以使用 `firmware-sifli/restore-factory.ps1`：
 
 ```powershell
-python firmware/tools/wave_convert.py    # 波形 bin ↔ CSV
-python firmware/tools/ota_pack.py        # INKP 打包（含签名占位；拒绝把 user/nvm 分区打进包）
+.\firmware-sifli\restore-factory.ps1 -Port COM8
 ```
+
+> 恢复官方固件会覆盖整片 NAND，自研固件与用户数据都会被清除。
 
 ---
 
@@ -87,13 +69,11 @@ python firmware/tools/ota_pack.py        # INKP 打包（含签名占位；拒�
 
 | 交付物 | 状态 |
 |---|---|
-| 设计文档 | 11 份完成，与代码逐项对齐 |
-| 固件骨架 | 主机编译 0 warning；**109 用例 / 1669 断言全通过**；Cortex-M33 交叉编译 46/46 通过 |
-| UI 原型 | 16 个场景可交互；语法检查 + 逻辑冒烟（26 项）+ 真实画布验证（10 项）全通过；全场景字号收成 6 种 |
-| 硬件在环 | **未做**：LCDC / NAND / I2C / 时钟 / TRNG 基址 / EZIP 为寄存器草图或占位，需样机验证 |
-| 字体光栅化 | 占位（确定性伪字形），需接入 FreeType + 字库 |
-
-详见 `.debug/ui-ink601-debug.md` 的「已知限制」。
+| 自研固件源码 | `firmware-sifli/`：BC-601 实机工程，scons 构建通过 |
+| 最新固件产物 | `release/`：随最近提交同步更新 |
+| 原厂恢复包 | `official-firmware/`：官方 NAND 整包 + 恢复脚本/工具 + 说明 |
+| 设计文档 | `docs/`：架构、显示/排版、数据格式、UI 规范、移植排障与恢复记录 |
+| 官方固件改造工具 | `tools/official_ui/`：EPUI 打包/注入工具与说明 |
 
 ---
 
@@ -103,4 +83,5 @@ python firmware/tools/ota_pack.py        # INKP 打包（含签名占位；拒�
   文档中标注了原厂函数名或地址，可回查。
 - 原厂的安全缺陷（伪熵源、DFU 假公钥、finsh 无认证、动态应用零隔离、OTA 明文且无签名）
   在 `docs/06_安全与OTA.md` 中逐条给出本设计的对应措施。
-- 本仓库**不包含**任何原厂固件二进制。
+- 自研固件不含任何原厂固件二进制；`official-firmware/` 中的原厂镜像仅用于恢复用户自有设备，
+  版权归原厂所有，请勿再分发。

@@ -77,32 +77,26 @@
 ### 硬件连接
 
 - 将开发板与墨水屏通过对应连接器连接，注意排线方向。
-- `SF32-OED-EPD_V1.1` 与 `SF32-OED-EPD_V1.2` 可共用 `sf32-oed-epd_base` 软件板级配置。
+- 本仓库只保留 BC-601 目标板配置：`sf32-oed-epd_bc601/` 复用 `sf32-oed-epd_base/` 的板级基础代码。
 
 ### 编译与烧录
 
-进入 `epdiy-epub/project` 后执行：
+进入本目录的 `project/` 后执行（BC-601 必须 `--no-sf-pkg`，否则包管理步骤会卡死）：
 
 ```bash
-scons --board=sf32-oed-epd_v11 --board_search_path=.. -j8
-# bc_601（必须 --no-sf-pkg，否则包管理步骤会卡死）：
 scons --board=sf32-oed-epd_bc601 --board_search_path=.. --no-sf-pkg -j8
 ```
 
-编译完成后下载：
-
-```bat
-build_sf32-oed-epd_v11_hcpu\uart_download.bat
-```
-
-按脚本提示输入串口号。
+也可以在仓库根目录执行 `.\build.ps1`，编译完成后会把
+`main.bin` / `ftab.bin` / `bootloader.bin` 同步到 `release\`。
+使用 `flash.ps1` 烧录，详见 `release/BUILD.md` 与仓库根目录 `README.md`。
 
 参考：[SiFli 官方编译/烧录文档](https://docs.sifli.com/projects/sdk/latest/sf32lb52x/quickstart/build.html)
 
 ### menuconfig
 
 ```bash
-scons --board=sf32-oed-epd_v11 --board_search_path=.. --menuconfig
+scons --board=sf32-oed-epd_bc601 --board_search_path=.. --no-sf-pkg --menuconfig
 ```
 
 ---
@@ -136,10 +130,8 @@ scons --board=sf32-oed-epd_v11 --board_search_path=.. --menuconfig
 │
 ├── project/                        # 编译脚本（SCons + Kconfig）
 │
-├── sf32-oed-epd_base/              # V1.1 与 V1.2 公用板级配置
-├── sf32-oed-epd_v11/               # V1.1 板级配置
-├── sf32-oed-epd_v12/               # V1.2 板级配置
-├── sf32-oed-epd_v12_spi/           # V1.2 + SPI 墨水屏配置
+├── sf32-oed-epd_base/              # BC-601 复用的板级基础配置
+├── sf32-oed-epd_bc601/             # BC-601 板级配置（引脚、前光电源、分区表）
 │
 ├── scripts/                        # 工具脚本（字体生成、图片转换）
 │
@@ -271,20 +263,20 @@ uint16_t epd_get_vcom_voltage(void)
 
 #### 板子必须补充的 `Kconfig.proj` 配置
 
-以 `sf32-oed-epd_v12` 为例，新增屏驱后按以下顺序修改：
+以 `sf32-oed-epd_bc601` 为例，新增屏驱后按以下顺序修改：
 
-1. 在 `choice "Custom LCD driver"` 下新增屏幕选项（建议命名带 `V12`）。
+1. 在 `choice "Custom LCD driver"` 下新增屏幕选项（建议命名带 `BC601`）。
 2. 在该选项中 `select` 对应触控驱动、EPD 类型宏和总线宏（一般为 `BSP_LCDC_USING_EPD_8BIT`）。
 3. 在 `LCD_HOR_RES_MAX` / `LCD_VER_RES_MAX` / `LCD_DPI` 中补上新屏默认值。
-4. 若希望 v12 默认选中新屏，在 `choice` 的 `default ... if BSP_USING_BOARD_SF32_OED_EPD_V12` 中切换为新宏。
+4. 若希望 bc601 默认选中新屏，在 `choice` 的 `default ... if BSP_USING_BOARD_SF32_OED_EPD_BC601` 中切换为新宏。
 
 ```kconfig
 choice
     prompt "Custom LCD driver"
-    default LCD_USING_EPD_YOUR_PANEL_V12 if BSP_USING_BOARD_SF32_OED_EPD_V12
+    default LCD_USING_EPD_YOUR_PANEL_BC601 if BSP_USING_BOARD_SF32_OED_EPD_BC601
 
-    config LCD_USING_EPD_YOUR_PANEL_V12
-        bool "6.x rect electronic paper display(YourPanel 1234x567) for V1.2 board"
+    config LCD_USING_EPD_YOUR_PANEL_BC601
+        bool "6.x rect electronic paper display(YourPanel 1234x567) for bc_601"
         select TSC_USING_GT967 if BSP_USING_TOUCHD
         select LCD_USING_OPM060D
         select BSP_LCDC_USING_EPD_8BIT
@@ -292,21 +284,21 @@ endchoice
 
 config LCD_HOR_RES_MAX
     int
-    default 1234 if LCD_USING_EPD_YOUR_PANEL_V12
+    default 1234 if LCD_USING_EPD_YOUR_PANEL_BC601
 
 config LCD_VER_RES_MAX
     int
-    default 567 if LCD_USING_EPD_YOUR_PANEL_V12
+    default 567 if LCD_USING_EPD_YOUR_PANEL_BC601
 
 config LCD_DPI
     int
-    default 300 if LCD_USING_EPD_YOUR_PANEL_V12
+    default 300 if LCD_USING_EPD_YOUR_PANEL_BC601
 ```
 
 完成后建议执行一次以确认新屏选项可见并选中：
 
 ```bash
-menuconfig --board=sf32-oed-epd_v12 --board_search_path=..
+menuconfig --board=sf32-oed-epd_bc601 --board_search_path=..
 ```
 
 参考：[SiFli 屏幕模块适配说明](https://wiki.sifli.com/tools/%E5%B1%8F%E5%B9%95%E8%B0%83%E8%AF%95/%E6%B7%BB%E5%8A%A0%E5%B1%8F%E5%B9%95%E6%A8%A1%E7%BB%84%EF%BC%883%20%E5%A4%96%E7%BD%AE%EF%BC%89.html)
