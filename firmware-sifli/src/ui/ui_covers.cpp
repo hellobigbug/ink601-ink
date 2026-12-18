@@ -1,4 +1,5 @@
 #include "ui_covers.h"
+#include <math.h>
 
 #include <rtthread.h>
 #include <dfs_posix.h>
@@ -15,8 +16,11 @@
 #include "epd_driver.h"
 #include "epub_mem.h"
 #include "ui_core.h"
+#include "kk_ui.h"
 
 extern EpubListState epub_list_state;
+extern "C" int book_epub_metadata(const char *path, char *title, size_t title_cap,
+                                  char *author, size_t author_cap);
 
 namespace
 {
@@ -27,6 +31,7 @@ namespace
   struct CoverSlot
   {
     bool tried = false;
+    bool title_tried = false;
     bool ok = false;
     uint8_t *thumb = nullptr;
     int tw = 0, th = 0;
@@ -35,6 +40,7 @@ namespace
     uint8_t *scaled[2] = {nullptr, nullptr};
     int sw[2] = {0, 0}, sh[2] = {0, 0};
     bool scaled_gray[2] = {false, false};
+    bool scaled_fill[2] = {false, false};
     int scaled_next = 0;
   };
   CoverSlot s_slots[MAX_BOOKS];
@@ -116,6 +122,14 @@ namespace
       close(fd);
       return false;
     }
+    if (hdr[3] == 1)
+    {
+      /* 负缓存：这本书没有可用封面，下次开机不再重新解包 EPUB。 */
+      close(fd);
+      slot.tried = true;
+      slot.ok = false;
+      return true;
+    }
     int tw = hdr[4] | (hdr[5] << 8);
     int th = hdr[6] | (hdr[7] << 8);
     int len = ((tw + 1) / 2) * th;
@@ -143,6 +157,16 @@ namespace
     slot.ok = true;
     slot.tried = true;
     return true;
+  }
+
+  void cover_cache_write_none(const char *path)
+  {
+    mkdir("/sdcard/.cache", 0777);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return;
+    uint8_t hdr[8] = {'C', 'V', '2', 1, 0, 0, 0, 0};
+    write(fd, hdr, 8);
+    close(fd);
   }
 
   void cover_cache_write(const char *path, const CoverSlot &slot)
@@ -189,6 +213,43 @@ namespace
     return span;
   }
 
+  SampleSpan sample_span_off(int pos, int dst, int off, int src)
+  {
+    SampleSpan span = sample_span(pos, dst, src);
+    span.first += off;
+    span.last += off;
+    span.start += off * 256;
+    span.end += off * 256;
+    return span;
+  }
+
+  /* 居中裁剪源缩略图，使宽高比与目标 w×h 完全一致（填满不拉伸）。 */
+  void cover_src_rect(const CoverSlot &slot, int w, int h,
+                      int *x0, int *y0, int *sw, int *sh)
+  {
+    int ox = 0, oy = 0, cw = slot.tw, ch = slot.th;
+    if ((int64_t)cw * h > (int64_t)ch * w)
+    {
+      int nw = (int)((int64_t)ch * w / h);
+      if (nw < 1) nw = 1;
+      if (nw > cw) nw = cw;
+      ox = (cw - nw) / 2;
+      cw = nw;
+    }
+    else
+    {
+      int nh = (int)((int64_t)cw * h / w);
+      if (nh < 1) nh = 1;
+      if (nh > ch) nh = ch;
+      oy = (ch - nh) / 2;
+      ch = nh;
+    }
+    *x0 = ox;
+    *y0 = oy;
+    *sw = cw;
+    *sh = ch;
+  }
+
   int sample_weight(const SampleSpan &span, int i)
   {
     if (span.start == span.end)
@@ -233,17 +294,20 @@ namespace
       slot.sw[i] = 0;
       slot.sh[i] = 0;
       slot.scaled_gray[i] = false;
+      slot.scaled_fill[i] = false;
     }
     slot.scaled_next = 0;
   }
 
   /* 预缩放成“每列 h 个 4bit 像素”的列格式（竖屏下一列就是帧缓冲的一行）。
+   * fill=true 时居中裁剪源图填满 w×h（统一书封矩形），否则整图等比适应。
    * 命中缓存返回 true 并带出槽位下标；未命中则生成并返回 true；内存不足返回 false。 */
-  bool ensure_scaled(CoverSlot &slot, int w, int h, int *out_idx)
+  bool ensure_scaled(CoverSlot &slot, int w, int h, bool fill, int *out_idx)
   {
     for (int i = 0; i < 2; i++)
     {
-      if (slot.scaled[i] && slot.sw[i] == w && slot.sh[i] == h)
+      if (slot.scaled[i] && slot.sw[i] == w && slot.sh[i] == h &&
+          slot.scaled_fill[i] == fill)
       {
         if (out_idx) *out_idx = i;
         return true;
@@ -259,18 +323,20 @@ namespace
     const int colb = (h + 1) / 2;
     uint8_t *buf = (uint8_t *)epub_mem_malloc((size_t)w * colb);
     if (!buf) return false;
-    const bool identity = w == slot.tw && h == slot.th;
+    const bool identity = !fill && w == slot.tw && h == slot.th;
+    int sx0 = 0, sy0 = 0, sw = slot.tw, sh = slot.th;
+    if (fill) cover_src_rect(slot, w, h, &sx0, &sy0, &sw, &sh);
     bool gray = false;
     SampleSpan *ys_map = nullptr;
     if (!identity)
     {
       ys_map = (SampleSpan *)epub_mem_malloc((size_t)h * sizeof(SampleSpan));
       if (ys_map)
-        for (int dy = 0; dy < h; ++dy) ys_map[dy] = sample_span(dy, h, slot.th);
+        for (int dy = 0; dy < h; ++dy) ys_map[dy] = sample_span_off(dy, h, sy0, sh);
     }
     for (int dx = 0; dx < w; ++dx)
     {
-      const SampleSpan xs = identity ? SampleSpan{} : sample_span(dx, w, slot.tw);
+      const SampleSpan xs = identity ? SampleSpan{} : sample_span_off(dx, w, sx0, sw);
       uint8_t *col = buf + (size_t)dx * colb;
       memset(col, 0, colb);
       for (int dy = 0; dy < h; ++dy)
@@ -283,7 +349,7 @@ namespace
         }
         else
         {
-          const SampleSpan ys = ys_map ? ys_map[dy] : sample_span(dy, h, slot.th);
+          const SampleSpan ys = ys_map ? ys_map[dy] : sample_span_off(dy, h, sy0, sh);
           v = (thumb_gray(slot, bw, xs, ys) + 8) / 17;
         }
         if (v > 0 && v < 15) gray = true;
@@ -296,6 +362,7 @@ namespace
     slot.sw[idx] = w;
     slot.sh[idx] = h;
     slot.scaled_gray[idx] = gray;
+    slot.scaled_fill[idx] = fill;
     if (out_idx) *out_idx = idx;
     return true;
   }
@@ -303,18 +370,20 @@ namespace
   /* 竖屏时 UI 列是连续的原生缓冲行；其它情况用同色游程写入。
    * 原生格式：0=黑、15=白，偶数物理 x 在低半字节。两条路径都覆盖背景。
    * 直接写帧缓冲会绕过 Renderer 的灰阶检测，因此必须显式声明。 */
-  void blit_gray(Renderer *r, CoverSlot &slot, int px, int py, int w, int h)
+  void blit_gray(Renderer *r, CoverSlot &slot, int px, int py, int w, int h, bool fill = false)
   {
     const int bw = (slot.tw + 1) / 2;
     uint8_t *fb = r->raw_framebuffer();
     bool has_gray = false;
     /* 单像素覆盖无需两轮加权除法：原样取值，结果与通用路径一致。 */
-    const bool identity = w == slot.tw && h == slot.th;
+    const bool identity = !fill && w == slot.tw && h == slot.th;
+    int sx0 = 0, sy0 = 0, sw = slot.tw, sh = slot.th;
+    if (fill) cover_src_rect(slot, w, h, &sx0, &sy0, &sw, &sh);
     if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT)
     {
       /* 命中缩放缓存：每列直接整字节拷贝进帧缓冲，重绘书库时每个封面几毫秒。 */
       int scaled_idx = -1;
-      if (ensure_scaled(slot, w, h, &scaled_idx))
+      if (ensure_scaled(slot, w, h, fill, &scaled_idx))
       {
         const int colb = (h + 1) / 2;
         const int fy = py + r->get_margin_top();
@@ -369,14 +438,15 @@ namespace
       {
         ys_map = (SampleSpan *)epub_mem_malloc((size_t)visible_h * sizeof(SampleSpan));
         if (ys_map)
-          for (int i = 0; i < visible_h; ++i) ys_map[i] = sample_span(c0 + i - fy, h, slot.th);
+          for (int i = 0; i < visible_h; ++i)
+            ys_map[i] = sample_span_off(c0 + i - fy, h, sy0, sh);
       }
       const int fx = px + r->get_margin_left();
       for (int dx = 0; dx < w; ++dx)
       {
         const int by = EPD_HEIGHT - 1 - (fx + dx);
         if (by < 0 || by >= EPD_HEIGHT || visible_h <= 0) continue;
-        const SampleSpan xs = identity ? SampleSpan{} : sample_span(dx, w, slot.tw);
+        const SampleSpan xs = identity ? SampleSpan{} : sample_span_off(dx, w, sx0, sw);
         for (int c = c0; c <= c1; ++c)
         {
           int v;
@@ -388,7 +458,7 @@ namespace
           }
           else
           {
-            const SampleSpan ys = ys_map ? ys_map[c - c0] : sample_span(c - fy, h, slot.th);
+            const SampleSpan ys = ys_map ? ys_map[c - c0] : sample_span_off(c - fy, h, sy0, sh);
             v = (thumb_gray(slot, bw, xs, ys) + 8) / 17;
           }
           pat[c - c0] = (uint8_t)v;
@@ -406,14 +476,14 @@ namespace
     {
       for (int dy = 0; dy < h; ++dy)
       {
-        const SampleSpan ys = sample_span(dy, h, slot.th);
+        const SampleSpan ys = sample_span_off(dy, h, sy0, sh);
         int run0 = 0, last = -1;
         for (int dx = 0; dx <= w; ++dx)
         {
           int v = -1;
           if (dx < w)
           {
-            const SampleSpan xs = sample_span(dx, w, slot.tw);
+            const SampleSpan xs = sample_span_off(dx, w, sx0, sw);
             v = (thumb_gray(slot, bw, xs, ys) + 8) / 17;
             if (v > 0 && v < 15) has_gray = true;
           }
@@ -441,14 +511,15 @@ namespace
     if (cover_cache_read(cache_path, slot))
       return true;
     Epub epub(it.path);
-    if (!epub.load()) return false;
+    if (!epub.load()) { cover_cache_write_none(cache_path); return false; }
     std::string href = epub.get_cover_image_item();
-    if (href.empty()) return false;
+    if (href.empty()) { cover_cache_write_none(cache_path); return false; }
     size_t size = 0;
     uint8_t *data = epub.get_item_contents(href, &size);
     if (!data || size < 8)
     {
       if (data) epub_mem_free(data);
+      cover_cache_write_none(cache_path);
       return false;
     }
     ImageHelper *helper = nullptr;
@@ -500,7 +571,157 @@ namespace
     }
     delete helper;
     epub_mem_free(data);
+    if (!ok) cover_cache_write_none(cache_path);
     return ok;
+  }
+}
+
+/* ---------------- 无封面：按书名/路径固定生成一种版式 ---------------- */
+static void generated_title(Renderer *r, int x, int y, int w, int h, const char *title,
+                            int px, uint8_t color, bool center)
+{
+  int starts[6], lens[6];
+  int li = Kk::wrap_lines(r, title, w, px, true, starts, 6, lens);
+  if (li <= 0) return;
+  int lh = r->get_line_height();
+  int total = li * lh;
+  int ty = y + (h - total) / 2;
+  if (ty < y) ty = y;
+  char buf[192];
+  for (int i = 0; i < li; i++)
+  {
+    int len = lens[i];
+    if (len < 0) len = 0;
+    if (len >= (int)sizeof(buf)) len = sizeof(buf) - 1;
+    memcpy(buf, title + starts[i], len);
+    buf[len] = 0;
+    if (!buf[0]) continue;
+    int tx = x;
+    if (center)
+    {
+      int tw = Kk::text_width(r, buf, px, true);
+      tx = x + (w - tw) / 2;
+    }
+    Kk::text(r, tx, ty + i * lh, buf, px, true, color);
+  }
+}
+
+void ui_cover_draw_generated(Renderer *r, int x, int y, int w, int h,
+                             const char *title, const char *seed)
+{
+  if (!r || w < 6 || h < 6) return;
+  if (!title || !title[0]) title = "书";
+  uint32_t hs = 2166136261u;
+  const char *p = (seed && seed[0]) ? seed : title;
+  for (; *p; ++p) { hs ^= (uint8_t)*p; hs *= 16777619u; }
+  const int style = (int)((hs >> 8) % 6u);
+  const int px = w >= 220 ? 30 : w >= 160 ? 26 : w >= 110 ? 22 : w >= 70 ? 18 : 16;
+  const int m = w > 90 ? 10 : (w > 50 ? 6 : 3);
+  r->needs_gray(0x88);
+  switch (style)
+  {
+  case 0: /* 纸面双线 */
+    r->fill_rect(x, y, w, h, 255);
+    {
+      int sq = w / 7; if (sq < 7) sq = 7;
+      r->fill_rect(x + (w - sq) / 2, y + h / 10, sq, sq, 0xCC);
+      generated_title(r, x + m, y + h * 34 / 100, w - 2 * m, h * 48 / 100, title, px, 0, true);
+    }
+    break;
+  case 1: /* 墨块标题带 */
+    r->fill_rect(x, y, w, h, 0xEE);
+    {
+      int r0 = w / 5; if (r0 < 6) r0 = 6;
+      r->fill_circle(x + w * 3 / 4, y + h / 4, r0, 0xCC);
+      r->fill_circle(x + w / 5, y + h / 3, r0 / 2, 0xDD);
+      int band = h * 42 / 100;
+      r->fill_rect(x, y + h - band, w, band, 0x66);
+      generated_title(r, x + m, y + h - band + m / 2, w - 2 * m, band - m, title, px, 255, true);
+    }
+    break;
+  case 2: /* 横纹标签 */
+    r->fill_rect(x, y, w, h, 0xEE);
+    {
+      int st = h / 16; if (st < 3) st = 3;
+      for (int sy = y + 5; sy < y + h; sy += st * 2)
+        r->fill_rect(x, sy, w, st, 0xDD);
+      int bh = h * 54 / 100;
+      int by = y + (h - bh) / 2;
+      r->fill_rect(x + m, by, w - 2 * m, bh, 255);
+      generated_title(r, x + m + 6, by + 4, w - 2 * m - 10, bh - 8, title, px, 0, true);
+    }
+    break;
+  case 3: /* 山月 */
+    r->fill_rect(x, y, w, h, 0xEE);
+    {
+      int r0 = w / 4; if (r0 < 6) r0 = 6;
+      r->fill_circle(x + w / 2, y + h * 28 / 100, r0, 0xCC);
+      int band = h * 38 / 100;
+      r->fill_rect(x, y + h - band, w, band, 0x55);
+      r->fill_triangle(x, y + h, x + w / 2, y + h - band, x + w, y + h, 0x88);
+      r->fill_triangle(x + w / 2, y + h, x + w * 3 / 4, y + h - band * 3 / 5, x + w, y + h, 0x66);
+      generated_title(r, x + m, y + h - band + 2, w - 2 * m, band - 4, title, px, 255, true);
+    }
+    break;
+  case 4: /* 竖幅条签 */
+    r->fill_rect(x, y, w, h, 0xDD);
+    {
+      int vx = x + w / 6, vw = w - 2 * (w / 6);
+      int vy = y + h / 10, vh = h - h / 5;
+      r->fill_rect(vx, vy, vw, vh, 255);
+      generated_title(r, vx + 5, vy + 4, vw - 10, vh - 8, title, px, 0, true);
+    }
+    break;
+  default: /* 顶栏 + 角标 */
+    r->fill_rect(x, y, w, h, 255);
+    {
+      int th = h / 6; if (th < 8) th = 8;
+      r->fill_rect(x, y, w, th, 0xDD);
+      int sq = w / 9; if (sq < 6) sq = 6;
+      r->fill_rect(x + m, y + h - m - sq, sq, sq, 0x55);
+      r->fill_rect(x + w - m - sq, y + th + m, sq / 2 > 3 ? sq / 2 : 3,
+                   sq / 2 > 3 ? sq / 2 : 3, 0x99);
+      generated_title(r, x + m, y + th + m, w - 2 * m, h - th - 2 * m, title, px, 0, true);
+    }
+    break;
+  }
+  ui_cover_border(r, x, y, w, h);
+}
+
+void ui_cover_border(Renderer *r, int x, int y, int w, int h)
+{
+  if (!r || w <= 0 || h <= 0) return;
+  /* 细浅描边：向外 1px 浅灰，不压封面本身 */
+  const uint8_t col = 102;
+  r->fill_rect(x - 1, y - 1, w + 2, 1, col);
+  r->fill_rect(x - 1, y + h, w + 2, 1, col);
+  r->fill_rect(x - 1, y, 1, h, col);
+  r->fill_rect(x + w, y, 1, h, col);
+}
+
+void ui_cover_round_corners(Renderer *r, int x, int y, int w, int h, int radius, uint8_t bg)
+{
+  if (!r || radius <= 0 || w <= radius * 2 || h <= radius * 2) return;
+  const uint8_t border = 102;
+  for (int pass = 0; pass < 4; pass++)
+  {
+    const bool left = (pass & 1) == 0;
+    const bool top = (pass & 2) == 0;
+    for (int iy = -1; iy <= radius; iy++)
+    {
+      for (int ix = -1; ix <= radius; ix++)
+      {
+        const int px = left ? x + ix : x + w - 1 - ix;
+        const int py = top ? y + iy : y + h - 1 - iy;
+        const float cxp = (left ? x + radius - 0.5f : x + w - 1 - radius + 0.5f) - px;
+        const float cyp = (top ? y + radius - 0.5f : y + h - 1 - radius + 0.5f) - py;
+        const float dist = sqrtf(cxp * cxp + cyp * cyp);
+        if (dist > radius + 0.3f)
+          r->fill_rect(px, py, 1, 1, bg);
+        else if (dist >= radius - 0.8f)
+          r->fill_rect(px, py, 1, 1, border);
+      }
+    }
   }
 }
 
@@ -512,28 +733,68 @@ bool ui_cover_blit(Renderer *r, int book_index, int x, int y, int w, int h)
   if (!slot.ok || !slot.thumb) return false;
 
   blit_gray(r, slot, x, y, w, h);
+  ui_cover_border(r, x, y, w, h);
   return true;
 }
 
-/* ---------------- 后台封面提取（避免 TF 读卡卡住 UI） ---------------- */
-static volatile int s_job_idx = -1;
+/* ---------------- 后台封面/书名提取（批量队列，整页只重绘一次） ---------------- */
+static volatile uint8_t s_job_pending[MAX_BOOKS];
 static volatile unsigned s_cover_epoch = 0;
 static rt_thread_t s_cover_thread = RT_NULL;
 
 static void cover_worker(void *param)
 {
   (void)param;
+  bool batch_changed = false;
   for (;;)
   {
-    int idx = s_job_idx;
+    int idx = -1;
+    for (int i = 0; i < MAX_BOOKS; i++)
+    {
+      if (s_job_pending[i])
+      {
+        idx = i;
+        s_job_pending[i] = 0;
+        break;
+      }
+    }
     if (idx < 0)
     {
-      rt_thread_mdelay(100);
+      if (batch_changed)
+      {
+        ui_request_redraw = 2;   /* 2 = 封面/书名就绪：只在主页/书架时需要重绘 */
+        batch_changed = false;
+      }
+      rt_thread_mdelay(50);
       continue;
     }
-    s_job_idx = -1;
-    if (idx >= MAX_BOOKS) continue;
-    if (s_slots[idx].tried) continue;
+    if (idx >= epub_list_state.num_epubs) continue;
+    CoverSlot &slot = s_slots[idx];
+    if (slot.tried && slot.title_tried) continue;
+    bool title_changed = false;
+    if (!slot.title_tried)
+    {
+      slot.title_tried = true;
+      EpubListItem &it = epub_list_state.epub_list[idx];
+      const char *ext = strrchr(it.path, '.');
+      if (ext && !strcasecmp(ext, ".epub"))
+      {
+        char mt[MAX_TITLE_SIZE] = {0};
+        char au[64];
+        if (book_epub_metadata(it.path, mt, sizeof(mt), au, sizeof(au)) == 0 && mt[0] &&
+            strcmp(mt, it.title) != 0)
+        {
+          strncpy(it.title, mt, MAX_TITLE_SIZE - 1);
+          it.title[MAX_TITLE_SIZE - 1] = 0;
+          title_changed = true;
+        }
+      }
+    }
+    if (slot.tried)
+    {
+      if (title_changed) batch_changed = true;
+      continue;
+    }
     unsigned epoch = s_cover_epoch;
     CoverSlot tmp;
     rt_memset(&tmp, 0, sizeof(tmp));
@@ -545,10 +806,12 @@ static void cover_worker(void *param)
     if (epoch != s_cover_epoch)
     {
       if (tmp.thumb) epub_mem_free(tmp.thumb);
+      if (title_changed) batch_changed = true;
       continue;
     }
     if (ok)
     {
+      tmp.title_tried = true;
       free_scaled(s_slots[idx]);
       if (s_slots[idx].thumb) epub_mem_free(s_slots[idx].thumb);
       s_slots[idx] = tmp;
@@ -559,15 +822,15 @@ static void cover_worker(void *param)
       s_slots[idx].tried = true;
       s_slots[idx].ok = false;
     }
-    ui_request_redraw = 2;   /* 2 = 封面就绪：只在主页/书架时需要重绘 */
+    batch_changed = true;
   }
 }
 
 void ui_cover_prefetch(int book_index)
 {
   if (book_index < 0 || book_index >= MAX_BOOKS) return;
-  if (s_slots[book_index].tried) return;
-  s_job_idx = book_index;
+  if (s_slots[book_index].tried && s_slots[book_index].title_tried) return;
+  s_job_pending[book_index] = 1;
   if (!s_cover_thread)
   {
     /* 封面提取链：Epub::load → tinyxml2 解析 → Zip 解压 → PNGdec/JPEGdec 渲染。
@@ -604,9 +867,20 @@ bool ui_cover_blit_fit_cached(Renderer *r, int book_index, int x, int y,
 
   rt_tick_t t0 = rt_tick_get_millisecond();
   blit_gray(r, slot, px, py, w, h);
+  ui_cover_border(r, px, py, w, h);
   const rt_tick_t elapsed = rt_tick_get_millisecond() - t0;
   if (elapsed >= 30)
     rt_kprintf("[cover] blit idx=%d %dx%d %ums\n", book_index, w, h, (unsigned)elapsed);
+  return true;
+}
+
+bool ui_cover_blit_cover_cached(Renderer *r, int book_index, int x, int y, int w, int h)
+{
+  if (!r || book_index < 0 || book_index >= MAX_BOOKS || w <= 0 || h <= 0) return false;
+  CoverSlot &slot = s_slots[book_index];
+  if (!slot.ok || !slot.thumb) return false;
+  blit_gray(r, slot, x, y, w, h, true);
+  ui_cover_border(r, x, y, w, h);
   return true;
 }
 
@@ -621,6 +895,7 @@ void ui_covers_invalidate(void)
     if (s.thumb) epub_mem_free(s.thumb);
     s.thumb = nullptr;
     s.tried = false;
+    s.title_tried = false;
     s.ok = false;
     s.tw = 0;
     s.th = 0;
@@ -657,5 +932,6 @@ bool ui_cover_blit_fit(Renderer *r, int book_index, int x, int y,
   if (out_h) *out_h = h;
 
   blit_gray(r, slot, px, py, w, h);
+  ui_cover_border(r, px, py, w, h);
   return true;
 }

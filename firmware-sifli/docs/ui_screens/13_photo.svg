@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="758" height="1024" viewBox="0 0 758 1024">
+<title>13 相册 · 大图查看</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect x="0" y="0" width="758" height="1024" rx="0" fill="#c9c9c9"/>
+<svg x="0" y="0" width="758" height="1024" viewBox="0 0 100 135" preserveAspectRatio="xMidYMid slice"><rect width="100" height="135" fill="#d2d2d2"/><circle cx="72" cy="26" r="12" fill="#f0f0f0"/><polygon points="0,135 24,62 46,94 66,42 100,135" fill="#7e7e7e"/><polygon points="0,135 34,86 62,135" fill="#5e5e5e"/><polygon points="48,135 74,78 100,135" fill="#9a9a9a"/><rect y="118" width="100" height="17" fill="#6f6f6f"/></svg>
+<rect x="634" y="20" width="96" height="42" rx="8" fill="#fff"/>
+<text x="682" y="48" font-size="18" font-weight="600" fill="#000" text-anchor="middle">3 / 12</text>
+<rect x="32" y="920" width="694" height="72" rx="8" fill="#ebebeb"/>
+<text x="60" y="965" font-size="24" font-weight="700" fill="#000">返回</text>
+<text x="698" y="965" font-size="24" font-weight="400" fill="#000" text-anchor="end">下一张</text>
+</svg>

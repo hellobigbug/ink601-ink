@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="758" height="1024" viewBox="0 0 758 1024">
+<title>04 文件 · 存储卡与工具</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<text x="32" y="98" font-size="44" font-weight="700" fill="#000">文件</text>
+<line x1="602.0" y1="48" x2="602.0" y2="80" stroke="#ececec" stroke-width="1"/>
+<line x1="618.0" y1="48" x2="618.0" y2="80" stroke="#ececec" stroke-width="1"/>
+<line x1="634.0" y1="48" x2="634.0" y2="80" stroke="#ececec" stroke-width="1"/>
+<line x1="650.0" y1="48" x2="650.0" y2="80" stroke="#ececec" stroke-width="1"/>
+<line x1="666.0" y1="48" x2="666.0" y2="80" stroke="#ececec" stroke-width="1"/>
+<line x1="682.0" y1="48" x2="682.0" y2="80" stroke="#ececec" stroke-width="1"/>
+<line x1="698.0" y1="48" x2="698.0" y2="80" stroke="#ececec" stroke-width="1"/>
+<line x1="602" y1="48.0" x2="698" y2="48.0" stroke="#ececec" stroke-width="1"/>
+<line x1="602" y1="64.0" x2="698" y2="64.0" stroke="#ececec" stroke-width="1"/>
+<line x1="602" y1="80.0" x2="698" y2="80.0" stroke="#ececec" stroke-width="1"/>
+<circle cx="602.0" cy="48.0" r="2.3" fill="#bdbdbd"/>
+<circle cx="602.0" cy="80.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="618.0" cy="64.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="618.0" cy="80.0" r="2.3" fill="#bdbdbd"/>
+<circle cx="634.0" cy="48.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="634.0" cy="80.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="650.0" cy="64.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="666.0" cy="48.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="666.0" cy="64.0" r="2.3" fill="#bdbdbd"/>
+<circle cx="666.0" cy="80.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="682.0" cy="64.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="698.0" cy="48.0" r="1.3" fill="#cfcfcf"/>
+<circle cx="698.0" cy="80.0" r="1.3" fill="#cfcfcf"/>
+<path d="M708.5 56H715.5M712 52.5V59.5" stroke="#c0c0c0" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+<rect x="32" y="144" width="694" height="206" rx="8" fill="#ebebeb"/>
+<text x="72" y="182" font-size="16" font-weight="400" fill="#555">存储卡</text>
+<text x="72" y="242" font-size="46" font-weight="700" fill="#000">12.4 GB</text>
+<text x="72" y="276" font-size="17" font-weight="400" fill="#444">已用 / 共 32 GB</text>
+<rect x="72" y="300" width="614" height="16" rx="8.0" fill="#d4d4d4"/>
+<rect x="72" y="300" width="239.46" height="16" rx="8.0" fill="#000"/>
+<rect x="32" y="376" width="694" height="432" rx="8" fill="#ebebeb"/>
+<text x="72" y="422" font-size="24" font-weight="700" fill="#000">存储空间</text>
+<text x="72" y="452" font-size="16" font-weight="400" fill="#444">浏览文件与目录</text>
+<path d="M684.5 423 L692.2 430 L684.5 437" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="483" x2="724" y2="483" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="530" font-size="24" font-weight="700" fill="#000">相册</text>
+<text x="72" y="560" font-size="16" font-weight="400" fill="#444">查看存储卡里的图片</text>
+<path d="M684.5 531 L692.2 538 L684.5 545" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="591" x2="724" y2="591" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="638" font-size="24" font-weight="700" fill="#000">U 盘模式</text>
+<text x="72" y="668" font-size="16" font-weight="400" fill="#444">连接电脑，传输文件</text>
+<path d="M684.5 639 L692.2 646 L684.5 653" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="699" x2="724" y2="699" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="746" font-size="24" font-weight="700" fill="#000">蓝牙联网</text>
+<text x="72" y="776" font-size="16" font-weight="400" fill="#444">通过手机代理联网</text>
+<text x="658" y="754" font-size="18" font-weight="400" fill="#444" text-anchor="end">未连接</text>
+<path d="M684.5 747 L692.2 754 L684.5 761" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="32" y="932" width="694" height="70" rx="8" fill="#ebebeb"/>
+<path d="M 304 924 L 454 924 Q 462 924 463.5 931.9 L 477 1002 L 281 1002 L 294.5 931.9 Q 296 924 304 924 Z" fill="#7f7f7f"/>
+<text x="182" y="976" font-size="24" font-weight="400" fill="#333" text-anchor="middle">书库</text>
+<text x="379" y="976" font-size="24" font-weight="700" fill="#fff" text-anchor="middle">文件</text>
+<text x="576" y="976" font-size="24" font-weight="400" fill="#333" text-anchor="middle">设置</text>
+</svg>

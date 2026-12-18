@@ -7,7 +7,6 @@
  *
  * 墨水屏约束：
  *  - 快速局刷只驱动纯黑白，所有“浅灰”用抖动网点表达，不依赖真灰；
- *  - 局刷时底部 976-995 行会被复制到屏幕最底端，所有内容止于 SAFE_BOTTOM 之上；
  *  - 层次靠字重、字号、留白和线框，不靠颜色。
  */
 #include <stdint.h>
@@ -19,20 +18,20 @@ namespace Kk
 // ---- 画布 ----
 const int W = 758;
 const int H = 1024;
-const int SAFE_BOTTOM = 975;   // 内容下边界（面板局刷伪影带之上）
+const int SAFE_BOTTOM = H - 16; // 内容下边界（底部安全边 16px）
 
 // ---- 间距（6 寸 758x1024 精细刻度）----
 const int SP_2 = 4, SP_1 = 6, SP_2x = 10, SP_3 = 12, SP_4 = 20, SP_5 = 28, SP_6 = 40;
-const int MARGIN = 24;                 // 页面左右留白
-const int CONTENT_W = W - MARGIN * 2;  // 710
+const int MARGIN = 32;                 // 页面左右留白
+const int CONTENT_W = W - MARGIN * 2;  // 694
 
 // ---- 状态栏 / 标签栏 / 导航栏 ----
 const int STATUS_H = 36;
-const int TAB_H = 72;
-const int TAB_Y = SAFE_BOTTOM - TAB_H;      // 903
+const int TAB_H = 70;
+const int TAB_Y = 932;                      // 底部导航面板
 const int CONTENT_TOP = STATUS_H;           // 36
-const int CONTENT_BOTTOM = TAB_Y - SP_3;    // 891
-const int NAV_H = 72;                       // 子页面导航栏
+const int CONTENT_BOTTOM = TAB_Y - SP_3;    // 920
+const int NAV_H = 104;                      // 子页面导航栏（返回按钮 + 标题）
 const int LARGETITLE_Y = STATUS_H + SP_3;   // 大标题文字顶部：48
 const int LARGETITLE_BLOCK = 96;            // 大标题区高度（标题 + 下间距）
 
@@ -43,17 +42,17 @@ const int T_TITLE2 = 28;       // 卡片标题（粗）
 const int T_TITLE3 = 24;
 const int T_HEADLINE = 22;     // 标题行（粗）
 const int T_BODY = 22;         // 正文 / 行标签
-const int T_CALLOUT = 18;      // 行右侧数值
+const int T_CALLOUT = 20;      // 行右侧数值
 const int T_SUBHEAD = 20;
-const int T_FOOTNOTE = 18;     // 说明 / 分组标题
-const int T_CAPTION = 16;      // 标签栏文字
-const int T_CAPTION2 = 15;
+const int T_FOOTNOTE = 20;     // 说明 / 分组标题
+const int T_CAPTION = 20;      // 标签栏文字
+const int T_CAPTION2 = 20;
 
 // ---- 圆角 ----
-const int R_CARD = 18;      // 分组卡片 / 大容器
-const int R_CONTROL = 18;   // 按钮 / 分段控件 / 底栏
-const int R_SMALL = 10;     // 图标底板 / 小徽标
-const int R_SHEET = 18;     // 底部面板顶部
+const int R_CARD = 8;       // 分组卡片 / 大容器
+const int R_CONTROL = 10;   // 按钮 / 分段控件
+const int R_SMALL = 4;      // 图标底板 / 小徽标
+const int R_SHEET = 20;     // 底部浮层面板
 // ---- 线宽 ----
 const int HAIR = 2;         // 轮廓、分隔线
 const int STROKE = 2;       // 强调轮廓
@@ -62,9 +61,15 @@ const int ROW_H = 68;             // 设置行（带图标）
 const int ROW_H_PLAIN = 64;       // 设置行（无图标）
 const int ICON_TILE = 40;         // 兼容旧调用（列表行已改为无底板图标）
 
-// ---- 黑白 ----
+// ---- 墨色 / 灰阶 ----
 const uint8_t PAPER = 255;
 const uint8_t INK = 0;
+const uint8_t G_CARD = 170;    // 面板深灰（实机灰7，白底上清晰可辨）
+const uint8_t G_ACCENT = 17;   // 选中深灰（加强）
+const uint8_t G_MUTE = 0;      // 次级文字：纯黑，保证墨水屏清晰可读
+const uint8_t G_SUB = 0;       // 弱化文字：纯黑，靠字号/字重区分层次
+const uint8_t G_RULE = 102;    // 4px 圆头灰线
+const uint8_t G_TRACK = 187;   // 进度轨道
 
 enum Icon
 {
@@ -123,6 +128,9 @@ void text_r(Renderer *r, int right_x, int y_top, const char *s, int px = T_BODY,
 void text_fit(Renderer *r, int x, int y_top, int max_w, const char *s, int px = T_BODY,
               bool bold = false, uint8_t color = INK);
 int text_width(Renderer *r, const char *s, int px = T_BODY, bool bold = false);
+// 纯黑白无灰阶抗锯齿文字：白字压深底、导航/标签等需要更锐利的字
+void text_crisp(Renderer *r, int x, int y_top, const char *s, int px, bool bold, uint8_t color);
+void text_crisp_c(Renderer *r, int cx, int y_top, const char *s, int px, bool bold, uint8_t color);
 // 在宽度 max_w 内折行，最多 max_lines 行，每行起点写入 starts[]；返回行数（末行必要时截断加 …）
 int wrap_lines(Renderer *r, const char *s, int max_w, int px, int bold, int *starts,
                int max_lines, int *lens);
@@ -153,7 +161,7 @@ void slider(Renderer *r, int x, int cy, int w, int value, int id);
 // 档位条：[-] 50 个细密小方框 [+]，每格 2%。
 // minus_id / plus_id 每次 ±1（最细一档）；bar_id 点哪个方框就跳到对应档位。
 const int LEVEL_STEPS = 50;
-const int LEVEL_BTN = 44;   // 两端加减按钮边长
+const int LEVEL_BTN = 40;   // 两端加减按钮边长
 void level_bar(Renderer *r, int x, int cy, int w, int value, int minus_id, int plus_id,
                int bar_id);
 // 点在方框区域返回对应档位（2..100）；点在区域外返回 -1
@@ -177,18 +185,34 @@ void group_header(Renderer *r, int y, const char *title);
 // 分组说明（分组列表下方的小字）
 void group_footer(Renderer *r, int y, const char *text);
 
+// ---- 新版视觉组件 ----
+// 浅灰圆角面板
+void panel(Renderer *r, int x, int y, int w, int h, int radius = R_CARD, uint8_t color = G_CARD);
+// 4px 圆头分隔线，横跨面板容器宽度（x..x+w）
+void rule_full(Renderer *r, int x, int y, int w, uint8_t color = G_RULE);
+// 连续圆角进度条：浅灰轨道 + 墨黑圆头填充
+void progress_bar(Renderer *r, int x, int y, int w, int pct, int h = 16,
+                  uint8_t track = G_TRACK, uint8_t fillc = INK);
+// 上窄下宽的圆角梯形标签：仅顶部两角圆角，底边平直
+void trapezoid(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
+               int radius, uint8_t color);
+// 卡片点阵纹理（浅灰网格 + 交错圆点）
+void dot_texture(Renderer *r, int x, int y, int w, int h, int step = 24);
+
 // ---- 兼容旧调用 ----
 void card(Renderer *r, int x, int y, int w, int h, int radius = R_CARD);
 void progress(Renderer *r, int x, int y, int w, int h, int pct);
 void progress(Renderer *r, int x, int y, int w, int h, int pct, uint8_t fg, uint8_t bg);
+// 分段矩形框进度：与亮度档位条同款，实心=已达成，空心=未达成。
+void progress_blocks(Renderer *r, int x, int y, int w, int h, int pct, int segments = 20);
 void battery_pill(Renderer *r, int right_x, int cy, int pct, bool charging);
 
 // 旧名称 → 新规范（休眠页 / USB 页等尚未重绘的页面仍在用）
-const uint8_t SUBTLE = INK;
-const uint8_t MID = INK;
-const uint8_t GHOST = INK;
-const uint8_t TRACK = PAPER;
-const uint8_t CARD = PAPER;
+const uint8_t SUBTLE = G_SUB;
+const uint8_t MID = G_MUTE;
+const uint8_t GHOST = G_SUB;
+const uint8_t TRACK = G_TRACK;
+const uint8_t CARD = G_CARD;
 const int PX_TITLE = T_TITLE1;
 const int PX_H1 = T_TITLE3;
 const int PX_BODY = T_BODY;

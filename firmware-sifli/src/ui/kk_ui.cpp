@@ -18,7 +18,7 @@ static inline uint8_t snap(uint8_t c) { return (g_bw && c != PAPER) ? INK : c; }
 
 /* 字重：标题用最粗档，正文/说明用常规档。以前全局字重固定在最粗，
  * 所有文字一样粗，没有层次。 */
-enum { WEIGHT_REG = 0, WEIGHT_BOLD = 2 };
+enum { WEIGHT_REG = 1, WEIGHT_BOLD = 2 };
 
 // ---------------------------------------------------------------------------
 // 基础图元
@@ -261,6 +261,18 @@ int text_width(Renderer *r, const char *s, int px, bool bold)
   return w;
 }
 
+void text_crisp(Renderer *r, int x, int y_top, const char *s, int px, bool bold, uint8_t color)
+{
+  const bool old_bw = g_bw;
+  epd_font_ft_set_bw(1);
+  text(r, x, y_top, s, px, bold, color);
+  epd_font_ft_set_bw(old_bw ? 1 : 0);
+}
+void text_crisp_c(Renderer *r, int cx, int y_top, const char *s, int px, bool bold, uint8_t color)
+{
+  text_crisp(r, cx - text_width(r, s, px, bold) / 2, y_top, s, px, bold, color);
+}
+
 void text_c(Renderer *r, int cx, int y_top, const char *s, int px, bool bold, uint8_t color)
 {
   text(r, cx - text_width(r, s, px, bold) / 2, y_top, s, px, bold, color);
@@ -426,12 +438,12 @@ void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_si
 void separator(Renderer *r, int x, int y, int w, int inset_left, int inset_right)
 {
   const int len = w - inset_left - inset_right;
-  if (len > 0) r->fill_rect(x + inset_left, y, len, HAIR, INK);
+  if (len > 0) ui_rule_bar(r, x + inset_left, y, len, INK);
 }
 
 void rule(Renderer *r, int y)
 {
-  r->fill_rect(MARGIN, y, CONTENT_W, HAIR, INK);
+  ui_rule_bar(r, MARGIN, y, CONTENT_W, INK);
 }
 
 // ---------------------------------------------------------------------------
@@ -439,39 +451,37 @@ void rule(Renderer *r, int y)
 // ---------------------------------------------------------------------------
 void toggle(Renderer *r, int right_x, int cy, bool on)
 {
-  const int w = 72, h = 44, rad = h / 2;
-  const int x = right_x - w, y = cy - rad;
-  const int kr = rad - 3;   // 圆钮半径
+  /* 圆角矩形开关（与加减键同一套圆角方形语言） */
+  const int w = 68, h = 38, rad = 12;
+  const int x = right_x - w, y = cy - h / 2;
   if (on)
   {
-    fill(r, x, y, w, h, rad, INK);
-    r->fill_circle(x + w - rad, cy, kr, PAPER);
+    fill(r, x, y, w, h, rad, G_ACCENT);
+    fill(r, x + w - 5 - 28, y + 5, 28, 28, 9, PAPER);
   }
   else
   {
-    /* 关：发丝描边轨道 + 实心圆钮。不用网点，局刷下网点会留颗粒残影。 */
     fill(r, x, y, w, h, rad, PAPER);
     ui_round_stroke(r, x, y, w, h, rad, HAIR, INK);
-    r->fill_circle(x + rad, cy, kr, PAPER);
-    r->fill_circle(x + rad, cy, kr, INK);
+    fill(r, x + 5, y + 5, 28, 28, 9, INK);
   }
 }
 
 void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int n, int sel,
                int id_base)
 {
+  if (n <= 0) return;
+  fill(r, x, y, w, h, 8, G_CARD);
   const int cell = w / n;
+  fill(r, x + sel * cell + 4, y + 4, cell - 8, h - 8, 6, G_ACCENT);
   for (int i = 0; i < n; i++)
   {
     const int cx = x + cell * i + cell / 2;
-    const int ty = y + (h - T_SUBHEAD) / 2 - 4;
+    const int ty = y + (h - T_SUBHEAD) / 2 - 2;
     const bool on = (i == sel);
-    text_c(r, cx, ty, labels[i], T_SUBHEAD, on, INK);
-    /* 选中态只用文字加粗 + 底部短横条，不铺黑底：墨量小，局刷残影轻。 */
-    if (on) r->fill_rect(cx - 28, y + h - 6, 56, 4, INK);
+    text_c(r, cx, ty, labels[i], T_SUBHEAD, on, on ? PAPER : G_MUTE);
     g_ui_controls.add(x + cell * i, y, cell, h, id_base + i, UI_CTL_TAP);
   }
-  r->fill_rect(x, y + h - 2, w, HAIR, INK);
 }
 
 void slider(Renderer *r, int x, int cy, int w, int value, int id)
@@ -499,52 +509,48 @@ void level_bar(Renderer *r, int x, int cy, int w, int value, int minus_id, int p
 {
   if (value < 0) value = 0;
   if (value > 100) value = 100;
-  const int b = LEVEL_BTN;
-  const int mx = x + b / 2, px = x + w - b / 2;
-  /* 减号：白底描边；加号：黑底。左右两端一眼可辨。 */
-  r->fill_circle(mx, cy, b / 2, PAPER);
-  ui_round_stroke(r, mx - b / 2, cy - b / 2, b, b, b / 2, HAIR, INK);
-  icon(r, IC_MINUS, mx, cy, 20, INK);
-  fill(r, px - b / 2, cy - b / 2, b, b, b / 2, INK);
-  icon(r, IC_PLUS, px, cy, 20, PAPER);
-  g_ui_controls.add(mx - b / 2, cy - b / 2, b, b, minus_id, UI_CTL_TAP);
-  g_ui_controls.add(px - b / 2, cy - b / 2, b, b, plus_id, UI_CTL_TAP);
+  const int b = LEVEL_BTN;           /* 40px 圆角方形 */
+  const int mx = x, px = x + w - b;
+  fill(r, mx, cy - b / 2, b, b, 10, PAPER);
+  ui_round_stroke(r, mx, cy - b / 2, b, b, 10, 2, INK);
+  icon(r, IC_MINUS, mx + b / 2, cy, 18, INK);
+  fill(r, px, cy - b / 2, b, b, 10, G_ACCENT);
+  icon(r, IC_PLUS, px + b / 2, cy, 18, PAPER);
+  g_ui_controls.add(mx, cy - b / 2, b, b, minus_id, UI_CTL_TAP);
+  g_ui_controls.add(px, cy - b / 2, b, b, plus_id, UI_CTL_TAP);
 
-  const int bx0 = x + LEVEL_PAD;
-  const int bw = w - 2 * LEVEL_PAD;
-  const int h = 12;
-  for (int i = 0; i < LEVEL_STEPS; i++)
+  const int bx0 = x + b + 12;
+  const int bw = w - 2 * (b + 12);
+  if (bw > 0)
   {
-    const int cx0 = bx0 + i * bw / LEVEL_STEPS;
-    const int cx1 = bx0 + (i + 1) * bw / LEVEL_STEPS - 2;   /* 留 2px 缝 */
-    r->fill_rect(cx0, cy - h / 2, cx1 - cx0, h, INK);
-    if (value < (i + 1) * 100 / LEVEL_STEPS)
-      r->fill_rect(cx0 + 1, cy - h / 2 + 1, cx1 - cx0 - 2, h - 2, PAPER);   /* 未选：空心 */
+    ui_round_stroke(r, bx0, cy - 8, bw, 16, 8, 2, G_RULE);
+    const int fw = (bw - 4) * value / 100;
+    if (fw > 0) fill(r, bx0 + 2, cy - 6, fw < 12 ? 12 : fw, 12, 6, INK);
+    g_ui_controls.add(bx0, cy - 24, bw, 48, bar_id, UI_CTL_TAP);
   }
-  g_ui_controls.add(bx0, cy - 24, bw, 48, bar_id, UI_CTL_TAP);
 }
 
 int level_bar_value_at(int x, int w, int px)
 {
-  const int bx0 = x + LEVEL_PAD;
-  const int bw = w - 2 * LEVEL_PAD;
+  const int bx0 = x + LEVEL_BTN + 12;
+  const int bw = w - 2 * (LEVEL_BTN + 12);
   if (bw <= 0 || px < bx0 || px >= bx0 + bw) return -1;
-  int idx = (px - bx0) * LEVEL_STEPS / bw;
-  if (idx < 0) idx = 0;
-  if (idx >= LEVEL_STEPS) idx = LEVEL_STEPS - 1;
-  return (idx + 1) * 100 / LEVEL_STEPS;
+  int v = (px - bx0) * 100 / bw;
+  if (v < 1) v = 1;
+  if (v > 100) v = 100;
+  return v;
 }
 
 void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, int plus_id)
 {
-  const int d = 44, gap = 84;
+  const int d = 40, gap = 84;
   const int px = right_x - d / 2, mx = px - d - gap;
-  r->fill_circle(mx, cy, d / 2, PAPER);
-  ui_round_stroke(r, mx - d / 2, cy - d / 2, d, d, d / 2, HAIR, INK);
-  icon(r, IC_MINUS, mx, cy, 20, INK);
-  fill(r, px - d / 2, cy - d / 2, d, d, d / 2, INK);
-  icon(r, IC_PLUS, px, cy, 20, PAPER);
-  text_c(r, (mx + px) / 2, cy - T_CALLOUT / 2, value, T_CALLOUT, false, INK);
+  fill(r, mx - d / 2, cy - d / 2, d, d, 10, PAPER);
+  ui_round_stroke(r, mx - d / 2, cy - d / 2, d, d, 10, 2, INK);
+  icon(r, IC_MINUS, mx, cy, 18, INK);
+  fill(r, px - d / 2, cy - d / 2, d, d, 10, G_ACCENT);
+  icon(r, IC_PLUS, px, cy, 18, PAPER);
+  text_c(r, (mx + px) / 2, cy - T_HEADLINE / 2, value, T_HEADLINE, true, INK);
   g_ui_controls.add(mx - d / 2, cy - d / 2, d, d, minus_id, UI_CTL_TAP);
   g_ui_controls.add(px - d / 2, cy - d / 2, d, d, plus_id, UI_CTL_TAP);
 }
@@ -554,13 +560,12 @@ void button(Renderer *r, int x, int y, int w, int h, const char *label, bool fil
   const int rad = R_CONTROL;
   if (filled)
   {
-    fill(r, x, y, w, h, rad, INK);
+    fill(r, x, y, w, h, rad, G_ACCENT);
     text_c(r, x + w / 2, y + (h - T_HEADLINE) / 2, label, T_HEADLINE, true, PAPER);
   }
   else
   {
-    fill(r, x, y, w, h, rad, PAPER);
-    outline(r, x, y, w, h, rad, HAIR);
+    fill(r, x, y, w, h, rad, G_CARD);
     text_c(r, x + w / 2, y + (h - T_HEADLINE) / 2, label, T_HEADLINE, false, INK);
   }
 }
@@ -602,12 +607,12 @@ void large_title(Renderer *r, const char *title)
 
 void nav_bar(Renderer *r, const char *title, int back_id)
 {
-  const int cy = NAV_H / 2;
-  const int bx = MARGIN + 4;
-  icon(r, IC_CHEVRON_L, bx + 10, cy, 26, INK);
-  text(r, bx + 28, cy - T_BODY / 2, "返回", T_BODY, false, INK);
-  text_c(r, W / 2, cy - T_TITLE3 / 2, title, T_TITLE3, true, INK);
-  if (back_id) g_ui_controls.add(0, 0, 150, NAV_H, back_id, UI_CTL_TAP);
+  /* 二级页统一：左上圆角返回按钮 + 居中标题 */
+  fill(r, MARGIN, 44, 112, 48, 8, G_CARD);
+  icon(r, IC_CHEVRON_L, MARGIN + 22, 68, 22, INK);
+  text(r, MARGIN + 44, 55, "返回", 22, true, INK);
+  text_c(r, W / 2, 52, title, 28, true, INK);
+  if (back_id) g_ui_controls.add(MARGIN, 40, 128, 56, back_id, UI_CTL_TAP);
 }
 
 void group_header(Renderer *r, int y, const char *title)
@@ -643,18 +648,106 @@ void card(Renderer *r, int x, int y, int w, int h, int radius)
 
 void progress(Renderer *r, int x, int y, int w, int h, int pct)
 {
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
-  const int fw = w * pct / 100;
-  r->fill_rect(x + fw, y + h / 2 - 1, w - fw, 2, INK);
-  if (fw > 0) fill(r, x, y, fw < h ? h : fw, h, h / 2, INK);
+  progress_bar(r, x, y, w, pct, h);
 }
 
 void progress(Renderer *r, int x, int y, int w, int h, int pct, uint8_t fg, uint8_t bg)
 {
-  (void)fg;
-  (void)bg;
-  progress(r, x, y, w, h, pct);
+  (void)fg; (void)bg;
+  progress_bar(r, x, y, w, pct, h);
+}
+
+void progress_blocks(Renderer *r, int x, int y, int w, int h, int pct, int segments)
+{
+  (void)segments;
+  progress_bar(r, x, y, w, pct, h);
+}
+
+void panel(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color)
+{
+  fill(r, x, y, w, h, radius, color);
+}
+
+void rule_full(Renderer *r, int x, int y, int w, uint8_t color)
+{
+  if (w <= 4) return;
+  ui_rule_bar(r, x + 2, y, w - 4, color);
+}
+
+void progress_bar(Renderer *r, int x, int y, int w, int pct, int h, uint8_t track, uint8_t fillc)
+{
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  if (h < 6) h = 6;
+  const int rad = h / 2;
+  /* 白底轨道 + 描边，再在内部画墨色填充（描边函数会刷白内腔，须先描边后填充） */
+  fill(r, x, y, w, h, rad, PAPER);
+  if (h >= 12)
+  {
+    ui_round_stroke(r, x, y, w, h, rad, 2, G_RULE);
+    const int fw = (w - 4) * pct / 100;
+    if (fw > 0)
+    {
+      const int ih = h - 4;
+      fill(r, x + 2, y + 2, fw < ih ? ih : fw, ih, ih / 2, fillc);
+    }
+  }
+  else
+  {
+    ui_round_stroke(r, x, y, w, h, rad, 1, G_RULE);
+    const int fw = (w - 2) * pct / 100;
+    if (fw > 0) fill(r, x + 1, y + 1, fw, h - 2, (h - 2) / 2, fillc);
+  }
+  (void)track;
+}
+
+void trapezoid(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
+               int radius, uint8_t color)
+{
+  if (bottom <= top) return;
+  color = snap(color);
+  const int h = bottom - top;
+  if (radius > half_top) radius = half_top;
+  if (radius > h) radius = h;
+  /* 用逐行扫描保证斜边平滑：上窄下宽，仅顶部两角圆角，底边平直 */
+  for (int y = top; y < bottom; y++)
+  {
+    const int dy = y - top;
+    const int half = half_top + (half_bottom - half_top) * dy / h;
+    int inset = 0;
+    if (dy < radius)
+    {
+      const int d = radius - dy;
+      int ext = (int)sqrtf((float)(radius * radius - d * d));
+      inset = radius - ext;
+    }
+    int l = cx - half + inset;
+    int w = half * 2 - inset * 2;
+    if (w > 0) r->fill_rect(l, y, w, 1, color);
+  }
+}
+
+void dot_texture(Renderer *r, int x, int y, int w, int h, int step)
+{
+  if (step < 8) step = 8;
+  const int x0 = x + 8, x1 = x + w - 8;
+  const int y0 = y + 8, y1 = y + h - 8;
+  for (int gx = x0; gx <= x1; gx += step)
+    r->fill_rect(gx, y0, 1, y1 - y0, G_TRACK);
+  for (int gy = y0; gy <= y1; gy += step)
+    r->fill_rect(x0, gy, x1 - x0, 1, G_TRACK);
+  int ix = 0;
+  for (int gx = x0; gx <= x1; gx += step, ix++)
+  {
+    int iy = 0;
+    for (int gy = y0; gy <= y1; gy += step, iy++)
+    {
+      if ((ix * 3 + iy * 2) % 7 == 0)
+        r->fill_circle(gx, gy, 2, G_RULE);
+      else if ((ix + iy) % 2 == 0)
+        r->fill_circle(gx, gy, 1, G_TRACK);
+    }
+  }
 }
 
 void battery_pill(Renderer *r, int right_x, int cy, int pct, bool charging)

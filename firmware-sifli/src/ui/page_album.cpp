@@ -339,7 +339,7 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
     if (!blitThumb(renderer, idx, cx, cy, cell_w, cell_h))
     {
       /* 解码失败/过大的占位：横杠 */
-      renderer->fill_rect(cx + cell_w / 2 - 18, cy + cell_h / 2 - 2, 36, 4, 0);
+      ui_round_fill(renderer, cx + cell_w / 2 - 18, cy + cell_h / 2 - 2, 36, 4, 2, 0);
     }
     g_ui_controls.add(cx, cy, cell_w, cell_h, ID_GRID_BASE + i, UI_CTL_TAP);
   }
@@ -464,7 +464,7 @@ void PagePhotoView::draw(UiApp &app, Renderer *renderer)
   {
     int by = H - bar_h;
     renderer->fill_rect(0, by, W, bar_h, 255);
-    renderer->fill_rect(0, by, W, 3, 0);
+    ui_rule_bar(renderer, 0, by, W, 0);
     ui_text(renderer, 32, by + (bar_h - lh) / 2, "返回", true);
     g_ui_controls.add(0, by, 160, bar_h, ID_BACK, UI_CTL_TAP);
 

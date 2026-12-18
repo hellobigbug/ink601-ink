@@ -20,9 +20,20 @@ bool ui_cover_blit_fit(Renderer *r, int book_index, int x, int y,
 bool ui_cover_blit_fit_cached(Renderer *r, int book_index, int x, int y,
                               int box_w, int box_h,
                               int *out_x, int *out_y, int *out_w, int *out_h);
+// 非阻塞、固定矩形：居中裁剪源图填满 x,y,w,h（不拉伸），用于统一书架封面尺寸。
+bool ui_cover_blit_cover_cached(Renderer *r, int book_index, int x, int y, int w, int h);
 // 请求后台提取封面（同一时间只处理一个，完成后触发重绘）
 void ui_cover_prefetch(int book_index);
 
 // P1-4：清空全部封面槽并释放缩略图。USB 退出/书架重载（索引→书映射
 // 可能变化）时调用，避免旧封面贴到新书上。
 void ui_covers_invalidate(void);
+
+// 无封面时生成一张随机风格的占位封面（按 seed 固定选一种版式，内嵌书名）。
+// 书名太长时自动折行/截断；调用方负责 flush。
+void ui_cover_draw_generated(Renderer *r, int x, int y, int w, int h,
+                             const char *title, const char *seed);
+// 封面黑灰描边（向外扩 2px）：白底封面也能看清边界。
+void ui_cover_border(Renderer *r, int x, int y, int w, int h);
+/* 5px 小圆角：用背景色裁掉尖角并重画浅灰 1px 圆角边 */
+void ui_cover_round_corners(Renderer *r, int x, int y, int w, int h, int radius, uint8_t bg);

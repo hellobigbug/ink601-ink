@@ -17,6 +17,8 @@
 #include "ui_board.h"
 #include "ui_settings.h"
 
+extern "C" void ttf_font_unload(void);
+
 extern EpubListState epub_list_state;
 extern int g_last_read_index;
 extern void save_reading_progress(void);
@@ -128,6 +130,8 @@ void ui_reader_quiesce(void)
     save_reading_progress();
     s_active_reader->suspend();
   }
+  /* 已离开阅读页但系统字库仍常驻时也要释放，避免卸载文件系统/下电后悬空。 */
+  ttf_font_unload();
 }
 
 void ui_reader_mark_settings_changed(void)
@@ -174,11 +178,13 @@ void PageReader::enter(UiApp &app)
   applyReaderMargins();
 
   EpubListItem &item = epub_list_state.epub_list[m_index];
+  const rt_tick_t t_open = rt_tick_get_millisecond();
   /* 新进度带章节内偏移；旧进度只有页码，偏移为 0 时退回页码定位。 */
   if (item.current_offset > 0)
     openReaderAtOffset(item.current_section, item.current_offset);
   else
     openReader(item.current_section, item.current_page);
+  rt_kprintf("[open] page enter open=%u ms\n", (unsigned)(rt_tick_get_millisecond() - t_open));
 
   m_turn_sec = item.current_section;
   m_turn_page = item.current_page;
@@ -750,7 +756,8 @@ UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x
   }
   if (id == ID_MENU)
   {
-    app.push(new ReadingSettingsPage(reading_settings_get_size()));
+    /* 中间轻触先打开阅读工具栏，再从“排版”进入阅读设置，避免误触直接进设置 */
+    app.push(new ReaderToolbarPage(this));
     return UiEventResult::HANDLED;
   }
   return UiEventResult::IGNORED;

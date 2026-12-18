@@ -236,9 +236,15 @@ void ui_text_tracked(Renderer *r, int x, int y_top, const char *text,
   r->set_text_fg(0);
 }
 
+void ui_rule_bar(Renderer *r, int x, int y, int w, uint8_t color)
+{
+  if (!r || w <= 0) return;
+  ui_round_fill(r, x, y - 1, w, 4, 2, color);
+}
+
 void ui_hairline(Renderer *r, int x, int y, int w)
 {
-  r->fill_rect(x, y, w, 2, 0);   /* 发丝分隔线 2px（层次最低档） */
+  ui_rule_bar(r, x, y, w, 0);
 }
 
 void ui_round_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color)
@@ -283,7 +289,7 @@ void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int th
 {
   /* 尊重调用方厚度，仅保留 2px 墨水屏可辨识下限。
    * 层次由调用点决定：发丝/小控件 2px、结构卡 3px、强调 4px。 */
-  if (thickness < 2) thickness = 2;
+  if (thickness < 1) thickness = 1;
   if (radius * 2 > h) radius = h / 2;
   if (radius * 2 > w) radius = w / 2;
   if (w <= 0 || h <= 0) return;
@@ -616,8 +622,8 @@ void ui_draw_status_bar(Renderer *renderer)
   {
     char pb[8];
     rt_snprintf(pb, sizeof(pb), "%d%%", pct > 100 ? 100 : pct);
-    Kk::text_r(renderer, cursor, (UiTheme::STATUS_H - 18) / 2, pb, 18, false, UiTheme::BLACK);
-    cursor -= 46;
+    Kk::text_r(renderer, cursor, (UiTheme::STATUS_H - 20) / 2, pb, 20, true, UiTheme::BLACK);
+    cursor -= 52;
   }
   if (bluetooth_ui_enabled)
   {
@@ -629,38 +635,32 @@ void ui_draw_status_bar(Renderer *renderer)
 
 void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
 {
-  const int bx = 32;
-  const int bw = Kk::W - bx * 2;
-  const int slot = bw / UiTheme::TAB_COUNT;
-  x = bx + index * slot;
-  w = (index == UiTheme::TAB_COUNT - 1) ? (bx + bw - x) : slot;
-  y = Kk::TAB_Y;
-  h = Kk::TAB_H;
+  static const int centers[UiTheme::TAB_COUNT] = {182, 379, 576};
+  const int cx = centers[index < 0 ? 0 : (index >= UiTheme::TAB_COUNT ? UiTheme::TAB_COUNT - 1 : index)];
+  w = 200;
+  x = cx - w / 2;
+  y = Kk::TAB_Y - 10;
+  h = Kk::TAB_H + 12;
 }
 
-/* 底栏沿用原来的三等分命中区；白底、分隔线和短下划线对应「纸间」稿。 */
 void ui_draw_bottom_nav(Renderer *renderer, int selected)
 {
   static const char *kLabels[UiTheme::TAB_COUNT] = {"书库", "文件", "设置"};
+  static const int centers[UiTheme::TAB_COUNT] = {182, 379, 576};
   renderer->set_margin_top(0);
   renderer->set_margin_left(0);
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  const int bx = 32;
-  const int by = Kk::TAB_Y;
-  const int bw = Kk::W - bx * 2;
-  renderer->fill_rect(bx, by, bw, Kk::TAB_H, Kk::PAPER);
-  renderer->fill_rect(bx, by, bw, Kk::HAIR, Kk::is_bw() ? Kk::INK : 187);
-
+  const int bx = 32, by = Kk::TAB_Y, bw = Kk::W - bx * 2, bh = Kk::TAB_H;
+  Kk::panel(renderer, bx, by, bw, bh, 8, Kk::G_CARD);
+  if (selected >= 0 && selected < UiTheme::TAB_COUNT)
+    Kk::trapezoid(renderer, centers[selected], by - 8, by + bh, 83, 98, 8, Kk::G_ACCENT);
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
-    int x, y, w, h;
-    ui_get_bottom_nav_rect(i, x, y, w, h);
-    const int cx = x + w / 2;
     const bool sel = (i == selected);
-    Kk::text_c(renderer, cx, y + 17, kLabels[i], Kk::T_TITLE3, sel, Kk::INK);
-    if (sel) renderer->fill_rect(cx - 21, y + 55, 42, 4, Kk::INK);
+    Kk::text_c(renderer, centers[i], 957, kLabels[i], 24, sel,
+                     sel ? Kk::PAPER : Kk::INK);
   }
 }
 
@@ -668,7 +668,7 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
 static uint8_t *s_chrome_status = nullptr;
 static uint8_t *s_chrome_tabs = nullptr;
 static uint32_t s_chrome_key = 0xFFFFFFFFu;
-static const int CHROME_TAB_Y0 = Kk::TAB_Y - 1;
+static const int CHROME_TAB_Y0 = Kk::TAB_Y - 10;
 
 /* 竖屏帧缓冲：屏幕的一列 x 对应一段连续字节；按列整段拷贝。
  * save：帧缓冲 → 紧凑缓存；load：紧凑缓存 → 帧缓冲 */

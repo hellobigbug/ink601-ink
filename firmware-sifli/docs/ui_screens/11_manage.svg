@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="758" height="1024" viewBox="0 0 758 1024">
+<title>11 管理书库</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">管理书库</text>
+<text x="702" y="76" font-size="20" font-weight="600" fill="#000" text-anchor="end">全选</text>
+<rect x="32" y="128" width="694" height="84" rx="8" fill="#ebebeb"/>
+<text x="72" y="178.0" font-size="22" font-weight="700" fill="#000">扫描目录</text>
+<text x="660" y="177.0" font-size="20" font-weight="400" fill="#444" text-anchor="end">/books</text>
+<path d="M684.5 163.0 L692.2 170.0 L684.5 177.0" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="32" y="244" width="694" height="516" rx="8" fill="#ebebeb"/>
+<rect x="52" y="273" width="28" height="28" rx="8" fill="#7f7f7f"/>
+<path d="M59 287 l5 5 l9 -10" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="96" y="285" font-size="22" font-weight="700" fill="#000">剑来</text>
+<text x="96" y="311" font-size="14" font-weight="400" fill="#555">第 864 章 · 已读 61%</text>
+<line x1="34" y1="329" x2="724" y2="329" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="52" y="359" width="28" height="28" rx="8" fill="#7f7f7f"/>
+<path d="M59 373 l5 5 l9 -10" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="96" y="371" font-size="22" font-weight="700" fill="#000">十日终焉</text>
+<text x="96" y="397" font-size="14" font-weight="400" fill="#555">第 128 章 · 已读 24%</text>
+<line x1="34" y1="415" x2="724" y2="415" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="52" y="445" width="28" height="28" rx="8" fill="#fff" stroke="#000" stroke-width="2"/>
+<text x="96" y="457" font-size="22" font-weight="700" fill="#000">原来这才是春秋</text>
+<text x="96" y="483" font-size="14" font-weight="400" fill="#555">第 12 章 · 已读 3%</text>
+<line x1="34" y1="501" x2="724" y2="501" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="52" y="531" width="28" height="28" rx="8" fill="#fff" stroke="#000" stroke-width="2"/>
+<text x="96" y="543" font-size="22" font-weight="700" fill="#000">古文观止</text>
+<text x="96" y="569" font-size="14" font-weight="400" fill="#555">第 5 章 · 已读 8%</text>
+<line x1="34" y1="587" x2="724" y2="587" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="52" y="617" width="28" height="28" rx="8" fill="#fff" stroke="#000" stroke-width="2"/>
+<text x="96" y="629" font-size="22" font-weight="700" fill="#000">我不是戏神</text>
+<text x="96" y="655" font-size="14" font-weight="400" fill="#555">未开始</text>
+<line x1="34" y1="673" x2="724" y2="673" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="52" y="703" width="28" height="28" rx="8" fill="#7f7f7f"/>
+<path d="M59 717 l5 5 l9 -10" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="96" y="715" font-size="22" font-weight="700" fill="#000">玄鉴仙族</text>
+<text x="96" y="741" font-size="14" font-weight="400" fill="#555">第 45 章 · 已读 15%</text>
+<circle cx="355" cy="794" r="6" fill="#000"/>
+<circle cx="379" cy="794" r="3" fill="#bbb"/>
+<circle cx="403" cy="794" r="3" fill="#bbb"/>
+<rect x="32" y="892" width="220" height="64" rx="8" fill="#ebebeb"/>
+<text x="142.0" y="932.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">清理进度</text>
+<rect x="269" y="892" width="220" height="64" rx="8" fill="#7f7f7f"/>
+<text x="379.0" y="932.0" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">删除所选</text>
+<rect x="506" y="892" width="220" height="64" rx="8" fill="#ebebeb"/>
+<text x="616.0" y="932.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">重新扫描</text>
+</svg>

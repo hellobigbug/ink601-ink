@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="758" height="1024" viewBox="0 0 758 1024">
+<title>24 目录</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">目录</text>
+<text x="64" y="150" font-size="16" font-weight="400" fill="#555">剑来</text>
+<text x="694" y="150" font-size="16" font-weight="400" fill="#555" text-anchor="end">1 / 6</text>
+<rect x="32" y="170" width="694" height="616" rx="8" fill="#ebebeb"/>
+<text x="72" y="222.0" font-size="22" font-weight="700" fill="#000">卷一 · 笼中雀</text>
+<path d="M681 210.5 L688 218.2 L695 210.5" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="257" x2="724" y2="257" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="88" y="310.0" font-size="20" font-weight="400" fill="#333">第八百六十二章 旧友</text>
+<line x1="34" y1="345" x2="724" y2="345" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="88" y="398.0" font-size="20" font-weight="400" fill="#333">第八百六十三章 山雨</text>
+<line x1="34" y1="433" x2="724" y2="433" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="38" y="438" width="682" height="80" rx="6" fill="#fff"/>
+<rect x="58" y="456" width="5" height="44" rx="2.5" fill="#000"/>
+<text x="88" y="486.0" font-size="20" font-weight="700" fill="#000">第八百六十四章 道理不在书上</text>
+<text x="88" y="574.0" font-size="20" font-weight="400" fill="#333">第八百六十五章 青石镇</text>
+<line x1="34" y1="609" x2="724" y2="609" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="662.0" font-size="22" font-weight="700" fill="#000">卷二 · 山水郎</text>
+<path d="M684.5 647.0 L692.2 654.0 L684.5 661.0" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="697" x2="724" y2="697" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="750.0" font-size="22" font-weight="700" fill="#000">卷三 · 金错刀</text>
+<path d="M684.5 735.0 L692.2 742.0 L684.5 749.0" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="32" y="806" width="694" height="194" rx="8" fill="#ebebeb"/>
+<text x="64" y="838" font-size="14" font-weight="600" fill="#555">章节跳转</text>
+<rect x="64" y="848" width="146" height="46" rx="10" fill="#fff"/>
+<text x="137.0" y="879.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">−100 章</text>
+<rect x="220" y="848" width="146" height="46" rx="10" fill="#fff"/>
+<text x="293.0" y="879.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">−10 章</text>
+<rect x="376" y="848" width="146" height="46" rx="10" fill="#fff"/>
+<text x="449.0" y="879.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">+10 章</text>
+<rect x="532" y="848" width="146" height="46" rx="10" fill="#fff"/>
+<text x="605.0" y="879.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">+100 章</text>
+<text x="64" y="926" font-size="14" font-weight="600" fill="#555">进度跳转</text>
+<text x="686" y="926" font-size="16" font-weight="700" fill="#000" text-anchor="end">61%</text>
+<rect x="72" y="944" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="85" y1="964" x2="99" y2="964" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="944" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="964" x2="673" y2="964" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="957" x2="666" y2="971" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="124" y="956" width="510" height="16" rx="8" fill="#d4d4d4"/>
+<rect x="124" y="956" width="311.1" height="16" rx="8" fill="#000"/>
+</svg>

@@ -4,6 +4,7 @@
 #include <rtthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <dfs_posix.h>
 
 #include "reading_settings.h"
 #include "font_manager.h"
@@ -25,11 +26,71 @@ extern "C" {
 namespace
 {
 const int kReaderTopInset = 24;
-const int kReaderSafeBottom = 975;
+const int kReaderSafeBottom = 1008;
 const int kReaderFooterHeight = 40;
-const int kReaderFooterPx = 18;
+const int kReaderFooterPx = 20;
 /* 原生 4bpp 帧缓冲大小（与 EpdiyFrameBufferRenderer::clear_screen 一致） */
 const size_t kReaderFrameBytes = (size_t)UiTheme::SCREEN_W * UiTheme::SCREEN_H / 2;
+static char s_excerpt[160] = {0};
+static char s_excerpt_path[160] = {0};
+
+static bool excerpt_from_block(const html_text_t &t, const blk_t &b, char *out, int cap)
+{
+  if (!t.utf8 || b.image >= 0 || b.len < 8) return false;
+  int o = 0;
+  bool ended = false;
+  const size_t end = b.offset + b.len;
+  for (size_t i = b.offset; i < end && o < cap - 8; )
+  {
+    unsigned char c = (unsigned char)t.utf8[i];
+    int len = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+    if (i + len > end) len = 1;
+    if (c == '\n' || c == '\r' || c == '\t' || c == 0xA0) { i += len; continue; }
+    if (c == ' ' && o > 0 && out[o - 1] == ' ') { i += len; continue; }
+    if (o == 0 && c == ' ') { i += len; continue; }
+    bool term = (c == '.') || (c == '!') || (c == '?');
+    if (len == 3)
+    {
+      const unsigned char c1 = (unsigned char)t.utf8[i + 1], c2 = (unsigned char)t.utf8[i + 2];
+      if (c == 0xE3 && c1 == 0x80 && c2 == 0x82) term = true;          /* 。 */
+      if (c == 0xEF && c1 == 0xBC && (c2 == 0x81 || c2 == 0x9F)) term = true; /* ！ ？ */
+      if (c == 0xE2 && c1 == 0x80 && c2 == 0xA6) term = true;          /* … */
+    }
+    memcpy(out + o, t.utf8 + i, len);
+    o += len;
+    i += len;
+    if (term)
+    {
+      ended = true;
+      /* 带上句末的后引号/后括号 */
+      if (i + 3 <= end && (unsigned char)t.utf8[i] == 0xE2 &&
+          (unsigned char)t.utf8[i + 1] == 0x80 &&
+          ((unsigned char)t.utf8[i + 2] == 0x9D || (unsigned char)t.utf8[i + 2] == 0x99))
+      {
+        memcpy(out + o, t.utf8 + i, 3); o += 3; i += 3;
+      }
+      break;
+    }
+  }
+  out[o] = '\0';
+  return ended && o >= 6;
+}
+
+static void excerpt_save(const char *path, const char *text)
+{
+  if (!path || !text || !text[0]) return;
+  if (!strcmp(s_excerpt_path, path) && !strcmp(s_excerpt, text)) return;
+  strncpy(s_excerpt_path, path, sizeof(s_excerpt_path) - 1);
+  s_excerpt_path[sizeof(s_excerpt_path) - 1] = '\0';
+  strncpy(s_excerpt, text, sizeof(s_excerpt) - 1);
+  s_excerpt[sizeof(s_excerpt) - 1] = '\0';
+  char buf[384];
+  int n = snprintf(buf, sizeof(buf), "%s\n%s\n", path, text);
+  if (n <= 0) return;
+  if (n > (int)sizeof(buf)) n = sizeof(buf);
+  int fd = open("/excerpt.cfg", O_WRONLY | O_CREAT | O_TRUNC);
+  if (fd >= 0) { write(fd, buf, n); close(fd); }
+}
 
 /* 极速模式有意使用黑白字形，保留其速度；其他模式保留灰阶抗锯齿。 */
 bool reader_fast_bw()
@@ -500,7 +561,7 @@ struct ReaderSession::Impl
     snprintf(pct, sizeof(pct), "%d%%", progress);
     ttf_font_select(TTF_FONT_SLOT_SYSTEM);
     ttf_draw_set_runs(NULL, 0);
-    const int baseline = UiTheme::SCREEN_H - 55;
+    const int baseline = kReaderSafeBottom - 6;
     ttf_draw_text_px(framebuffer, margin, baseline, kReaderFooterPx,
                      label, EPD_DRAW_ALIGN_LEFT, 0, 15);
     ttf_draw_text_px(framebuffer, UiTheme::SCREEN_W - margin, baseline, kReaderFooterPx,
@@ -578,13 +639,16 @@ bool ReaderSession::openAt(const char *path, int chapter, size_t chapter_offset)
   snprintf(m_impl->path, sizeof(m_impl->path), "%s", path);
 
   ttf_font_slots_init();
-  (void)ttf_font_cache_clear_all();
+  /* 同一字体下保留字形位图缓存（换书不用整页重光栅化）；书内嵌字体
+   * 或换字体/字号时由 ttf_font 自己的预算与缓存失效逻辑处理。 */
 
+  const rt_tick_t t_book = rt_tick_get_millisecond();
   if (book_open(path) != ESP_OK)
   {
     rt_kprintf("[reader] book_open failed: %s\n", path);
     return false;
   }
+  const rt_tick_t t_book_done = rt_tick_get_millisecond();
   book_set_embedded_fonts(true);
 
   m_impl->opened = true;
@@ -599,14 +663,20 @@ bool ReaderSession::openAt(const char *path, int chapter, size_t chapter_offset)
     close();
     return false;
   }
+  const rt_tick_t t_font_done = rt_tick_get_millisecond();
 
   const int target_chapter = clampIndex(chapter, (int)m_impl->chapter_count);
+  const rt_tick_t t_ch = rt_tick_get_millisecond();
   if (!m_impl->activateChapter((size_t)target_chapter, 0, true, NULL, SIZE_MAX, false,
                                chapter_offset))
   {
     close();
     return false;
   }
+  const rt_tick_t t_end = rt_tick_get_millisecond();
+  rt_kprintf("[open] book=%u ms font=%u ms chapter+layout=%u ms total=%u ms\n",
+             (unsigned)(t_book_done - t_book), (unsigned)(t_font_done - t_book_done),
+             (unsigned)(t_end - t_ch), (unsigned)(t_end - t_book));
   return true;
 }
 
@@ -628,8 +698,9 @@ void ReaderSession::close()
     ttf_font_close_embedded();
     book_close();
   }
-  /* 释放系统槽占用的字体文件句柄和 PSRAM 映射。 */
-  ttf_font_unload();
+  /* 系统字库槽留给下一次开书复用（避免每次 200ms 重新打开与整页重光栅化）；
+   * U 盘模式/深睡前的 ui_reader_quiesce() 会显式 ttf_font_unload() 释放句柄。 */
+  m_impl->opened = false;
   if (m_impl->page_cache)
   {
     epub_mem_free(m_impl->page_cache);
@@ -662,6 +733,9 @@ void ReaderSession::suspend()
   char path[256];
   snprintf(path, sizeof(path), "%s", m_impl->path);
   close();
+  /* 挂起用于 U 盘模式/深睡前：这里必须把系统字库的文件句柄与缓存也还回去。 */
+  ttf_font_close_embedded();
+  ttf_font_unload();
   /* close() 会清空路径；挂起状态要保留它以便 resume() 重新打开。 */
   snprintf(m_impl->path, sizeof(m_impl->path), "%s", path);
   m_impl->suspended = true;
@@ -920,6 +994,30 @@ void ReaderSession::render(Renderer *renderer, unsigned char *framebuffer)
   if (!isOpen() || !m_impl->layout_ready || !renderer || !framebuffer || m_impl->page_count <= 0)
     return;
 
+  /* 从当前显示页第一段提取一句书摘，供书架“继续阅读”卡片使用 */
+  {
+    const html_text_t &t = m_impl->text;
+    size_t page_start = book_layout_page_start_offset(m_impl->page);
+    int pick = -1, first_body = -1;
+    for (size_t i = 0; i < t.count; i++)
+    {
+      const blk_t &b = t.blocks[i];
+      if (b.image >= 0 || b.heading || b.auxiliary || b.volume_start || b.len < 12) continue;
+      if (first_body < 0) first_body = (int)i;
+      if (pick < 0 && (page_start >= b.offset && page_start < b.offset + b.len))
+        pick = (int)i;
+      if (pick < 0 && b.offset >= page_start) pick = (int)i;
+    }
+    if (t.utf8 && (pick >= 0 || first_body >= 0))
+    {
+      char ex[200] = {0};
+      /* 优先取当前页所在段落的第一句完整句子；失败则退回本章第一段第一句 */
+      bool ok = pick >= 0 && excerpt_from_block(t, t.blocks[pick], ex, sizeof(ex));
+      if (!ok && first_body >= 0) ok = excerpt_from_block(t, t.blocks[first_body], ex, sizeof(ex));
+      if (ok) excerpt_save(m_impl->path, ex);
+    }
+  }
+
   const bool immersive = reading_settings_get_immersive() != 0;
   const bool fast_bw = reader_fast_bw();
   const bool antialias = reader_effective_aa(fast_bw);
@@ -1032,4 +1130,29 @@ void ReaderSession::debugDumpAll(size_t start, size_t bytes)
     rt_kprintf("%s\n", line);
   }
   rt_kprintf("DUMPTEXT END\n");
+}
+
+const char *ui_book_excerpt_for(const char *path)
+{
+  if (!path || !path[0]) return "";
+  if (!strcmp(s_excerpt_path, path) && s_excerpt[0]) return s_excerpt;
+  int fd = open("/excerpt.cfg", O_RDONLY);
+  if (fd < 0) return "";
+  char buf[384] = {0};
+  int n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  if (n <= 0) return "";
+  buf[n] = '\0';
+  char *nl = strchr(buf, '\n');
+  if (!nl) return "";
+  *nl = '\0';
+  if (strcmp(buf, path) != 0) return "";
+  char *txt = nl + 1;
+  char *e = strchr(txt, '\n');
+  if (e) *e = '\0';
+  strncpy(s_excerpt_path, buf, sizeof(s_excerpt_path) - 1);
+  s_excerpt_path[sizeof(s_excerpt_path) - 1] = '\0';
+  strncpy(s_excerpt, txt, sizeof(s_excerpt) - 1);
+  s_excerpt[sizeof(s_excerpt) - 1] = '\0';
+  return s_excerpt;
 }

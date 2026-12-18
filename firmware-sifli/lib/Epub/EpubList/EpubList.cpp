@@ -12,6 +12,8 @@
   #define LOG_D(args...)
 #endif
 #include "epub_mem.h"
+extern "C" int book_epub_metadata_cached(const char *path, char *title, size_t title_cap,
+                                         char *author, size_t author_cap);
 static const char *TAG = "PUBLIST";
 
 #define PADDING 20
@@ -113,6 +115,18 @@ void EpubList::scan_dir(const std::string &base, int depth)
         if (stem_length > 0 && (int)base.size() > stem_length) base.resize((size_t)stem_length);
         strncpy(slot.title, base.c_str(), MAX_TITLE_SIZE - 1);
         slot.title[MAX_TITLE_SIZE - 1] = '\0';
+        /* EPUB 内嵌书名优先于文件名（只查已缓存元数据，扫描阶段不解包）。 */
+        if (stem_length > 0 && strcasecmp(ent->d_name + name_length - 5, ".epub") == 0)
+        {
+          char meta_title[MAX_TITLE_SIZE] = {0};
+          char author[64];
+          if (book_epub_metadata_cached(slot.path, meta_title, sizeof(meta_title),
+                                        author, sizeof(author)) == 0 && meta_title[0])
+          {
+            strncpy(slot.title, meta_title, MAX_TITLE_SIZE - 1);
+            slot.title[MAX_TITLE_SIZE - 1] = '\0';
+          }
+        }
         state.num_epubs++;
       }
     }

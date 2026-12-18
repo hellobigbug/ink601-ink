@@ -1,0 +1,309 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1900" height="1770.0" viewBox="0 0 1900 1770.0">
+<title>INK601 · 全系统界面重设计 · 阅读设置</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect width="1900" height="1770.0" fill="#ededed"/>
+<text x="48" y="52" font-size="30" font-weight="700" fill="#000">INK601 · 全系统界面重设计 · 阅读设置</text>
+<text x="48" y="80" font-size="15" font-weight="400" fill="#555">文字 / 排版 / 更多 / 手势 / 字体列表 · 基于书库首页抽象的统一风格 · 758 × 1024 实际尺寸稿 · 不改代码</text>
+<text x="1852" y="52" font-size="14" font-weight="400" fill="#555" text-anchor="end" letter-spacing="1">SYSTEM REDESIGN</text>
+<text x="1852" y="78" font-size="14" font-weight="400" fill="#555" text-anchor="end">16 灰阶 · 无渐变无阴影</text>
+<text x="55.25" y="112" font-size="15" font-weight="700" fill="#000">19 阅读设置 · 文字</text>
+<rect x="52.2" y="123.0" width="570.5" height="770.0" rx="0" fill="#fff" stroke="#b5b5b5" stroke-width="1"/>
+<g transform="translate(53.2,124.0) scale(0.75)"><rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">阅读设置</text>
+<rect x="32" y="120" width="694" height="56" rx="8" fill="#ebebeb"/>
+<rect x="36.0" y="124" width="165.5" height="48" rx="6" fill="#7f7f7f"/>
+<text x="118.75" y="155.0" font-size="20" font-weight="700" fill="#fff" text-anchor="middle">文字</text>
+<text x="292.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">排版</text>
+<text x="465.75" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">更多</text>
+<text x="639.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">手势</text>
+<rect x="32" y="188" width="694" height="456" rx="8" fill="#ebebeb"/>
+<text x="72" y="226" font-size="22" font-weight="700" fill="#000">字体</text>
+<text x="72" y="252" font-size="14" font-weight="400" fill="#555">内置与存储卡字体</text>
+<text x="660" y="233.0" font-size="20" font-weight="400" fill="#444" text-anchor="end">思源宋体</text>
+<path d="M684.5 219.0 L692.2 226.0 L684.5 233.0" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="263" x2="724" y2="263" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="302" font-size="22" font-weight="700" fill="#000">字号</text>
+<text x="72" y="328" font-size="14" font-weight="400" fill="#555">24 — 48 px，按档调整</text>
+<rect x="512" y="282.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="302.0" x2="539" y2="302.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="282.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="302.0" x2="673" y2="302.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="295.0" x2="666" y2="309.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="310.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">28</text>
+<line x1="34" y1="339" x2="724" y2="339" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="378" font-size="22" font-weight="700" fill="#000">字重</text>
+<text x="72" y="404" font-size="14" font-weight="400" fill="#555">细 / 中 / 粗，整档加粗</text>
+<rect x="512" y="358.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="378.0" x2="539" y2="378.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="358.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="378.0" x2="673" y2="378.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="371.0" x2="666" y2="385.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="386.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">中</text>
+<line x1="34" y1="415" x2="724" y2="415" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="454" font-size="22" font-weight="700" fill="#000">字缘</text>
+<text x="72" y="480" font-size="14" font-weight="400" fill="#555">抗锯齿边缘：浓墨 / 标准 / 锐利</text>
+<rect x="512" y="434.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="454.0" x2="539" y2="454.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="434.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="454.0" x2="673" y2="454.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="447.0" x2="666" y2="461.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="462.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">标准</text>
+<line x1="34" y1="491" x2="724" y2="491" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="530" font-size="22" font-weight="700" fill="#000">笔画微调</text>
+<text x="72" y="556" font-size="14" font-weight="400" fill="#555">-8 — +8，每档 1/16 像素</text>
+<rect x="512" y="510.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="530.0" x2="539" y2="530.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="510.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="530.0" x2="673" y2="530.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="523.0" x2="666" y2="537.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="538.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">+0</text>
+<line x1="34" y1="567" x2="724" y2="567" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="606" font-size="22" font-weight="700" fill="#000">抗锯齿</text>
+<text x="72" y="632" font-size="14" font-weight="400" fill="#555">文字边缘灰阶平滑</text>
+<rect x="618" y="587.0" width="68" height="38" rx="12" fill="#7f7f7f"/>
+<rect x="653" y="592.0" width="28" height="28" rx="9" fill="#fff"/>
+<rect x="32" y="660" width="694" height="232" rx="8" fill="#ebebeb"/>
+<defs><clipPath id="rs_preview_clip"><rect x="32" y="660" width="694" height="232" rx="8"/></clipPath></defs>
+<g clip-path="url(#rs_preview_clip)">
+<text x="72" y="694" font-size="15" font-weight="600" fill="#555">预览 · 思源宋体 · 28px</text>
+<text x="686" y="694" font-size="14" font-weight="400" fill="#555" text-anchor="end">行距 1.4x · 字距 1 · 段距 24%</text>
+<text x="72" y="734" font-size="22" font-weight="400" fill="#111">山间的雨停了，陈平安收起伞，</text>
+<text x="72" y="768" font-size="22" font-weight="400" fill="#111">站在石阶上远望，云慢慢退开，</text>
+<text x="72" y="802" font-size="22" font-weight="400" fill="#111">露出一线淡淡的日光。</text>
+<text x="72" y="836" font-size="22" font-weight="400" fill="#111">他忽然想起先生说过的话：</text>
+<text x="72" y="870" font-size="22" font-weight="400" fill="#111">道理不在书上，在走过的路里。</text>
+</g>
+<rect x="32" y="918" width="335" height="64" rx="10" fill="#ebebeb"/>
+<text x="199.5" y="958.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">取消</text>
+<rect x="391" y="918" width="335" height="64" rx="10" fill="#7f7f7f"/>
+<text x="558.5" y="958.0" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">确定</text></g>
+<text x="667.75" y="112" font-size="15" font-weight="700" fill="#000">20 阅读设置 · 排版</text>
+<rect x="664.8" y="123.0" width="570.5" height="770.0" rx="0" fill="#fff" stroke="#b5b5b5" stroke-width="1"/>
+<g transform="translate(665.8,124.0) scale(0.75)"><rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">阅读设置</text>
+<rect x="32" y="120" width="694" height="56" rx="8" fill="#ebebeb"/>
+<rect x="209.5" y="124" width="165.5" height="48" rx="6" fill="#7f7f7f"/>
+<text x="118.75" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">文字</text>
+<text x="292.25" y="155.0" font-size="20" font-weight="700" fill="#fff" text-anchor="middle">排版</text>
+<text x="465.75" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">更多</text>
+<text x="639.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">手势</text>
+<rect x="32" y="188" width="694" height="440" rx="8" fill="#ebebeb"/>
+<text x="72" y="226" font-size="22" font-weight="700" fill="#000">原书样式</text>
+<text x="72" y="252" font-size="14" font-weight="400" fill="#555">保留书籍自带加粗、斜体、居中等样式</text>
+<rect x="618" y="213.0" width="68" height="38" rx="12" fill="#7f7f7f"/>
+<rect x="653" y="218.0" width="28" height="28" rx="9" fill="#fff"/>
+<line x1="34" y1="275" x2="724" y2="275" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="314" font-size="22" font-weight="700" fill="#000">行距</text>
+<text x="72" y="340" font-size="14" font-weight="400" fill="#555">1.0 — 2.0，按档调整</text>
+<rect x="512" y="300.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="320.0" x2="539" y2="320.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="300.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="320.0" x2="673" y2="320.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="313.0" x2="666" y2="327.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="328.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">1.4</text>
+<line x1="34" y1="363" x2="724" y2="363" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="402" font-size="22" font-weight="700" fill="#000">页边距</text>
+<text x="72" y="428" font-size="14" font-weight="400" fill="#555">5 — 50 px，按档调整</text>
+<rect x="512" y="388.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="408.0" x2="539" y2="408.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="388.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="408.0" x2="673" y2="408.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="401.0" x2="666" y2="415.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="416.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">32</text>
+<line x1="34" y1="451" x2="724" y2="451" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="490" font-size="22" font-weight="700" fill="#000">字间距</text>
+<text x="72" y="516" font-size="14" font-weight="400" fill="#555">0 — 6 px，按档调整</text>
+<rect x="512" y="476.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="496.0" x2="539" y2="496.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="476.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="496.0" x2="673" y2="496.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="489.0" x2="666" y2="503.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="504.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">1 px</text>
+<line x1="34" y1="539" x2="724" y2="539" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="578" font-size="22" font-weight="700" fill="#000">段间距</text>
+<text x="72" y="604" font-size="14" font-weight="400" fill="#555">0 — 80%，按档调整</text>
+<rect x="512" y="564.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="584.0" x2="539" y2="584.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="564.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="584.0" x2="673" y2="584.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="577.0" x2="666" y2="591.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="592.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">24%</text>
+<rect x="32" y="660" width="694" height="232" rx="8" fill="#ebebeb"/>
+<defs><clipPath id="rs_preview_clip"><rect x="32" y="660" width="694" height="232" rx="8"/></clipPath></defs>
+<g clip-path="url(#rs_preview_clip)">
+<text x="72" y="694" font-size="15" font-weight="600" fill="#555">预览 · 原书样式 · 思源宋体 28px</text>
+<text x="686" y="694" font-size="14" font-weight="400" fill="#555" text-anchor="end">行距 1.4x · 段距 24%</text>
+<text x="72" y="734" font-size="22" font-weight="400" fill="#111">山间的雨停了，陈平安收起伞，</text>
+<text x="72" y="768" font-size="22" font-weight="400" fill="#111">站在石阶上远望，云慢慢退开，</text>
+<text x="72" y="802" font-size="22" font-weight="400" fill="#111">露出一线淡淡的日光。</text>
+<text x="72" y="836" font-size="22" font-weight="400" fill="#111">他忽然想起先生说过的话：</text>
+<text x="72" y="870" font-size="22" fill="#111">道理</text>
+<text x="116" y="870" font-size="22" fill="#111" stroke="#111" stroke-width="1.2">不在书上</text>
+<text x="204" y="870" font-size="22" fill="#111">，在</text>
+<g transform="translate(248,870) skewX(-14)"><text x="0" y="0" font-size="22" fill="#111">走过的路里</text></g>
+<text x="358" y="870" font-size="22" fill="#111">。</text>
+</g>
+<rect x="32" y="918" width="335" height="64" rx="10" fill="#ebebeb"/>
+<text x="199.5" y="958.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">取消</text>
+<rect x="391" y="918" width="335" height="64" rx="10" fill="#7f7f7f"/>
+<text x="558.5" y="958.0" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">确定</text></g>
+<text x="1280.25" y="112" font-size="15" font-weight="700" fill="#000">21 阅读设置 · 更多</text>
+<rect x="1277.2" y="123.0" width="570.5" height="770.0" rx="0" fill="#fff" stroke="#b5b5b5" stroke-width="1"/>
+<g transform="translate(1278.2,124.0) scale(0.75)"><rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">阅读设置</text>
+<rect x="32" y="120" width="694" height="56" rx="8" fill="#ebebeb"/>
+<rect x="383.0" y="124" width="165.5" height="48" rx="6" fill="#7f7f7f"/>
+<text x="118.75" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">文字</text>
+<text x="292.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">排版</text>
+<text x="465.75" y="155.0" font-size="20" font-weight="700" fill="#fff" text-anchor="middle">更多</text>
+<text x="639.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">手势</text>
+<rect x="32" y="188" width="694" height="552" rx="8" fill="#ebebeb"/>
+<text x="72" y="226" font-size="22" font-weight="700" fill="#000">显示书内图片</text>
+<text x="72" y="252" font-size="14" font-weight="400" fill="#555">章节内插图按原比例显示</text>
+<rect x="618" y="215.0" width="68" height="38" rx="12" fill="#7f7f7f"/>
+<rect x="653" y="220.0" width="28" height="28" rx="9" fill="#fff"/>
+<line x1="34" y1="279" x2="724" y2="279" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="318" font-size="22" font-weight="700" fill="#000">全屏沉浸</text>
+<text x="72" y="344" font-size="14" font-weight="400" fill="#555">隐藏状态栏与页码</text>
+<rect x="618" y="307.0" width="68" height="38" rx="12" fill="#fff" stroke="#000" stroke-width="2"/>
+<rect x="623" y="312.0" width="28" height="28" rx="9" fill="#000"/>
+<line x1="34" y1="371" x2="724" y2="371" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="410" font-size="22" font-weight="700" fill="#000">自动翻页</text>
+<text x="72" y="436" font-size="14" font-weight="400" fill="#555">定时自动翻到下一页</text>
+<rect x="618" y="399.0" width="68" height="38" rx="12" fill="#fff" stroke="#000" stroke-width="2"/>
+<rect x="623" y="404.0" width="28" height="28" rx="9" fill="#000"/>
+<line x1="34" y1="463" x2="724" y2="463" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="502" font-size="22" font-weight="700" fill="#000">翻页间隔</text>
+<text x="72" y="528" font-size="14" font-weight="400" fill="#555">3 — 60 秒，按秒调整</text>
+<rect x="512" y="490.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="510.0" x2="539" y2="510.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="490.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="510.0" x2="673" y2="510.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="503.0" x2="666" y2="517.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="518.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">15 秒</text>
+<line x1="34" y1="555" x2="724" y2="555" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="594" font-size="22" font-weight="700" fill="#000">水波纹清屏</text>
+<text x="72" y="620" font-size="14" font-weight="400" fill="#555">5 / 10 / 20 / 30 页 / 永不</text>
+<rect x="512" y="582.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="602.0" x2="539" y2="602.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="582.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="602.0" x2="673" y2="602.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="595.0" x2="666" y2="609.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="610.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">20 页</text>
+<line x1="34" y1="647" x2="724" y2="647" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="72" y="686" font-size="22" font-weight="700" fill="#000">阅读线</text>
+<text x="72" y="712" font-size="14" font-weight="400" fill="#555">辅助对齐视线：无 / 虚线 / 点线</text>
+<rect x="512" y="674.0" width="40" height="40" rx="10" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="525" y1="694.0" x2="539" y2="694.0" stroke="#000" stroke-width="2.6" stroke-linecap="round"/>
+<rect x="646" y="674.0" width="40" height="40" rx="10" fill="#7f7f7f"/>
+<line x1="659" y1="694.0" x2="673" y2="694.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="666" y1="687.0" x2="666" y2="701.0" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+<text x="599.0" y="702.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">虚线</text></g>
+<text x="55.25" y="934.0" font-size="15" font-weight="700" fill="#000">22 阅读设置 · 手势</text>
+<rect x="52.2" y="945.0" width="570.5" height="770.0" rx="0" fill="#fff" stroke="#b5b5b5" stroke-width="1"/>
+<g transform="translate(53.2,946.0) scale(0.75)"><rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">阅读设置</text>
+<rect x="32" y="120" width="694" height="56" rx="8" fill="#ebebeb"/>
+<rect x="556.5" y="124" width="165.5" height="48" rx="6" fill="#7f7f7f"/>
+<text x="118.75" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">文字</text>
+<text x="292.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">排版</text>
+<text x="465.75" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">更多</text>
+<text x="639.25" y="155.0" font-size="20" font-weight="700" fill="#fff" text-anchor="middle">手势</text>
+<rect x="32" y="198" width="694" height="430" rx="8" fill="#ebebeb"/>
+<rect x="238" y="223" width="282" height="381" rx="8" fill="#fff" stroke="#000" stroke-width="2"/>
+<line x1="332.0" y1="233" x2="332.0" y2="469.0" stroke="#c8c8c8" stroke-width="4" stroke-linecap="round"/>
+<line x1="426.0" y1="233" x2="426.0" y2="469.0" stroke="#c8c8c8" stroke-width="4" stroke-linecap="round"/>
+<line x1="248" y1="477.0" x2="510" y2="477.0" stroke="#c8c8c8" stroke-width="4" stroke-linecap="round"/>
+<line x1="379.0" y1="487.0" x2="379.0" y2="594" stroke="#c8c8c8" stroke-width="4" stroke-linecap="round"/>
+<text x="285.0" y="355.0" font-size="15" font-weight="400" fill="#333" text-anchor="middle">上一页</text>
+<text x="379.0" y="355.0" font-size="15" font-weight="600" fill="#000" text-anchor="middle">阅读设置</text>
+<text x="473.0" y="355.0" font-size="15" font-weight="400" fill="#333" text-anchor="middle">下一页</text>
+<text x="308.5" y="545.5" font-size="15" font-weight="400" fill="#333" text-anchor="middle">上一页</text>
+<text x="449.5" y="545.5" font-size="15" font-weight="400" fill="#333" text-anchor="middle">下一页</text>
+<text x="64" y="678" font-size="16" font-weight="400" fill="#444">上面 2/3：左=上一页　中=阅读设置　右=下一页</text>
+<text x="64" y="712" font-size="16" font-weight="400" fill="#444">下面 1/3：左右两半，左=上一页，右=下一页</text>
+<text x="64" y="746" font-size="16" font-weight="400" fill="#444">上滑 / 长按：呼出工具栏（目录、书签、统计、排版）</text>
+<text x="64" y="780" font-size="16" font-weight="400" fill="#444">顶部下滑：快捷面板　左右滑动：翻页</text></g>
+<text x="667.75" y="934.0" font-size="15" font-weight="700" fill="#000">23 阅读设置 · 字体列表</text>
+<rect x="664.8" y="945.0" width="570.5" height="770.0" rx="0" fill="#fff" stroke="#b5b5b5" stroke-width="1"/>
+<g transform="translate(665.8,946.0) scale(0.75)"><rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">阅读设置</text>
+<rect x="32" y="120" width="694" height="56" rx="8" fill="#ebebeb"/>
+<rect x="36.0" y="124" width="165.5" height="48" rx="6" fill="#7f7f7f"/>
+<text x="118.75" y="155.0" font-size="20" font-weight="700" fill="#fff" text-anchor="middle">文字</text>
+<text x="292.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">排版</text>
+<text x="465.75" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">更多</text>
+<text x="639.25" y="155.0" font-size="20" font-weight="400" fill="#333" text-anchor="middle">手势</text>
+<rect x="32" y="188" width="694" height="456" rx="8" fill="#ebebeb"/>
+<rect x="38" y="192" width="682" height="68" rx="6" fill="#fff"/>
+<rect x="54" y="206" width="5" height="40" rx="2.5" fill="#000"/>
+<rect x="672" y="214.0" width="24" height="24" rx="7" fill="#7f7f7f"/>
+<path d="M678 226.0 l4 4 l8 -9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="80" y="234.0" font-size="22" font-weight="700" fill="#000">思源宋体</text>
+<line x1="34" y1="263" x2="724" y2="263" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<path d="M685.0 296.0 L691.6 302.0 L685.0 308.0" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="80" y="310.0" font-size="22" font-weight="400" fill="#000">思源黑体</text>
+<line x1="34" y1="339" x2="724" y2="339" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<path d="M685.0 372.0 L691.6 378.0 L685.0 384.0" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="80" y="386.0" font-size="22" font-weight="400" fill="#000">霞鹜文楷</text>
+<line x1="34" y1="415" x2="724" y2="415" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<path d="M685.0 448.0 L691.6 454.0 L685.0 460.0" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="80" y="462.0" font-size="22" font-weight="400" fill="#000">方正书宋</text>
+<line x1="34" y1="491" x2="724" y2="491" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<path d="M685.0 524.0 L691.6 530.0 L685.0 536.0" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="80" y="538.0" font-size="22" font-weight="400" fill="#000">系统默认</text>
+<line x1="34" y1="567" x2="724" y2="567" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<path d="M685.0 600.0 L691.6 606.0 L685.0 612.0" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="80" y="614.0" font-size="22" font-weight="400" fill="#000">楷体</text>
+<rect x="32" y="660" width="694" height="232" rx="8" fill="#ebebeb"/>
+<defs><clipPath id="rs_preview_clip"><rect x="32" y="660" width="694" height="232" rx="8"/></clipPath></defs>
+<g clip-path="url(#rs_preview_clip)">
+<text x="72" y="694" font-size="15" font-weight="600" fill="#555">预览 · 思源宋体 · 28px</text>
+<text x="686" y="694" font-size="14" font-weight="400" fill="#555" text-anchor="end">行距 1.4x · 字距 1 · 段距 24%</text>
+<text x="72" y="734" font-size="22" font-weight="400" fill="#111">山间的雨停了，陈平安收起伞，</text>
+<text x="72" y="768" font-size="22" font-weight="400" fill="#111">站在石阶上远望，云慢慢退开，</text>
+<text x="72" y="802" font-size="22" font-weight="400" fill="#111">露出一线淡淡的日光。</text>
+<text x="72" y="836" font-size="22" font-weight="400" fill="#111">他忽然想起先生说过的话：</text>
+<text x="72" y="870" font-size="22" font-weight="400" fill="#111">道理不在书上，在走过的路里。</text>
+</g>
+<rect x="32" y="918" width="335" height="64" rx="10" fill="#ebebeb"/>
+<text x="199.5" y="958.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">取消</text>
+<rect x="391" y="918" width="335" height="64" rx="10" fill="#7f7f7f"/>
+<text x="558.5" y="958.0" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">确定</text></g>
+</svg>

@@ -106,6 +106,25 @@ static bool extras_valid(zip_reader_t* z, uint32_t pos, uint16_t len, bool local
     return true;
 }
 
+// 中央目录整块读入内存后，extra 字段直接从内存校验，避免每条目多次小读 SD 卡。
+static bool extras_valid_buf(const uint8_t* p, size_t len, bool local_padding) {
+    bool padding_seen = false;
+    while (len) {
+        if (len < 4) return false;
+        uint16_t id = u16(p), sz = u16(p + 2);
+        if (sz > len - 4) return false;
+        if (id == 1) {
+            if (!local_padding || padding_seen || sz != 16) return false;
+            for (int i = 0; i < 16; ++i) if (p[4 + i]) return false;
+            padding_seen = true;
+        }
+        uint32_t step = 4U + sz;
+        p += step;
+        len -= step;
+    }
+    return true;
+}
+
 static uint32_t zip_crc_update(uint32_t crc, const uint8_t* data, size_t len) {
     while (len--) {
         crc ^= *data++;
@@ -196,21 +215,47 @@ esp_err_t zip_open(const char* path, zip_reader_t** out) {
     long size = ftell(z->file);
     if (size < 22 || (uint64_t)size > UINT32_MAX || (uint64_t)size > INT32_MAX) goto fail;
     z->size = (uint32_t)size;
-    size_t tail_len = z->size < 22U + UINT16_MAX + TRAILING_WHITESPACE_MAX ?
-        z->size : 22U + UINT16_MAX + TRAILING_WHITESPACE_MAX;
-    tail = heap_caps_malloc(tail_len, PSRAM);
-    if (!tail) { err = ESP_ERR_NO_MEM; goto fail; }
-    uint32_t tail_pos = z->size - tail_len;
-    if (!read_at(z, tail_pos, tail, tail_len)) goto fail;
-    size_t end = tail_len - 22;
-    for (;;) {
-        if (u32(tail + end) == UINT32_C(0x06054b50)) {
-            size_t declared_end = end + 22U + u16(tail + end + 20);
-            if (declared_end <= tail_len &&
-                trailing_padding(tail + declared_end, tail_len - declared_end)) break;
+    /* 常见 EPUB 尾部没有注释：先只读最后 1KB 找 EOCD，命中就省掉 68KB 的小卡读；
+     * 找不到或后面还有填充时再退回原来的 68KB 尾部全扫。 */
+    size_t tail_len;
+    size_t end = 0;
+    uint32_t tail_pos = 0;
+    {
+        size_t small_len = z->size < 1024U ? z->size : 1024U;
+        uint8_t *small = heap_caps_malloc(small_len, PSRAM);
+        if (small && read_at(z, z->size - small_len, small, small_len)) {
+            for (size_t i = small_len - 22;; --i) {
+                if (u32(small + i) == UINT32_C(0x06054b50)) {
+                    size_t declared = i + 22U + u16(small + i + 20);
+                    if (declared == small_len) {
+                        tail = small; tail_len = small_len;
+                        tail_pos = z->size - small_len; end = i;
+                        small = NULL;
+                        break;
+                    }
+                }
+                if (!i) break;
+            }
         }
-        if (!end) goto fail;
-        --end;
+        if (small) epub_mem_free(small);
+    }
+    if (!tail) {
+        tail_len = z->size < 22U + UINT16_MAX + TRAILING_WHITESPACE_MAX ?
+            z->size : 22U + UINT16_MAX + TRAILING_WHITESPACE_MAX;
+        tail = heap_caps_malloc(tail_len, PSRAM);
+        if (!tail) { err = ESP_ERR_NO_MEM; goto fail; }
+        tail_pos = z->size - tail_len;
+        if (!read_at(z, tail_pos, tail, tail_len)) goto fail;
+        end = tail_len - 22;
+        for (;;) {
+            if (u32(tail + end) == UINT32_C(0x06054b50)) {
+                size_t declared_end = end + 22U + u16(tail + end + 20);
+                if (declared_end <= tail_len &&
+                    trailing_padding(tail + declared_end, tail_len - declared_end)) break;
+            }
+            if (!end) goto fail;
+            --end;
+        }
     }
     const uint8_t* eocd = tail + end;
     err = ESP_ERR_NOT_SUPPORTED;
@@ -230,43 +275,58 @@ esp_err_t zip_open(const char* path, zip_reader_t** out) {
         z->slot_mask = (uint16_t)(slots - 1);
         if (!z->entries || !z->slots) { err = ESP_ERR_NO_MEM; goto fail; }
     }
-    uint32_t pos = z->directory;
+    /* 中央目录一次性整块读入（通常几十 KB），逐条解析在内存完成：
+     * 之前每条目 2~3 次 fseek+fread，几百条目在 TF 卡上要花 4 秒。 */
+    uint8_t *dir = NULL;
+    if (dir_size) {
+        dir = heap_caps_malloc(dir_size, PSRAM);
+        if (!dir) { err = ESP_ERR_NO_MEM; goto fail; }
+        if (!read_at(z, z->directory, dir, dir_size)) goto fail;
+    }
+    uint32_t pos = 0;
     for (unsigned i = 0; i < z->count; ++i) {
-        uint8_t h[46];
+        const uint8_t* h;
         err = ESP_ERR_INVALID_SIZE;
-        if (pos > eocd_pos || eocd_pos - pos < sizeof(h) || !read_at(z, pos, h, sizeof(h)) || u32(h) != UINT32_C(0x02014b50)) goto fail;
+        if (dir_size - pos < 46) goto dir_fail;
+        h = dir + pos;
+        if (u32(h) != UINT32_C(0x02014b50)) goto dir_fail;
         zip_entry_t* entry = &z->entries[i];
         entry->flags = u16(h + 8); entry->method = u16(h + 10);
         entry->crc = u32(h + 16); entry->packed = u32(h + 20); entry->unpacked = u32(h + 24); entry->offset = u32(h + 42);
         uint16_t name_len = u16(h + 28), extra_len = u16(h + 30), comment_len = u16(h + 32);
-        uint32_t record_len = sizeof(h) + (uint32_t)name_len + extra_len + comment_len;
+        uint32_t record_len = 46U + (uint32_t)name_len + extra_len + comment_len;
         err = ESP_ERR_NOT_SUPPORTED;
         // 部分制作工具为普通存储或 DEFLATE 条目设置 bit 4；内容仍按 method 与 CRC 验证。
         // Some EPUB packagers set bit 4 on stored/DEFLATE entries; method and CRC still validate the payload.
         if ((entry->flags & ~UINT16_C(0x081e)) || u16(h + 34) ||
             (entry->method != 0 && entry->method != 8) ||
-            entry->packed > ARCHIVE_ENTRY_MAX || entry->unpacked > ARCHIVE_ENTRY_MAX) goto fail;
+            entry->packed > ARCHIVE_ENTRY_MAX || entry->unpacked > ARCHIVE_ENTRY_MAX) goto dir_fail;
         err = ESP_ERR_INVALID_SIZE;
-        if (!name_len || name_len > NAME_MAX_BYTES || record_len > eocd_pos - pos ||
+        if (!name_len || name_len > NAME_MAX_BYTES || record_len > dir_size - pos ||
             entry->offset >= z->directory || z->directory - entry->offset < 30 ||
             entry->packed > z->directory - entry->offset - 30 ||
-            (entry->method == 0 && entry->packed != entry->unpacked)) goto fail;
+            (entry->method == 0 && entry->packed != entry->unpacked)) goto dir_fail;
         entry->name = heap_caps_malloc((size_t)name_len + 1, PSRAM);
-        if (!entry->name) { err = ESP_ERR_NO_MEM; goto fail; }
-        if (!read_at(z, pos + 46, entry->name, name_len) || memchr(entry->name, 0, name_len)) goto fail;
+        if (!entry->name) { err = ESP_ERR_NO_MEM; goto dir_fail; }
+        memcpy(entry->name, h + 46, name_len);
+        if (memchr(entry->name, 0, name_len)) goto dir_fail;
         entry->name[name_len] = 0;
         uint16_t slot = (uint16_t)(name_hash(entry->name) & z->slot_mask);
         while (z->slots[slot]) {
-            if (!strcmp(entry->name, z->entries[z->slots[slot] - 1].name)) goto fail;
+            if (!strcmp(entry->name, z->entries[z->slots[slot] - 1].name)) goto dir_fail;
             slot = (uint16_t)((slot + 1) & z->slot_mask);
         }
         z->slots[slot] = (uint16_t)(i + 1);
-        if (!extras_valid(z, pos + 46 + name_len, extra_len, false)) goto fail;
+        if (!extras_valid_buf(h + 46 + name_len, extra_len, false)) goto dir_fail;
         pos += record_len;
     }
-    if (pos != eocd_pos) goto fail;
+    if (pos != dir_size) goto dir_fail;
+    epub_mem_free(dir);
     *out = z;
     return ESP_OK;
+dir_fail:
+    epub_mem_free(dir);
+    goto fail;
 fail:
     epub_mem_free(tail);
     zip_close(z);

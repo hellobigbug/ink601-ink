@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="758" height="1024" viewBox="0 0 758 1024">
+<title>15 阅读工具栏</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<text x="379" y="92" font-size="17" font-weight="400" fill="#555" text-anchor="middle">第 864 章 · 道理不在书上</text>
+<text x="46" y="158" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">　　山间的雨停了。陈平安收起伞，站在石阶上远望，</text>
+<text x="46" y="204" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">云从青石镇的方向慢慢退开，露出一线淡淡的日光。</text>
+<text x="46" y="250" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">　　他忽然想起先生说过的话：道理不在书上，在走过的</text>
+<text x="46" y="296" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">路里。那时候他还不懂，只觉得读书便是读书，走路便</text>
+<text x="46" y="342" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">是走路。如今回头再看，才知道许多事情原本就长在路</text>
+<text x="46" y="388" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">上，风里、雨里、旁人的一言一行里，都是先生的教案。</text>
+<text x="46" y="434" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">　　石阶下传来卖炭翁的吆喝声，一声长一声短，穿过</text>
+<text x="46" y="480" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">湿漉漉的巷子。陈平安应了一声，把伞靠在门边，转身</text>
+<text x="46" y="526" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">去提那只旧竹箱。箱子里除了几本翻旧的书，还有半块</text>
+<text x="46" y="572" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">干粮和一封没有寄出的信。</text>
+<text x="46" y="618" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">　　他走得很慢，鞋底踏过积水，漾开一圈一圈的纹路。</text>
+<text x="46" y="982" font-size="15" font-weight="400" fill="#666">剑来</text>
+<text x="712" y="982" font-size="15" font-weight="400" fill="#666" text-anchor="end">第 21 页 / 共 38 页</text>
+<rect x="16" y="712" width="726" height="300" rx="20" fill="#ebebeb"/>
+<rect x="351" y="730" width="56" height="6" rx="3" fill="#7f7f7f"/>
+<text x="44" y="770" font-size="17" font-weight="400" fill="#444">本章进度</text>
+<text x="714" y="770" font-size="17" font-weight="400" fill="#444" text-anchor="end">21 / 38 页</text>
+<path d="M60.5 807 L50.6 816 L60.5 825" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M697.5 807 L707.4 816 L697.5 825" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="86" y1="816" x2="672" y2="816" stroke="#c6c6c6" stroke-width="4" stroke-linecap="round"/>
+<line x1="86" y1="816" x2="408.3" y2="816" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<rect x="397.3" y="805" width="22" height="22" rx="7" fill="#fff" stroke="#000" stroke-width="4"/>
+<line x1="18" y1="852" x2="740" y2="852" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<text x="111.0" y="904" font-size="22" font-weight="600" fill="#000" text-anchor="middle">目录</text>
+<text x="245.0" y="904" font-size="22" font-weight="600" fill="#000" text-anchor="middle">书签</text>
+<text x="379.0" y="904" font-size="22" font-weight="600" fill="#000" text-anchor="middle">排版</text>
+<text x="513.0" y="904" font-size="22" font-weight="600" fill="#000" text-anchor="middle">统计</text>
+<text x="647.0" y="904" font-size="22" font-weight="600" fill="#000" text-anchor="middle">书库</text>
+<text x="379" y="958" font-size="15" font-weight="400" fill="#555" text-anchor="middle">轻触正文区域收起工具栏</text>
+</svg>

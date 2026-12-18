@@ -3,7 +3,7 @@ import os
 
 font_objs = []
 cwd = GetCurrentDir()
-font_file = os.path.join(cwd, 'DroidSansFallback.ttf')
+font_file = os.path.join(cwd, 'SourceHanSansCN-Regular.ttf')
 
 if not os.path.exists(font_file):
     print("Warning: Font file not found: " + font_file)

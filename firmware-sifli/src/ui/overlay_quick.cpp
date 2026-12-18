@@ -13,6 +13,7 @@ namespace
 {
   const int ID_BG = 700;
   const int ID_BT = 701;
+  const int ID_LIGHT = 710;
   const int ID_FULL = 707;
   const int ID_SLEEP = 708;
   const int ID_CLOSE = 709;
@@ -56,7 +57,7 @@ namespace
     Kk::text(r, 66, 40, "返回", Kk::T_BODY, false, Kk::INK);
     Kk::text_c(r, Kk::W / 2, 37, "阅读刷新模式", Kk::T_TITLE2, true, Kk::INK);
     g_ui_controls.add(0, 16, 160, 72, ID_MODE_BACK, UI_CTL_TAP);
-    r->fill_rect(M, 96, CW, Kk::HAIR, Kk::INK);
+    ui_rule_bar(r, M, 96, CW, Kk::INK);
     Kk::text(r, M, 118, "灰阶翻页较慢，但字缘更平滑。", Kk::T_FOOTNOTE, false, Kk::INK);
     if (ui_settings().official_refresh)
       Kk::text(r, M, 147, "全局官方波形已开：极速也使用灰阶。",
@@ -68,13 +69,13 @@ namespace
     for (int i = 0; i < MODE_COUNT; ++i)
     {
       const int y = 181 + i * 89;
-      if (i == selected) r->fill_rect(M, y + 15, 4, 50, Kk::INK);
+      if (i == selected) ui_round_fill(r, M, y + 15, 4, 50, 2, Kk::INK);
       Kk::text(r, M + 18, y + 8, REFRESH_MODES[i].name, Kk::T_TITLE3,
                i == selected, Kk::INK);
       Kk::text_fit(r, M + 18, y + 43, CW - 64, REFRESH_MODES[i].detail,
                    Kk::T_FOOTNOTE, false, Kk::INK);
       if (i == selected) Kk::icon(r, Kk::IC_CHECK, Kk::W - M - 15, y + 28, 24, Kk::INK);
-      r->fill_rect(M + 18, y + 86, CW - 18, Kk::HAIR, Kk::INK);
+      ui_rule_bar(r, M + 18, y + 86, CW - 18, Kk::INK);
       g_ui_controls.add(M, y, CW, 86, ID_MODE_BASE + i, UI_CTL_TAP);
     }
     Kk::text(r, M, 377, "水波纹清屏间隔", Kk::T_TITLE3, true, Kk::INK);
@@ -111,87 +112,82 @@ float QuickPanelPage::uiLineSpacing() const
   return m_reader_font_size > 0 ? reading_settings_get_spacing() / 10.0f : 1.0f;
 }
 
-/* 白底直边面板；保留下方原页面，避免快速刷新时铺满网点遮罩。 */
+/* 新版下拉快捷面板：浅灰圆角浮层，下层页面保留在四周。 */
 void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
-  renderer->set_margin_top(0);
-  renderer->set_margin_left(0);
-  renderer->set_margin_right(0);
-  renderer->set_margin_bottom(0);
-  const int W = Kk::W;
-  const int M = 32;
-  const int CW = W - M * 2;
+  Renderer *r = renderer;
+  r->set_margin_top(0);
+  r->set_margin_left(0);
+  r->set_margin_right(0);
+  r->set_margin_bottom(0);
+  ui_gray_begin();
+  /* 面板以外全部盖灰色遮罩 */
+  r->fill_rect(0, 0, Kk::W, Kk::H, 187);
+  g_ui_controls.add(0, 0, Kk::W, 54, ID_BG, UI_CTL_TAP);
 
-  renderer->fill_rect(0, 0, W, PANEL_H, Kk::PAPER);
-  /* 面板下方保留原页面作为关闭区域，避免一大片空白和不必要的整屏擦除。 */
-  renderer->fill_rect(0, PANEL_H, W, Kk::HAIR, Kk::INK);
-  Kk::grabber(renderer, 20);
-  g_ui_controls.add(0, PANEL_H, W, Kk::SAFE_BOTTOM - PANEL_H, ID_BG, UI_CTL_TAP);
+  Kk::panel(r, 64, 54, 630, 708, 20, Kk::G_CARD);
+  Kk::text(r, 92, 80, "快捷面板", 34, true, Kk::INK);
+  Kk::text_r(r, 656, 86, "收起", 20, true, Kk::INK);
+  Kk::icon(r, Kk::IC_CHEVRON_U, 674, 101, 18, Kk::INK);
+  g_ui_controls.add(580, 70, 120, 56, ID_CLOSE, UI_CTL_TAP);
 
-  if (m_show_refresh_modes)
-  {
-    draw_refresh_modes(renderer);
-    return;
-  }
+  UiSettingsData &s = ui_settings();
+  const bool light_on = s.light_on != 0;
+  /* 灯光总开关 */
+  Kk::fill(r, 84, 138, 590, 108, 14, Kk::PAPER);
+  Kk::text(r, 108, 158, "灯光开关", 24, true, Kk::INK);
+  Kk::text(r, 108, 202, "关闭后背光与暖色同时熄灭", 20, false, Kk::G_SUB);
+  Kk::text_r(r, 566, 180, light_on ? "已开启" : "已关闭", 20, false, Kk::G_SUB);
+  Kk::toggle(r, 650, 192, light_on);
+  g_ui_controls.add(84, 138, 590, 108, ID_LIGHT, UI_CTL_TAP);
 
-  Kk::text(renderer, M, 39, "快捷面板", Kk::T_TITLE1, true, Kk::INK);
-  Kk::text_r(renderer, W - M - 26, 48, "收起", Kk::T_BODY, false, Kk::INK);
-  Kk::icon(renderer, Kk::IC_CHEVRON_U, W - M - 10, 59, 20, Kk::INK);
-  g_ui_controls.add(W - M - 130, 30, 130, 64, ID_CLOSE, UI_CTL_TAP);
-  renderer->fill_rect(M, 100, CW, Kk::HAIR, Kk::INK);
-
+  /* 背光 / 暖色：标签在左，进度条在右 */
+  Kk::fill(r, 84, 262, 590, 240, 14, Kk::PAPER);
   struct LightRow { const char *label; int value; int minus; int plus; int bar; };
   const LightRow lights[2] = {
-      {"背光强度", ui_settings().cold, ID_COLD_MINUS, ID_COLD_PLUS, ID_COLD_BAR},
-      {"暖光", ui_settings().warm, ID_WARM_MINUS, ID_WARM_PLUS, ID_WARM_BAR}};
-  for (int i = 0; i < 2; ++i)
+      {"背光", s.cold, ID_COLD_MINUS, ID_COLD_PLUS, ID_COLD_BAR},
+      {"暖色", s.warm, ID_WARM_MINUS, ID_WARM_PLUS, ID_WARM_BAR}};
+  for (int i = 0; i < 2; i++)
   {
-    const int y = LIGHT_RY[i];
-    Kk::icon(renderer, Kk::IC_SUN, M + 14, y + 18, 28, Kk::INK);
-    Kk::text(renderer, 78, y + 7, lights[i].label, Kk::T_TITLE3, true, Kk::INK);
-    char value[16];
-    rt_snprintf(value, sizeof(value), "%d%%", clamp_pct(lights[i].value));
-    Kk::text_r(renderer, W - M, y + 7, value, Kk::T_TITLE3, false, Kk::INK);
-    Kk::level_bar(renderer, M, y + 62, CW, lights[i].value, lights[i].minus, lights[i].plus,
+    const int cy = 322 + i * 120;
+    Kk::text(r, 108, cy - 28, lights[i].label, 24, true, Kk::INK);
+    char vb[16];
+    rt_snprintf(vb, sizeof(vb), "%d%%", clamp_pct(lights[i].value));
+    Kk::text(r, 108, cy + 8, vb, 22, true, Kk::G_MUTE);
+    Kk::level_bar(r, 212, cy, 438, lights[i].value, lights[i].minus, lights[i].plus,
                   lights[i].bar);
+    if (i == 0) Kk::rule_full(r, 84, 382, 590, Kk::G_RULE);
+    else
+    {
+      Kk::text(r, 264, 454, "冷", 20, false, Kk::G_SUB);
+      Kk::text_r(r, 598, 454, "暖", 20, false, Kk::G_SUB);
+    }
   }
-  renderer->fill_rect(M, 330, CW, Kk::HAIR, Kk::INK);
 
-  const bool enabled[2] = {bluetooth_ui_enabled != 0, ui_settings().official_refresh != 0};
-  const int ids[2] = {ID_BT, ID_OFFICIAL};
-  const char *labels[2] = {"蓝牙", "官方波形"};
-  const Kk::Icon icons[2] = {Kk::IC_BT, Kk::IC_REFRESH};
-  for (int i = 0; i < 2; ++i)
-  {
-    const int cy = ROW_Y[i] + 36;
-    Kk::icon(renderer, icons[i], M + 14, cy, 28, Kk::INK);
-    Kk::text(renderer, 78, cy - 12, labels[i], Kk::T_TITLE3, true, Kk::INK);
-    const char *state = enabled[i] ? "已开启" : "已关闭";
-    if (i == 0 && enabled[i] && g_bluetooth_connected) state = "已连接";
-    Kk::text_r(renderer, 610, cy - 9, state, Kk::T_FOOTNOTE, false, Kk::INK);
-    Kk::toggle(renderer, W - M, cy, enabled[i]);
-    g_ui_controls.add(M, ROW_Y[i], CW, 72, ids[i], UI_CTL_TAP);
-  }
-  renderer->fill_rect(78, 407, W - M - 78, Kk::HAIR, Kk::INK);
-  renderer->fill_rect(M, 492, CW, Kk::HAIR, Kk::INK);
-  Kk::icon(renderer, Kk::IC_BOOK, M + 14, 531, 28, Kk::INK);
-  Kk::text(renderer, 78, 510, "阅读刷新", Kk::T_TITLE3, true, Kk::INK);
-  Kk::text(renderer, 78, 542, "速度 / 字缘 / 水波纹间隔", Kk::T_FOOTNOTE, false, Kk::INK);
-  Kk::text_r(renderer, W - M - 40, 515, REFRESH_MODES[refresh_mode_index()].name,
-             Kk::T_FOOTNOTE, false, Kk::INK);
-  Kk::icon(renderer, Kk::IC_CHEVRON_R, W - M - 12, 531, 22, Kk::INK);
-  g_ui_controls.add(M, 493, CW, 87, ID_MODE_OPEN, UI_CTL_TAP);
+  /* 水波纹清屏间隔（刷新模式固定为官方全局） */
+  Kk::fill(r, 84, 518, 590, 124, 14, Kk::PAPER);
+  Kk::text(r, 108, 538, "水波纹清屏", 24, true, Kk::INK);
+  Kk::text_r(r, 650, 542, "到期自动全刷", 20, false, Kk::G_SUB);
+  static const char *kWipeLabels[5] = {"5 页", "10 页", "20 页", "30 页", "永不"};
+  const int wipe = s.page_wipe;
+  int wipe_sel = 4;
+  for (int i = 0; i < 5; i++) if (WIPE_PERIODS[i] == wipe) wipe_sel = i;
+  Kk::segmented(r, 108, 574, 542, 48, kWipeLabels, 5, wipe_sel, ID_WIPE_BASE);
 
-  const int by = BUTTON_Y, bh = 64, bw = (CW - 24) / 2;
-  Kk::fill(renderer, M, by, bw, bh, Kk::R_SMALL, Kk::PAPER);
-  Kk::outline(renderer, M, by, bw, bh, Kk::R_SMALL, Kk::HAIR);
-  Kk::text_c(renderer, M + bw / 2, by + 19, "清除残影", Kk::T_TITLE3, true, Kk::INK);
-  Kk::fill(renderer, M + bw + 24, by, bw, bh, Kk::R_SMALL, Kk::INK);
-  Kk::text_c(renderer, M + bw + 24 + bw / 2, by + 19, "休眠", Kk::T_TITLE3, true, Kk::PAPER);
-  g_ui_controls.add(M, by, bw, bh, ID_FULL, UI_CTL_TAP);
-  g_ui_controls.add(M + bw + 24, by, bw, bh, ID_SLEEP, UI_CTL_TAP);
-  /* 外部区域允许点击收起；不覆盖底层书页或书库内容。 */
+  /* 快捷操作 */
+  const int by = 670, bh = 64;
+  Kk::fill(r, 84, by, 287, bh, 12, Kk::PAPER);
+  Kk::text_c(r, 84 + 287 / 2, by + 18, "清除残影", 22, true, Kk::INK);
+  Kk::fill(r, 387, by, 287, bh, 12, Kk::G_ACCENT);
+  Kk::text_c(r, 387 + 287 / 2, by + 18, "休眠", 22, true, Kk::PAPER);
+  g_ui_controls.add(84, by, 287, bh, ID_FULL, UI_CTL_TAP);
+  g_ui_controls.add(387, by, 287, bh, ID_SLEEP, UI_CTL_TAP);
+  /* 面板外区域点击收起 */
+  g_ui_controls.add(0, 0, 64, Kk::H, ID_BG, UI_CTL_TAP);
+  g_ui_controls.add(694, 0, 64, Kk::H, ID_BG, UI_CTL_TAP);
+  g_ui_controls.add(0, 762, Kk::W, Kk::H - 762, ID_BG, UI_CTL_TAP);
+  ui_gray_end();
 }
 
 UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -205,11 +201,12 @@ UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, i
     else if (id == ID_COLD_PLUS || id == ID_WARM_PLUS) *value = clamp_pct(*value + 1);
     else
     {
-      const int pct = Kk::level_bar_value_at(32, Kk::W - 64, x);   /* 与 draw() 的 M/CW 一致 */
+      const int pct = Kk::level_bar_value_at(212, 438, x);
       if (pct < 0) return UiEventResult::IGNORED;
       *value = pct;
     }
-    ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+    if (ui_settings().light_on) ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+    else ui_board_frontlight_apply(0, 0);
     ui_settings_save_deferred();
     app.markDirty();
     return UiEventResult::HANDLED;
@@ -239,6 +236,13 @@ UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, i
   case ID_BG:
   case ID_CLOSE:
     app.requestPop(1);
+    break;
+  case ID_LIGHT:
+    ui_settings().light_on = ui_settings().light_on ? 0 : 1;
+    if (ui_settings().light_on) ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+    else ui_board_frontlight_apply(0, 0);
+    ui_settings_save_deferred();
+    app.markDirty();
     break;
   case ID_MODE_OPEN:
     m_show_refresh_modes = true;

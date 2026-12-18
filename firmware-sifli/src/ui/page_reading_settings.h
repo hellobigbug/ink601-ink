@@ -11,7 +11,7 @@ public:
   bool opaque() const override { return true; }
   bool fastRefresh() const override { return true; }
   /* 进入阅读设置时全刷一次，把正文留下的残影清掉 */
-  void enter(UiApp &app) override { app.requestFullRefresh(); }
+  void enter(UiApp &app) override;
   int fontBold() const override;
   int uiFontSize() const override;
   float uiLineSpacing() const override;
@@ -25,7 +25,10 @@ private:
   bool m_font_list_open = false;
   int m_font_count = 0;
   int m_font_page = 0;
+  int m_snap[14] = {0};
+  int m_ui_wipe = 0, m_ui_auto = 0, m_ui_turn = 15;
   void scan_fonts();
+  void cancelRetreat(UiApp &app);
 };
 
 // 阅读页设置变更标记：resume 时按锚点重建

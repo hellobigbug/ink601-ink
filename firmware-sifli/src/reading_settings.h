@@ -49,6 +49,9 @@ void reading_settings_step_stroke_fine(int dir);
 /* 正文阅读线：0 无，1 虚线，2 点线 */
 int reading_settings_get_reading_line(void);
 void reading_settings_step_reading_line(int dir);
+/* 原书样式：保留 EPUB 自带加粗、斜体、居中等样式 */
+int reading_settings_get_original_style(void);
+void reading_settings_toggle_original_style(void);
 /* 1=阅读页使用用户字体，0=UI 使用内置字体 */
 void reading_settings_use_reader_face(int reader);
 const char *reading_settings_get_font_name(void);
@@ -63,5 +66,8 @@ void reading_settings_set_font(int idx);   /* 按字体索引直接选择（字�
 int  reading_settings_get_font_count(void);
 int  reading_settings_get_font_index(void);
 void reading_settings_commit(Renderer *renderer);
+/* 预览/确认暂存：进入设置页时快照，取消时恢复，不提前应用到正文 */
+void reading_settings_snapshot(int out[14]);
+void reading_settings_restore(const int in[14]);
 
 #endif /* READING_SETTINGS_H */

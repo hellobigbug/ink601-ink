@@ -65,9 +65,12 @@
 #define LCD_ID                  0x85
 
 
-#define DISPLAY_LINE_CLOCKS   (LCD_HOR_RES_MAX/4)     //每列刷新所需次数，362*4像素
+/* 面板源极共 1032 列（1024 可视 + 8 哑列）。原厂每行送 1032 个像素码 =
+ * 258 字节（4 像素/字节），LCDC 层宽也是 258。可视 1024 像素占前 256 字节，
+ * 末尾 8 个哑像素补 2 字节 0。 */
+#define DISPLAY_LINE_CLOCKS   ((LCD_HOR_RES_MAX + 8) / 4)   /* 258 字节/行 */
 #define DISPLAY_ROWS   LCD_VER_RES_MAX
-#define DISPLAY_LINE_CLOCKS_ALIGNED  ((DISPLAY_LINE_CLOCKS + 7) & ~0x07) // align to 8 bytes, because converted double 32bit data each time in funcion epic_buf_to_wave_form_buffer
+#define DISPLAY_LINE_CLOCKS_ALIGNED  ((DISPLAY_LINE_CLOCKS + 7) & ~0x07) // 264：兼容 32bit 双写
 
 
 static LCDC_InitTypeDef lcdc_int_cfg =
@@ -395,6 +398,8 @@ L1_RET_CODE_SECT(epd_codes, static int prepare_epic_lut(uint8_t frame))
     hwp_epic->L0_CFG &= ~(1 << EPIC_L0_CFG_ALPHA_BLEND_Pos);
 
     uint32_t start_tick = HAL_DBG_DWT_GetCycles();
+    /* 水波纹逐条带切换 LUT：换表前必须等 EPIC 上一行转换完成 */
+    while (hwp_epic->STATUS != 0);
     epd_wave_table_fill_lut((uint32_t *)drv_get_epic_handle()->LTab[0], frame);
     lut_copy_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
     return 0;
@@ -616,6 +621,9 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
     else
     {
         epic_buf_to_wave_form_buffer((uint16_t *)epic_buf, (uint32_t *)p_lcdc_input, epic_buf_len);
+        /* 末尾 8 个哑像素（2 字节）固定不驱动，与原厂 1032 像素/行一致。 */
+        p_lcdc_input[DISPLAY_LINE_CLOCKS - 2] = 0;
+        p_lcdc_input[DISPLAY_LINE_CLOCKS - 1] = 0;
     }
 
     if(0 != line_type)
@@ -625,14 +633,7 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
         while (hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) {;}
         wait_lcd_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
 
-        /* 官方 = 1032 像素/行（1024 可视 + 8 哑列）。本驱动层宽 1024，
-         * 在 LE 前补 8 个 SDCLK，补足面板源驱动的 1032 位位移。 */
-        for (uint32_t i = 0; i < 8; i++)
-        {
-            hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk;
-            while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;}
-        }
-
+        /* 与原厂一致：每行 LCDC 送 1032 个像素码（258 字节），再加 LEL/pre 时钟。 */
         //LEL
         for(uint32_t i = 0; i < p_timing_config->LEL; i++)
         {
@@ -712,14 +713,7 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
         while (hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) {;}
         wait_lcd_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
 
-        /* 官方 = 1032 像素/行（1024 可视 + 8 哑列）。本驱动层宽 1024，
-         * 在 LE 前补 8 个 SDCLK，补足面板源驱动的 1032 位位移。 */
-        for (uint32_t i = 0; i < 8; i++)
-        {
-            hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk;
-            while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;}
-        }
-
+        /* 与原厂一致：每行 LCDC 送 1032 个像素码（258 字节），再加 LEL/pre 时钟。 */
         //LEL
         for(uint32_t i = 0; i < p_timing_config->LEL; i++)
         {
@@ -840,7 +834,17 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     }
     else
         want_wipe = 0;
-    /* 波形表在下面看过本帧内容之后再选：灰阶帧、隐形全刷、GC16 都必须走官方表。 */
+    if (want_reinforce && !want_wipe)
+    {
+        /* 原“反色伪旧态 + 局刷表”的隐形全刷对灰阶像素会算错灰度，而且单向脉冲
+         * 反复累积会让白底发灰。改为真实 old→new 的 GC16 全刷：会闪一下，但
+         * 灰阶/残影都能清干净。 */
+        mode = EPD_DRAW_MODE_FULL;
+        clean_now = 1;
+        want_reinforce = 0;
+        g_fast_streak = 0;
+    }
+    /* 波形表在下面看过本帧内容之后再选：灰阶帧、GC16 都必须走官方表。 */
     extern int epd_wave_gl16_once;
 
     lock_epic();
@@ -850,24 +854,23 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     lut_copy_ticks = 0;
     dirty_rows_skipped = 0;
     single_ticks = 0;
-    /* 常规刷新单遍；水波纹分两段运行完整 GC16 全刷波形。 */
-    uint32_t begin = 0, end = LCD_VER_RES_MAX;
-    const int passes = want_wipe ? 2 : 1;
-    if (want_wipe) rt_kprintf("[wipe] start dir=%d stages=%d\n", want_wipe, passes);
-    for (int pass = 0; pass < passes; pass++)
-    {
-        s_frame_has_gray = 0;
+    /* 常规刷新单遍；水波纹也是单遍扫描：整屏分成 20 个竖条带（物理行），
+     * 每条带按帧错开相位（右→左或左→右），在各自窗口内完整跑完 GC16 旧→新波形。
+     * 通过逐行选择 LUT 帧（local = global - stage*stagger）实现，总帧数只比单遍多 19 帧。 */
+    const int wipe_strips = 20;
+    const int wipe_stagger = 1;
+    uint32_t total_frames = 0;
+    if (want_wipe)
+        rt_kprintf("[wipe] start dir=%d strips=%d stagger=%d\n", want_wipe, wipe_strips,
+                   wipe_stagger);
+    s_frame_has_gray = 0;
         wave_trans_reset();
         if (want_wipe)
         {
-            /* 一条竖屏列对应一个物理栅极行；非当前段保持上次目标灰度。
-             * 每个像素只在一个阶段经历完整旧→新波形，不截断 LUT 脉冲。 */
-            epd_wipe_rows(LCD_VER_RES_MAX, (unsigned)pass, (unsigned)passes,
-                          want_wipe, &begin, &end);
-            memset(s_row_dirty, 0, sizeof(s_row_dirty));
+            /* 整屏每行都准备旧(高4位)→新(低4位)过渡；实际驱动由帧循环按条带相位决定。 */
+            memset(s_row_dirty, 1, sizeof(s_row_dirty));
             for (uint32_t row = 0; row < LCD_VER_RES_MAX; ++row)
             {
-                const int active = row >= begin && row < end;
                 const uint8_t *src = RGBCode + row * (LCD_HOR_RES_MAX / 2);
                 uint8_t *dst = mixed_framebuffer + row * LCD_HOR_RES_MAX;
                 for (uint32_t x = 0; x < LCD_HOR_RES_MAX; x += 4)
@@ -877,17 +880,13 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
                                         ((uint32_t)(b & 15) << 16) |
                                         ((uint32_t)(a >> 4) << 8) | (a & 15);
                     uint32_t *p = (uint32_t *)(dst + x);
-                    /* GC16 使用真实旧灰度；未到当前条带的像素保持原样。 */
-                    const uint32_t mixed = epd_wipe_transition(*p, nv, active);
+                    const uint32_t mixed = epd_wipe_transition(*p, nv, 1);
                     const uint32_t next = mixed & 0x0f0f0f0fu;
-                    if (active) s_row_dirty[row] = 1;
                     if (nib_has_gray(next)) ++s_frame_has_gray;
                     *p = mixed;
                     wave_trans_add_group(mixed);
                 }
             }
-            rt_kprintf("[wipe] stage=%d/%d dir=%d rows=%u..%u\n",
-                       pass + 1, passes, want_wipe, (unsigned)begin, (unsigned)end);
         }
         else
             CopyToMixedGrayBuffer(hlcdc, RGBCode, Xpos0, Ypos0, Xpos1, Ypos1);
@@ -947,16 +946,26 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
         frame_times = epd_wave_table_get_frames(temperature, mode);
         epd_wave_gl16_once = 0;
         rt_kprintf("EPD %s\n", clean_now ? "GC16 clean" :
-                   (want_reinforce ? "REINFORCE" : (fast_ok ? "FAST bw" : "GL16 diff")));
+                   (want_wipe ? "WIPE" :
+                    (want_reinforce ? "REINFORCE" : (fast_ok ? "FAST bw" : "GL16 diff"))));
         /* EPIC 用 DMA 从物理内存读混合帧缓冲，CPU 刚写的数据还在 D-Cache 里，
          * 必须先写回，否则会读到上一帧/部分旧数据（残影、竖条纹、双页码）。 */
         mpu_dcache_clean(&mixed_framebuffer[0], sizeof(mixed_framebuffer));
         LOG_I("Convert layer data take=%d(ms)\r\n", rt_tick_get() - start_tick);
         frame_begin = epd_wave_first_frame;
         frame_end = epd_wave_last_frame < frame_times ? epd_wave_last_frame : frame_times;
-        for (uint32_t frame = frame_begin; frame < frame_end; frame++)
+        total_frames = (uint32_t)(frame_end - frame_begin);
+        if (want_wipe && total_frames > 0)
         {
-        prepare_epic_lut(frame);
+            total_frames += (uint32_t)(wipe_strips - 1) * (uint32_t)wipe_stagger;
+            rt_kprintf("[wipe] range=%u..%u total=%u frames\n",
+                       (unsigned)frame_begin, (unsigned)frame_end, (unsigned)total_frames);
+        }
+        for (uint32_t fstep = 0; fstep < total_frames; fstep++)
+        {
+        const uint32_t frame = frame_begin + fstep;
+        if (!want_wipe)
+            prepare_epic_lut((uint8_t)frame);
 
 
         uint32_t fclk_half_period = 500 / p_timing_config->fclk_freq; //Half frame clock period in us
@@ -993,6 +1002,39 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
 
         if(0 == p_timing_config->SDMODE) EPD_OE_H_hs();
 
+        if (want_wipe)
+        {
+            /* 水波纹：每条竖带在自己的相位窗口 [stage*stagger+range) 内跑完整 GC16 波形，
+             * 窗口外送全零不驱动；转换前按该条带当前局部帧号切换 EPIC LUT。 */
+            int last_lut = -1;
+            for (line = 0; line < DISPLAY_ROWS; line++)
+            {
+                const int stage = (int)epd_wipe_row_stage(LCD_VER_RES_MAX, (uint32_t)line,
+                                                           (unsigned)wipe_strips, want_wipe);
+                const int local = (int)frame - stage * wipe_stagger;
+                const int active = local >= (int)frame_begin && local < (int)frame_end;
+                const uint16_t *epic_buf = NULL;
+                if (active)
+                {
+                    if (local != last_lut)
+                    {
+                        prepare_epic_lut((uint8_t)local);
+                        last_lut = local;
+                    }
+                    epic_buf = mixed_gray_to_epic_out(&mixed_framebuffer[line * line_bytes],
+                                                      LCD_HOR_RES_MAX);
+                    /* 水波纹逐行立即取用 EPIC 输出，必须等转换完成再打包，
+                     * 否则会读到上一行残留（条带残影）。 */
+                    while (hwp_epic->STATUS != 0);
+                }
+                else
+                    dirty_rows_skipped++;
+                uint32_t line_type = (line == 0) ? 0 : (line == DISPLAY_ROWS - 1) ? 2 : 1;
+                epd_load_and_send_pic(hlcdc, line_type, epic_buf, LCD_HOR_RES_MAX, !active);
+            }
+        }
+        else
+        {
         /* 零行缓冲：本帧波形对“未变化像素”输出 0（不驱动）时，没变化的栅极行直接送全零，
          * 跳过 EPIC 换算与位拼。电气上与全扫逐位一致；GC16 等会驱动未变化像素的波形自动回退全扫。 */
         int can_skip = 0;
@@ -1006,12 +1048,9 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
         uint16_t *next_line_epic_out = NULL;
         for (line = 0; line < DISPLAY_ROWS; line++)                 //共有DISPLAY_ROWS列数据
         {
-            /* GC16 对未变化像素也会驱动；分段时必须明确屏蔽非活动条带。 */
-            const int blank = (want_wipe && (line < begin || line >= end)) ||
-                              (can_skip && !s_row_dirty[line]);
+            const int blank = (can_skip && !s_row_dirty[line]);
             const int next_blank = line + 1 < DISPLAY_ROWS &&
-                ((want_wipe && (line + 1 < begin || line + 1 >= end)) ||
-                 (can_skip && !s_row_dirty[line + 1]));
+                (can_skip && !s_row_dirty[line + 1]);
             uint32_t line_type = (line == 0) ? 0 : (line == DISPLAY_ROWS - 1) ? 2 : 1;   //首行/中间行/末行
 
             cur_line_epic_out = next_line_epic_out;  //如果下一行已经转换过了，就复用它
@@ -1023,6 +1062,7 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
             if (blank) dirty_rows_skipped++;
 
             epd_load_and_send_pic(hlcdc, line_type, cur_line_epic_out, LCD_HOR_RES_MAX, blank); //传完一列数据后传下一列，一列数据有
+        }
         }
 
 
@@ -1038,7 +1078,6 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
             HAL_Delay_us(fclk_half_period);
         }
 
-    }
     }
     s_prev_frame_gray = (s_frame_has_gray > 0);
     unlock_epic();
@@ -1063,7 +1102,7 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
         rt_kprintf("[wipe] complete dir=%d elapsed=%u ms count=%u\n", want_wipe,
                    (unsigned)(rt_tick_get() - start_tick), (unsigned)g_wipe_completed);
     }
-    LOG_I("Total %d frames (range %d..%d of %d), take time=%dms wait_lcd=%d(us), lut_copy=%d(us), blank_lines=%d, single=%d(us)\r\n", frame_end - frame_begin, frame_begin, frame_end, frame_times,
+    LOG_I("Total %d frames (range %d..%d of %d), take time=%dms wait_lcd=%d(us), lut_copy=%d(us), blank_lines=%d, single=%d(us)\r\n", (int)total_frames, frame_begin, frame_end, frame_times,
           rt_tick_get() - start_tick, wait_lcd_ticks / 240,
           lut_copy_ticks / 240, (int)dirty_rows_skipped, (int)(single_ticks / 240));
 

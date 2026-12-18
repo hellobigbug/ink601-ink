@@ -22,8 +22,11 @@ private:
   bool m_init = false;
   int m_hit = -1;               /* 当前阅读位置对应的目录条目 */
   int m_expanded = -1;          /* 当前展开的卷（目录条目号） */
+  int m_pct = 0;                /* 百分比跳转滑块 */
   std::vector<int> m_visible;   /* 当前显示的条目号（卷 + 展开卷里的章） */
   void rebuild();
+  int currentTocIndex();
+  void jumpToc(int index);
 };
 
 class BookmarksPage : public UiPage

@@ -83,3 +83,6 @@ private:
   struct Impl;
   Impl *m_impl;
 };
+
+/* 最近阅读页提取的书摘（供书架继续阅读卡片） */
+const char *ui_book_excerpt_for(const char *path);

@@ -10,6 +10,7 @@
 #include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <dfs_posix.h>
 
@@ -17,6 +18,7 @@
 #include "boards/battery/Battery.h"
 #include "epub_screen.h"
 #include "page_reader.h"
+#include "reader_session.h"
 #include "page_reading_settings.h"
 #include "page_album.h"
 #include "overlay_quick.h"
@@ -30,16 +32,52 @@ extern void save_reading_progress(void);
 
 extern bool bluetooth_ui_enabled;
 extern volatile int g_bluetooth_connected;
+extern "C" int book_epub_metadata_cached(const char *path, char *title, size_t title_cap,
+                                         char *author, size_t author_cap);
 
 namespace
 {
+/* 打开书籍前先立即刷一页“正在打开”提示：EPD 扫描在后台进行，用户点下去
+ * 几十毫秒内就能看到反馈，不再对着旧页面干等几秒。 */
+void show_opening_hint(UiApp &app, const char *title)
+{
+  Renderer *r = app.renderer();
+  if (!r) return;
+  for (int i = 0; i < 200 && r->flush_pending(); ++i)
+  {
+    r->poll_rescan();
+    if (r->flush_pending()) rt_thread_mdelay(5);
+  }
+  r->set_margin_top(0);
+  r->set_margin_left(0);
+  r->set_margin_right(0);
+  r->set_margin_bottom(0);
+  Kk::set_bw(true);
+  r->clear_screen();
+  Kk::text_c(r, Kk::W / 2, 418, "正在打开", 38, true, Kk::INK);
+  if (title && title[0])
+  {
+    char shown[48];
+    size_t n = strlen(title);
+    if (n >= sizeof(shown)) n = sizeof(shown) - 1;
+    while (n > 0 && ((unsigned char)title[n] & 0xC0) == 0x80) --n;
+    memcpy(shown, title, n);
+    shown[n] = 0;
+    Kk::text_c(r, Kk::W / 2, 492, shown, Kk::PX_BODY, false, Kk::INK);
+  }
+  Kk::text_c(r, Kk::W / 2, 560, "请稍候…", Kk::PX_SMALL, false, Kk::SUBTLE);
+  ui_board_epd_request_partial();
+  r->flush_display();
+}
+
   // 底栏 / 书库
   const int ID_NAV_BASE = 1;        // 1..3
   const int ID_LIB_VIEW = 10;
   const int ID_LIB_RESCAN = 11;
   const int ID_HOME_CONTINUE = 13;
+  const int ID_ALL_TAG = 14;
   const int ID_LIB_ROW_BASE = 20;
-  const int ID_LIB_ROWS = 8;
+  const int ID_LIB_ROWS = 12;
 
   // 文件
   const int ID_FILES_BACK = 30;
@@ -61,6 +99,7 @@ namespace
   const int ID_SET_FULL = 123;
   const int ID_SET_PAN = 124;
   const int ID_SET_OFFICIAL = 125;
+  const int ID_SET_LIGHT = 126;
   const int ID_SET_COLD_MINUS = 140, ID_SET_COLD_PLUS = 141, ID_SET_COLD_BAR = 142;
   const int ID_SET_WARM_MINUS = 143, ID_SET_WARM_PLUS = 144, ID_SET_WARM_BAR = 145;
 
@@ -72,6 +111,7 @@ namespace
   const int ID_MG_CLEAR = 220;
   const int ID_MG_RESCAN = 221;
   const int ID_MG_PATH = 222;
+  const int ID_MG_DELETE = 223;
 
   const char *refresh_mode_text(void)
   {
@@ -112,12 +152,46 @@ namespace
 
   void draw_cover(Renderer *r, int index, const EpubListItem &it, int x, int y, int w, int h)
   {
-    int ox, oy, ow, oh;
     ui_cover_prefetch(index);
-    if (!ui_cover_blit_fit_cached(r, index, x, y, w, h, &ox, &oy, &ow, &oh))
+    if (!ui_cover_blit_cover_cached(r, index, x, y, w, h))
+      ui_cover_draw_generated(r, x, y, w, h, book_title(it), it.path);
+    ui_cover_round_corners(r, x, y, w, h, 5, Kk::G_CARD);
+  }
+
+  void draw_title_fit_c(Renderer *r, int cx, int y, int max_w, const char *title, int px,
+                        bool bold, uint8_t color)
+  {
+    if (Kk::text_width(r, title, px, bold) <= max_w)
     {
-      draw_cover_initial(r, x, y, w, h, r->get_line_height(), book_title(it));
+      Kk::text_c(r, cx, y, title, px, bold, color);
+      return;
     }
+    char buf[96];
+    int n = 0;
+    while (title[n] && n < (int)sizeof(buf) - 4)
+    {
+      unsigned char c = (unsigned char)title[n];
+      int len = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+      memcpy(buf + n, title + n, len);
+      n += len;
+      buf[n] = 0;
+      if (Kk::text_width(r, buf, px, bold) + Kk::text_width(r, "…", px, bold) > max_w) { n -= len; break; }
+    }
+    buf[n] = 0;
+    strncat(buf, "…", sizeof(buf) - strlen(buf) - 1);
+    Kk::text_c(r, cx, y, buf, px, bold, color);
+  }
+
+  void draw_cover_tag(Renderer *r, int x, int y, int w, int h, int pct)
+  {
+    char buf[12];
+    rt_snprintf(buf, sizeof(buf), "%d%%", pct);
+    const int tw = Kk::text_width(r, buf, 20, true) + 12;
+    const int th = 30;
+    const int tx = x + w - 6 - tw, ty = y + h - 6 - th;
+    Kk::fill(r, tx, ty, tw, th, 4, Kk::PAPER);
+    ui_round_stroke(r, tx, ty, tw, th, 4, 1, 136);
+    Kk::text_c(r, tx + tw / 2, ty + 4, buf, 20, true, Kk::INK);
   }
 
   // ---------------------------------------------------------------------------
@@ -139,16 +213,17 @@ namespace
    * 不再画整圈黑描边，行首用无底板细线图标，靠留白 + 发丝分隔线分组。 */
   void draw_group(Renderer *r, int y, const Row *rows, int n, bool icons = true)
   {
+    (void)icons;
     const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
-    const int rh = icons ? Kk::ROW_H : Kk::ROW_H_PLAIN;
+    const int rh = 84;
+    Kk::panel(r, M, y, CW, rh * n, 8, Kk::G_CARD);
     for (int i = 0; i < n; i++)
     {
       const Row &row = rows[i];
       const int ry = y + i * rh;
       const int cy = ry + rh / 2;
-      const int lx = M + (icons ? 60 : 20);
-      if (icons) Kk::icon(r, row.ic, M + 28, cy, 28, Kk::INK);
-      int right = M + CW - 24;
+      const int lx = M + 40;
+      int right = M + CW - 40;
       if (row.toggle)
       {
         Kk::toggle(r, right, cy, row.on);
@@ -158,20 +233,19 @@ namespace
       {
         if (row.chevron)
         {
-          Kk::icon(r, Kk::IC_CHEVRON_R, M + CW - 24, cy, 22, Kk::INK);
+          Kk::icon(r, Kk::IC_CHEVRON_R, M + CW - 38, cy, 22, Kk::INK);
           right -= 30;
         }
         if (row.value && row.value[0])
         {
-          Kk::text_r(r, right, cy - Kk::T_CALLOUT / 2, row.value, Kk::T_CALLOUT, false, Kk::INK);
-          right -= Kk::text_width(r, row.value, Kk::T_CALLOUT) + 16;
+          Kk::text_r(r, right, cy - 9, row.value, 22, false, Kk::G_MUTE);
+          right -= Kk::text_width(r, row.value, 18) + 16;
         }
       }
-      Kk::text_fit(r, lx, cy - Kk::T_BODY / 2, right - lx, row.label, Kk::T_BODY, false, Kk::INK);
-      if (i < n - 1) Kk::separator(r, M, ry + rh - 2, CW, icons ? 60 : 20);
+      Kk::text_fit(r, lx, cy - 12, right - lx, row.label, 22, true, Kk::INK);
+      if (i < n - 1) Kk::rule_full(r, M, ry + rh - 1, CW, Kk::G_RULE);
       if (row.id) g_ui_controls.add(M, ry, CW, rh, row.id, UI_CTL_TAP);
     }
-    r->fill_rect(M, y + rh * n - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
   }
 
   // 分组之间的固定节奏
@@ -184,24 +258,35 @@ namespace
 
   void root_rule(Renderer *r, int y, int inset = 0)
   {
-    /* 降低分隔线视觉权重；黑白快速刷新时保持 2px 清晰分隔线。 */
-    const uint8_t color = Kk::is_bw() ? Kk::INK : 187;
-    r->fill_rect(ROOT_M + inset, y, ROOT_W - inset, Kk::HAIR, color);
+    Kk::rule_full(r, ROOT_M + inset, y, ROOT_W - inset, Kk::G_RULE);
   }
 
   void root_title(Renderer *r, const char *title)
   {
-    Kk::text(r, ROOT_M, 56, title, Kk::T_LARGETITLE, true, Kk::INK);
-    r->fill_rect(ROOT_M, 122, ROOT_W, 2, Kk::INK);
+    Kk::text(r, ROOT_M, 56, title, 44, true, Kk::INK);
+  }
+
+  void root_dots(Renderer *r)
+  {
+    /* 页眉右侧点阵装饰 */
+    for (int j = 0; j < 3; j++)
+      for (int i = 0; i < 6; i++)
+        r->fill_rect(602 + i * 16, 48 + j * 16, 1, 1, Kk::G_TRACK);
+    for (int j = 0; j < 3; j++)
+      for (int i = 0; i < 6; i++)
+      {
+        if ((i * 3 + j * 2) % 7 == 0)
+          r->fill_circle(602 + i * 16, 48 + j * 16, 2, Kk::G_RULE);
+        else if ((i + j) % 2 == 0)
+          r->fill_circle(602 + i * 16, 48 + j * 16, 1, Kk::G_RULE);
+      }
+    r->fill_rect(710, 54, 7, 2, Kk::G_RULE);
+    r->fill_rect(712, 52, 2, 7, Kk::G_RULE);
   }
 
   void root_progress(Renderer *r, int x, int y, int w, int pct)
   {
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    r->fill_rect(x, y, w, Kk::HAIR, Kk::INK);
-    const int filled = w * pct / 100;
-    if (filled > 0) r->fill_rect(x, y - 1, filled, 4, Kk::INK);
+    Kk::progress_bar(r, x, y, w, pct, 16);
   }
 }
 // ===========================================================================
@@ -226,84 +311,78 @@ private:
 void ShelfManagePage::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
-  renderer->set_margin_top(0);
-  renderer->set_margin_left(0);
-  renderer->set_margin_right(0);
-  renderer->set_margin_bottom(0);
-  renderer->clear_screen();
+  Renderer *r = renderer;
+  r->set_margin_top(0);
+  r->set_margin_left(0);
+  r->set_margin_right(0);
+  r->set_margin_bottom(0);
+  r->clear_screen();
   ui_gray_begin();
-  const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
   m_count = epub_list_state.num_epubs;
   if (m_count > 64) m_count = 64;
 
-  Kk::nav_bar(renderer, "管理书库", ID_MG_BACK);
+  Kk::nav_bar(r, "管理书库", ID_MG_BACK);
   const int pages = (m_count + ID_MG_ROWS - 1) / ID_MG_ROWS;
   if (m_page >= pages) m_page = pages - 1;
   if (m_page < 0) m_page = 0;
-
   bool all = m_count > 0;
   for (int i = 0; i < m_count; i++) if (!m_sel[i]) all = false;
-  Kk::text_r(renderer, Kk::W - M, (Kk::NAV_H - Kk::T_BODY) / 2, all ? "取消全选" : "全选",
-             Kk::T_BODY, false, Kk::INK);
-  g_ui_controls.add(Kk::W - M - 150, 0, 150, Kk::NAV_H, ID_MG_SELECT_ALL, UI_CTL_TAP);
+  Kk::text_r(r, 702, 60, all ? "取消全选" : "全选", 20, true, Kk::INK);
+  g_ui_controls.add(Kk::W - 190, 40, 160, 56, ID_MG_SELECT_ALL, UI_CTL_TAP);
 
   /* 扫描目录 */
-  {
-    const int py = Kk::NAV_H + 16;
-    Row row = {Kk::IC_FILES, "扫描目录", ui_settings().shelf_path, false, false, true, ID_MG_PATH};
-    draw_group(renderer, py, &row, 1);
-  }
+  Kk::panel(r, 32, 128, 694, 84, 8, Kk::G_CARD);
+  Kk::text(r, 72, 156, "扫描目录", 22, true, Kk::INK);
+  Kk::text_r(r, 658, 160, ui_settings().shelf_path, 22, false, Kk::G_MUTE);
+  Kk::icon(r, Kk::IC_CHEVRON_R, 688, 170, 22, Kk::INK);
+  g_ui_controls.add(32, 128, 694, 84, ID_MG_PATH, UI_CTL_TAP);
 
   if (m_count == 0)
   {
-    Kk::text_c(renderer, Kk::W / 2, 300, "书库是空的", Kk::T_TITLE2, true, Kk::INK);
-    Kk::text_c(renderer, Kk::W / 2, 346, "把 EPUB 放到存储卡后重新扫描", Kk::T_FOOTNOTE, false,
-               Kk::INK);
+    Kk::text_c(r, Kk::W / 2, 340, "书库是空的", 28, true, Kk::INK);
+    Kk::text_c(r, Kk::W / 2, 390, "把 EPUB 放到存储卡后重新扫描", 20, false, Kk::G_MUTE);
   }
 
-  const int LY = Kk::NAV_H + 16 + Kk::ROW_H + GROUP_TAIL_GAP;
-  const int rh = Kk::ROW_H_PLAIN;
+  const int LY = 244, rh = 86;
   const int shown = m_count - m_page * ID_MG_ROWS;
-  const int n = shown < ID_MG_ROWS ? (shown < 0 ? 0 : shown) : ID_MG_ROWS;
+  const int n = shown < 0 ? 0 : (shown < ID_MG_ROWS ? shown : ID_MG_ROWS);
   if (n > 0)
   {
+    Kk::panel(r, 32, LY, 694, rh * n, 8, Kk::G_CARD);
     for (int i = 0; i < n; i++)
     {
       const int idx = m_page * ID_MG_ROWS + i;
+      if (idx >= m_count) break;
       const EpubListItem &it = epub_list_state.epub_list[idx];
-      const int ry = LY + i * rh;
-      const int cy = ry + rh / 2;
-      const int ccx = M + 28;
+      const int ry = LY + i * rh, cy = ry + rh / 2;
       if (m_sel[idx])
       {
-        renderer->fill_circle(ccx, cy, 14, Kk::INK);
-        Kk::icon(renderer, Kk::IC_CHECK, ccx, cy, 16, Kk::PAPER);
+        Kk::fill(r, 52, cy - 14, 28, 28, 8, Kk::G_ACCENT);
+        Kk::icon(r, Kk::IC_CHECK, 66, cy, 16, Kk::PAPER);
       }
       else
       {
-        renderer->fill_circle(ccx, cy, 14, Kk::PAPER);
-        ui_round_stroke(renderer, ccx - 14, cy - 14, 28, 28, 14, Kk::HAIR, Kk::INK);
+        Kk::fill(r, 52, cy - 14, 28, 28, 8, Kk::PAPER);
+        ui_round_stroke(r, 52, cy - 14, 28, 28, 8, 2, Kk::INK);
       }
-      Kk::text_fit(renderer, M + 64, ry + 8, CW - 64 - 20, it.title, Kk::T_BODY, false,
-                   Kk::INK);
+      Kk::text_fit(r, 96, cy - 22, 560, it.title, 22, true, Kk::INK);
       char sub[48];
       rt_snprintf(sub, sizeof(sub), "第 %d 章 · 已读 %d%%", it.current_section + 1, book_pct(it));
-      Kk::text(renderer, M + 64, ry + 36, sub, Kk::T_FOOTNOTE, false, Kk::INK);
-      if (i < n - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 64);
-      g_ui_controls.add(M, ry, CW, rh, ID_MG_ROW_BASE + i, UI_CTL_TAP);
+      Kk::text(r, 96, cy + 6, sub, 20, false, Kk::G_SUB);
+      if (i < n - 1) Kk::rule_full(r, 32, ry + rh - 1, 694, Kk::G_RULE);
+      g_ui_controls.add(32, ry, 694, rh, ID_MG_ROW_BASE + i, UI_CTL_TAP);
     }
-    renderer->fill_rect(M, LY + rh * n - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
   }
-  Kk::page_dots(renderer, LY + rh * n + 20, pages, m_page, 0);
+  if (pages > 1) Kk::page_dots(r, 794, pages, m_page, 0);
 
-  /* 底部操作 */
-  const int BH = 60;
-  const int BY = Kk::CONTENT_BOTTOM - BH;
-  const int bw = (CW - Kk::SP_3) / 2;
-  Kk::button(renderer, M, BY, bw, BH, "清理进度", false);
-  Kk::button(renderer, M + bw + Kk::SP_3, BY, bw, BH, "重新扫描", true);
-  g_ui_controls.add(M, BY, bw, BH, ID_MG_CLEAR, UI_CTL_TAP);
-  g_ui_controls.add(M + bw + Kk::SP_3, BY, bw, BH, ID_MG_RESCAN, UI_CTL_TAP);
+  /* 底部操作：清理进度 / 删除所选 / 重新扫描 */
+  const int BH = 64, BY = 892;
+  Kk::button(r, 32, BY, 220, BH, "清理进度", false);
+  Kk::button(r, 269, BY, 220, BH, "删除所选", true);
+  Kk::button(r, 506, BY, 220, BH, "重新扫描", false);
+  g_ui_controls.add(32, BY, 220, BH, ID_MG_CLEAR, UI_CTL_TAP);
+  g_ui_controls.add(269, BY, 220, BH, ID_MG_DELETE, UI_CTL_TAP);
+  g_ui_controls.add(506, BY, 220, BH, ID_MG_RESCAN, UI_CTL_TAP);
   ui_gray_end();
 }
 
@@ -345,6 +424,26 @@ UiEventResult ShelfManagePage::onControl(UiApp &app, int id, UiGesture gesture, 
     }
     save_reading_progress();
     app.markDirty();
+    return UiEventResult::HANDLED;
+  }
+  if (id == ID_MG_DELETE)
+  {
+    bool any = false;
+    for (int i = m_count - 1; i >= 0; i--)
+    {
+      if (!m_sel[i]) continue;
+      EpubListItem &it = epub_list_state.epub_list[i];
+      if (it.path[0]) unlink(it.path);
+      m_sel[i] = false;
+      any = true;
+    }
+    if (any)
+    {
+      ui_covers_invalidate();
+      shelf_scan_start();
+      app.requestReinforce();
+      app.markDirty();
+    }
     return UiEventResult::HANDLED;
   }
   if (id == ID_MG_PATH)
@@ -482,6 +581,21 @@ bool shelf_index_load()
       it.path[MAX_PATH_SIZE - 1] = 0;
       strncpy(it.title, tab + 1, MAX_TITLE_SIZE - 1);
       it.title[MAX_TITLE_SIZE - 1] = 0;
+      /* 有 EPUB 元数据缓存时用书内书名覆盖索引里的文件名标题。 */
+      {
+        const char *ext = strrchr(it.path, '.');
+        if (ext && !strcasecmp(ext, ".epub"))
+        {
+          char meta_title[MAX_TITLE_SIZE] = {0};
+          char author[64];
+          if (book_epub_metadata_cached(it.path, meta_title, sizeof(meta_title),
+                                        author, sizeof(author)) == 0 && meta_title[0])
+          {
+            strncpy(it.title, meta_title, MAX_TITLE_SIZE - 1);
+            it.title[MAX_TITLE_SIZE - 1] = 0;
+          }
+        }
+      }
       it.current_section = 0;
       it.current_page = 0;
       it.pages_in_current_section = 0;
@@ -572,8 +686,29 @@ public:
     m_page = 0;
   }
 
-  /* 保持每页四本，让真实封面有与设计稿接近的尺寸。 */
-  int perPage() const { return 4; }
+  /* 首页带“继续阅读”卡片：网格放 4×2 = 8 本；后续“全部图书”整页放 4×3 = 12 本。
+   * 列表模式每行信息多，仍保持首页 4 行、后续页 8 行。 */
+  bool hasLast() const { int last = g_last_read_index; return last >= 0 && last < bookCount(); }
+  int firstPer() const
+  {
+    const bool list_view = ui_settings().shelf_list != 0;
+    if (list_view) return 7;
+    return hasLast() ? 8 : 12;
+  }
+  int pageStep() const { return ui_settings().shelf_list != 0 ? 7 : 12; }
+  int perOnPage(int p) const { return p <= 0 ? firstPer() : pageStep(); }
+  int pageStart(int p) const
+  {
+    const int first = firstPer(), step = pageStep();
+    return p <= 0 ? 0 : first + (p - 1) * step;
+  }
+  int pageCount() const
+  {
+    const int count = bookCount();
+    const int first = firstPer(), step = pageStep();
+    if (count <= first) return 1;
+    return 1 + (count - first + step - 1) / step;
+  }
 
   void draw(UiApp &app, Renderer *renderer)
   {
@@ -584,132 +719,191 @@ public:
     renderer->set_margin_left(0);
     renderer->set_margin_right(0);
     renderer->set_margin_bottom(0);
+    Renderer *r = renderer;
     const int W = Kk::W, M = Kk::MARGIN, CW = Kk::CONTENT_W;
     const int count = bookCount();
     const bool list_view = ui_settings().shelf_list != 0;
 
-    root_title(renderer, "书库");
-    const int bcx = W - ROOT_M - 20, bcy = Kk::LARGETITLE_Y + 20;
-    Kk::icon_button(renderer, bcx - 60, bcy, 56, list_view ? Kk::IC_GRID : Kk::IC_LIST, 26, false);
-    g_ui_controls.add(bcx - 88, bcy - 28, 56, 56, ID_LIB_VIEW, UI_CTL_TAP);
-    Kk::icon_button(renderer, bcx, bcy, 56, Kk::IC_REFRESH, 26, false);
-    g_ui_controls.add(bcx - 28, bcy - 28, 56, 56, ID_LIB_RESCAN, UI_CTL_TAP);
-
     if (count == 0)
     {
+      root_title(r, "书库");
+      root_dots(r);
       if (s_scan_phase == 1)
       {
-        Kk::icon(renderer, Kk::IC_SHELF, W / 2, 280, 80, Kk::INK);
-        Kk::text_c(renderer, W / 2, 366, "正在扫描书籍", Kk::T_TITLE2, true, Kk::INK);
-        Kk::text_c(renderer, W / 2, 412, "存储卡较慢时需要多等一会儿", Kk::T_FOOTNOTE, false,
-                   Kk::INK);
+        Kk::text_c(r, W / 2, 380, "正在扫描书籍", 28, true, Kk::INK);
+        Kk::text_c(r, W / 2, 430, "存储卡较慢时需要多等一会儿", 20, false, Kk::G_MUTE);
       }
       else
       {
-        Kk::icon(renderer, Kk::IC_SHELF, W / 2, 280, 80, Kk::INK);
-        Kk::text_c(renderer, W / 2, 366, "书库是空的", Kk::T_TITLE2, true, Kk::INK);
-        Kk::text_c(renderer, W / 2, 412, "把 EPUB 放到存储卡的书籍目录，然后扫描", Kk::T_FOOTNOTE,
-                   false, Kk::INK);
-        const int bw = 320, bx = (W - bw) / 2;
-        Kk::button(renderer, bx, 468, bw, 60, "扫描存储卡", true);
-        g_ui_controls.add(bx, 468, bw, 60, ID_LIB_RESCAN, UI_CTL_TAP);
+        Kk::text_c(r, W / 2, 380, "书库是空的", 28, true, Kk::INK);
+        Kk::text_c(r, W / 2, 430, "把 EPUB 放到存储卡的书籍目录，然后扫描", 20, false, Kk::G_MUTE);
+        Kk::button(r, (W - 320) / 2, 500, 320, 64, "扫描存储卡", true);
+        g_ui_controls.add((W - 320) / 2, 500, 320, 64, ID_LIB_RESCAN, UI_CTL_TAP);
       }
       ui_gray_end();
       return;
     }
 
-    const int per = perPage();
-    int pages = (count + per - 1) / per;
+    int pages = pageCount();
     if (pages < 1) pages = 1;
     if (m_page >= pages) m_page = pages - 1;
     if (m_page < 0) m_page = 0;
-
     int last = g_last_read_index;
     const bool has_last = (last >= 0 && last < count);
-    /* 为封面留下更充裕的高度，继续阅读只在书库第一页显示；翻页查看全部书。 */
-    const bool show_last = has_last && m_page == 0;
-    int section_y = 150;
+    const int start = pageStart(m_page);
 
-    if (show_last)
-    {
-      const EpubListItem &it = epub_list_state.epub_list[last];
-      Kk::text(renderer, ROOT_M, 138, "继续阅读", Kk::T_FOOTNOTE, false, Kk::INK);
-      Kk::text_r(renderer, Kk::W - ROOT_M, 138, "点击继续  →", Kk::T_FOOTNOTE, false, Kk::INK);
-      draw_cover(renderer, last, it, ROOT_M, 168, 138, 196);
-      const int tx = 194, tw = Kk::W - ROOT_M - tx;
-      Kk::text_fit(renderer, tx, 180, tw, book_title(it), Kk::T_TITLE1, true, Kk::INK);
-      char chapter[64];
-      if (it.pages_in_current_section > 0)
-        rt_snprintf(chapter, sizeof(chapter), "第 %d 章 · 第 %d 页",
-                    it.current_section + 1, it.current_page + 1);
-      else
-        rt_snprintf(chapter, sizeof(chapter), "第 %d 章", it.current_section + 1);
-      Kk::text(renderer, tx, 230, chapter, Kk::T_SUBHEAD, false, Kk::INK);
-      Kk::text(renderer, tx, 296, "阅读进度", Kk::T_SUBHEAD, false, Kk::INK);
-      char pb[16];
-      rt_snprintf(pb, sizeof(pb), "%d%%", book_pct(it));
-      Kk::text_r(renderer, Kk::W - ROOT_M, 296, pb, Kk::T_SUBHEAD, true, Kk::INK);
-      root_progress(renderer, tx, 330, tw, book_pct(it));
-      g_ui_controls.add(M, 126, CW, 248, ID_HOME_CONTINUE, UI_CTL_TAP);
-      section_y = 394;
-    }
-
-    Kk::text(renderer, ROOT_M, section_y, "全部图书", Kk::T_TITLE3, true, Kk::INK);
-    char pg[24];
-    rt_snprintf(pg, sizeof(pg), "%d / %d", m_page + 1, pages);
-    Kk::text_r(renderer, Kk::W - ROOT_M, section_y + 4, pg, Kk::T_FOOTNOTE, false, Kk::INK);
-    root_rule(renderer, section_y + 34);
-    const int gy = section_y + 48;
-    const int start = m_page * per;
     if (list_view)
     {
-      const int rh = (862 - gy) / per;
+      root_title(r, "书库");
+      root_dots(r);
+      const int rh = 108;
+      Kk::panel(r, M, 144, CW, rh * 7, 8, Kk::G_CARD);
+      const int per = perOnPage(m_page);
       for (int i = 0; i < per; i++)
       {
         const int index = start + i;
         if (index >= count) break;
+        const int ry = 144 + i * rh;
         const EpubListItem &it = epub_list_state.epub_list[index];
-        const int ry = gy + i * rh;
-        const int ch = rh - 16 < 112 ? rh - 16 : 112;
-        draw_cover(renderer, index, it, ROOT_M, ry + 8, ch * 2 / 3, ch);
-        const int tx = ROOT_M + ch * 2 / 3 + 20;
-        Kk::text_fit(renderer, tx, ry + 18, Kk::W - ROOT_M - tx, book_title(it),
-                     Kk::T_BODY, true, Kk::INK);
-        char sub[48];
+        draw_cover(r, index, it, 56, ry + 15, 56, 78);
+        Kk::text_fit(r, 130, ry + 26, 460, book_title(it), 22, true, Kk::INK);
+        char sub[64];
         rt_snprintf(sub, sizeof(sub), "第 %d 章 · 已读 %d%%", it.current_section + 1, book_pct(it));
-        Kk::text(renderer, tx, ry + 52, sub, Kk::T_FOOTNOTE, false, Kk::INK);
-        if (i + 1 < per && index + 1 < count) root_rule(renderer, ry + rh - 1);
+        Kk::text(r, 130, ry + 58, sub, 20, false, Kk::G_MUTE);
+        char pb[16];
+        rt_snprintf(pb, sizeof(pb), "%d%%", book_pct(it));
+        Kk::text_r(r, 702, ry + 42, pb, 24, true, Kk::INK);
+        if (i < per - 1 && index + 1 < count)
+          Kk::rule_full(r, M, ry + rh - 1, CW, Kk::G_RULE);
         g_ui_controls.add(M, ry, CW, rh, ID_LIB_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
       }
+      for (int i = 0; i < count; i++) ui_cover_prefetch(i);
+      ui_gray_end();
+      return;
+    }
+
+    const int COLS = 4;
+    const int cw = 125, ch = 175, side = 26;
+    const int gap = (CW - 2 * side - 4 * cw) / 3;
+    const int centers[4] = {M + side + cw / 2, M + side + cw / 2 + (cw + gap),
+                            M + side + cw / 2 + (cw + gap) * 2,
+                            M + side + cw / 2 + (cw + gap) * 3};
+
+    if (m_page == 0 && has_last)
+    {
+      root_title(r, "书库");
+      root_dots(r);
+      Kk::panel(r, M, 144, CW, 508, 8, Kk::G_CARD);
+      const int ys[2] = {180, 426};
+      for (int i = 0; i < 8; i++)
+      {
+        const int index = start + i;
+        if (index >= count) break;
+        const int row = i / COLS, col = i % COLS;
+        const int cx = centers[col], by = ys[row];
+        const EpubListItem &it = epub_list_state.epub_list[index];
+        draw_cover(r, index, it, cx - cw / 2, by, cw, ch);
+        draw_cover_tag(r, cx - cw / 2, by, cw, ch, book_pct(it));
+        draw_title_fit_c(r, cx, by + ch + 14, 158, book_title(it), 20, true, Kk::INK);
+        g_ui_controls.add(cx - cw / 2 - 4, by, cw + 8, ch + 32,
+                          ID_LIB_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
+      }
+      /* 全部书籍：与书架面板同底色，靠右贴书架边缘 */
+      Kk::trapezoid(r, 628, 74, 144, 83, 98, 8, Kk::G_CARD);
+      Kk::text_c(r, 628, 95, "全部书籍", 23, true, Kk::INK);
+      g_ui_controls.add(530, 70, 196, 74, ID_ALL_TAG, UI_CTL_TAP);
+
+      /* 继续阅读卡片：参考稿布局，左文右封面，封面左缘自然过渡到浅色底，无点阵 */
+      const EpubListItem &it = epub_list_state.epub_list[last];
+      const int CY = 689, CH = 210;
+      Kk::fill(r, M, CY, CW, CH, 16, Kk::G_CARD);
+      const int cov_w = 190, cov_x = M + CW - cov_w;
+      ui_cover_prefetch(last);
+      if (!ui_cover_blit_cover_cached(r, last, cov_x, CY, cov_w, CH))
+        ui_cover_draw_generated(r, cov_x, CY, cov_w, CH, book_title(it), it.path);
+      ui_cover_round_corners(r, cov_x, CY, cov_w, CH, 5, Kk::G_CARD);
+      /* 去掉封面外扩描边 */
+      r->fill_rect(cov_x - 2, CY - 2, cov_w + 4, 2, Kk::G_CARD);
+      r->fill_rect(cov_x - 2, CY + CH, cov_w + 4, 2, 255);
+      r->fill_rect(cov_x - 2, CY, 2, CH, Kk::G_CARD);
+      r->fill_rect(cov_x + cov_w, CY, 2, CH, 255);
+      /* 左侧渐隐到卡片底色（棋盘抖动） */
+      const int fade_w = 112;
+      for (int dy = 0; dy < CH; dy += 2)
+      {
+        for (int dx = 0; dx < fade_w; dx += 2)
+        {
+          const float t = (float)dx / (float)fade_w;
+          const float dens = (1.0f - t) * (1.0f - t);
+          const int pat = ((dx >> 1) + (dy >> 1)) & 3;
+          if (pat < (int)(dens * 4.0f))
+            r->fill_rect(cov_x + dx, CY + dy, 2, 2, Kk::G_CARD);
+        }
+      }
+      /* 右侧两角按卡片圆角遮白 */
+      for (int i = 0; i < 16; i++)
+      {
+        const int d = 16 - i;
+        int ext = (int)sqrtf((float)(256 - d * d));
+        int inset = 16 - ext;
+        if (inset > 0)
+        {
+          r->fill_rect(M + CW - inset, CY + i, inset, 1, 255);
+          r->fill_rect(M + CW - inset, CY + CH - 1 - i, inset, 1, 255);
+        }
+      }
+      /* 左侧文字：小标 / 书名 / 章节（上）/ 书摘（下）/ 进度 */
+      Kk::text(r, 64, 706, "继续阅读", 20, true, Kk::G_MUTE);
+      Kk::text_fit(r, 64, 732, cov_x - 64 - 80, book_title(it), 32, true, Kk::INK);
+      char chp[32];
+      if (it.pages_in_current_section > 0)
+        rt_snprintf(chp, sizeof(chp), "第 %d 章 · 第 %d 页", it.current_section + 1, it.current_page + 1);
+      else
+        rt_snprintf(chp, sizeof(chp), "第 %d 章", it.current_section + 1);
+      char pb[16];
+      rt_snprintf(pb, sizeof(pb), "%d%%", book_pct(it));
+      Kk::text(r, 64, 776, chp, 22, true, Kk::INK);
+      Kk::text(r, 64 + Kk::text_width(r, chp, 22, true) + 16, 776, pb, 22, true, Kk::INK);
+      const char *ex = ui_book_excerpt_for(it.path);
+      if (!ex || !ex[0]) ex = "继续上次的阅读，回到故事里。";
+      int starts[4], lens[4];
+      char line[200];
+      int nlines = Kk::wrap_lines(r, ex, cov_x - 64 - 96, 22, false, starts, 2, lens);
+      for (int q = 0; q < nlines; q++)
+      {
+        int len = lens[q];
+        if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
+        memcpy(line, ex + starts[q], len);
+        line[len] = 0;
+        Kk::text(r, 64, 806 + q * 28, line, 22, false, Kk::G_MUTE);
+      }
+      g_ui_controls.add(M, CY, CW, CH, ID_HOME_CONTINUE, UI_CTL_TAP);
     }
     else
     {
-      const int COLS = 4, gap = 16;
-      const int cell = (ROOT_W - gap * (COLS - 1)) / COLS;
-      const int ch = 218;
-      const int cover_w = 154;
+      /* 全部书籍 / 书架页 */
+      root_title(r, "书架");
+      char hint[48];
+      rt_snprintf(hint, sizeof(hint), "上下滑动翻页 · %d / %d", m_page + 1, pages);
+      Kk::text_r(r, W - M, 64, hint, 20, false, Kk::G_SUB);
+      Kk::panel(r, M, 144, CW, 762, 8, Kk::G_CARD);
+      const int ys[3] = {176, 416, 656};
+      const int per = perOnPage(m_page);
       for (int i = 0; i < per; i++)
       {
         const int index = start + i;
         if (index >= count) break;
+        const int row = i / COLS, col = i % COLS;
+        const int cx = centers[col], by = ys[row];
         const EpubListItem &it = epub_list_state.epub_list[index];
-        const int bx = ROOT_M + (i % COLS) * (cell + gap);
-        const int by = gy;
-        draw_cover(renderer, index, it, bx, by, cover_w, ch);
-        Kk::text_fit(renderer, bx, by + ch + 12, cell, book_title(it), Kk::T_SUBHEAD, true, Kk::INK);
-        char progress[32];
-        rt_snprintf(progress, sizeof(progress), "已读 %d%%", book_pct(it));
-        Kk::text(renderer, bx, by + ch + 42, progress, Kk::T_FOOTNOTE, false, Kk::INK);
-        const int hit_x = i % COLS == 0 ? M : bx;
-        const int hit_end = i % COLS == COLS - 1 ? Kk::W - M : bx + cell + gap;
-        g_ui_controls.add(hit_x, by, hit_end - hit_x, ch + 72,
+        draw_cover(r, index, it, cx - cw / 2, by, cw, ch);
+        draw_cover_tag(r, cx - cw / 2, by, cw, ch, book_pct(it));
+        draw_title_fit_c(r, cx, by + ch + 14, 158, book_title(it), 20, true, Kk::INK);
+        g_ui_controls.add(cx - cw / 2 - 4, by, cw + 8, ch + 32,
                           ID_LIB_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
       }
     }
-    /* 留白区提供手势提示，无需在底部再叠加第二条长线。 */
-    Kk::text(renderer, ROOT_M, 877, "长按书籍管理", Kk::T_FOOTNOTE, false, Kk::INK);
-    if (pages > 1)
-      Kk::text_r(renderer, Kk::W - ROOT_M, 877, "上下滑动翻页", Kk::T_FOOTNOTE, false, Kk::INK);
+    for (int i = 0; i < count; i++) ui_cover_prefetch(i);
     ui_gray_end();
   }
 
@@ -735,19 +929,29 @@ public:
       }
       return UiEventResult::HANDLED;
     }
+    if (id == ID_ALL_TAG)
+    {
+      if (m_page + 1 < pageCount())
+      {
+        m_page++;
+        app.requestReinforce();
+      }
+      return UiEventResult::HANDLED;
+    }
     if (id == ID_HOME_CONTINUE)
     {
       int last = g_last_read_index;
       if (last >= 0 && last < count)
       {
         epub_list_state.selected_item = last;
+        show_opening_hint(app, book_title(epub_list_state.epub_list[last]));
         app.push(new PageReader(last));
       }
       return UiEventResult::HANDLED;
     }
     if (id >= ID_LIB_ROW_BASE && id < ID_LIB_ROW_BASE + ID_LIB_ROWS)
     {
-      int index = m_page * perPage() + (id - ID_LIB_ROW_BASE);
+      int index = pageStart(m_page) + (id - ID_LIB_ROW_BASE);
       if (index >= 0 && index < count)
       {
         if (gesture == UiGesture::LONG)
@@ -756,6 +960,7 @@ public:
           return UiEventResult::HANDLED;
         }
         epub_list_state.selected_item = index;
+        show_opening_hint(app, book_title(epub_list_state.epub_list[index]));
         app.push(new PageReader(index));
       }
       return UiEventResult::HANDLED;
@@ -765,7 +970,7 @@ public:
 
   UiEventResult onInput(UiApp &app, const UiInput &input)
   {
-    int pages = (bookCount() + perPage() - 1) / perPage();
+    int pages = pageCount();
     if (pages < 1) pages = 1;
     if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages)
     {
@@ -945,7 +1150,7 @@ public:
   }
 
 private:
-  static const int FILES_ROWS = 6;
+  static const int FILES_ROWS = 7;
   static const int MAX_ENTRIES = 96;
   struct Entry
   {
@@ -972,9 +1177,7 @@ private:
       int e = strlen(ext);
       return n >= e && !strcasecmp(name + n - e, ext);
     };
-    if (m_cat == 1) return endswith(".epub") || endswith(".txt");
-    if (m_cat == 2) return endswith(".ttf") || endswith(".otf");
-    if (m_cat == 3) return endswith(".jpg") || endswith(".jpeg") || endswith(".png") || endswith(".bmp");
+    (void)endswith;
     return true;
   }
 
@@ -1044,8 +1247,20 @@ private:
       if (title_len >= MAX_TITLE_SIZE) title_len = MAX_TITLE_SIZE - 1;
       memcpy(it.title, base, title_len);
       it.title[title_len] = 0;
+      if (title_len > 5 && !strcasecmp(base + title_len - 5, ".epub"))
+      {
+        char meta_title[MAX_TITLE_SIZE] = {0};
+        char author[64];
+        if (book_epub_metadata_cached(full, meta_title, sizeof(meta_title),
+                                      author, sizeof(author)) == 0 && meta_title[0])
+        {
+          strncpy(it.title, meta_title, MAX_TITLE_SIZE - 1);
+          it.title[MAX_TITLE_SIZE - 1] = 0;
+        }
+      }
       epub_list_state.selected_item = index;
     }
+    show_opening_hint(app, epub_list_state.epub_list[index].title);
     app.push(new PageReader(index));
   }
 
@@ -1077,104 +1292,88 @@ private:
 
   void draw_launcher(Renderer *renderer)
   {
-    root_title(renderer, "文件");
-    Kk::text(renderer, ROOT_M, 144, "存储卡", Kk::T_FOOTNOTE, false, Kk::INK);
+    Renderer *r = renderer;
+    root_title(r, "文件");
+    root_dots(r);
+    Kk::panel(r, 32, 144, 694, 206, 8, Kk::G_CARD);
+    Kk::text(r, 72, 164, "存储卡", 20, false, Kk::G_SUB);
     if (m_total_kb)
     {
       const uint32_t used_kb = m_free_kb < m_total_kb ? m_total_kb - m_free_kb : 0;
       char used[32], total[32], detail[64];
       fmt_size(used_kb, used, sizeof(used));
       fmt_size(m_total_kb, total, sizeof(total));
-      Kk::text(renderer, ROOT_M, 180, used, Kk::T_TITLE1, true, Kk::INK);
+      Kk::text(r, 72, 190, used, 46, true, Kk::INK);
       rt_snprintf(detail, sizeof(detail), "已用 / 共 %s", total);
-      int detail_x = ROOT_M + Kk::text_width(renderer, used, Kk::T_TITLE1, true) + 24;
-      if (detail_x < ROOT_M + 190) detail_x = ROOT_M + 190;
-      Kk::text_fit(renderer, detail_x, 194, Kk::W - ROOT_M - detail_x,
-                   detail, Kk::T_FOOTNOTE, false, Kk::INK);
-      root_progress(renderer, ROOT_M, 253, ROOT_W,
-                    (int)((uint64_t)used_kb * 100 / m_total_kb));
+      Kk::text(r, 72, 248, detail, 20, false, Kk::G_MUTE);
+      root_progress(r, 72, 296, 614, (int)((uint64_t)used_kb * 100 / m_total_kb));
     }
     else
-      Kk::text(renderer, ROOT_M, 184, "存储卡不可用", Kk::T_TITLE2, true, Kk::INK);
-    Kk::text(renderer, ROOT_M, 274, "书籍、字体与图片都在这里", Kk::T_FOOTNOTE, false, Kk::INK);
-    root_rule(renderer, 326);
-    // The storage summary and its row both open the existing browser.
-    g_ui_controls.add(Kk::MARGIN, 136, Kk::CONTENT_W, 196, ID_FILES_BROWSE, UI_CTL_TAP);
+    {
+      Kk::text(r, 72, 200, "存储卡不可用", 28, true, Kk::INK);
+    }
+    g_ui_controls.add(32, 144, 694, 206, ID_FILES_BROWSE, UI_CTL_TAP);
 
+    Kk::panel(r, 32, 376, 694, 432, 8, Kk::G_CARD);
     const char *pan = !bluetooth_ui_enabled ? "已关闭" :
                       (g_bluetooth_connected ? "已连接" : "未连接");
-    struct ToolRow { Kk::Icon icon; const char *title; const char *hint; const char *value; int id; };
+    struct ToolRow { const char *title; const char *hint; const char *value; int id; };
     const ToolRow rows[] = {
-        {Kk::IC_FILES, "存储空间", "浏览文件与目录", "", ID_FILES_BROWSE},
-        {Kk::IC_IMAGE, "相册", "查看存储卡里的图片", "", ID_FILES_ALBUM},
-        {Kk::IC_USB, "U 盘模式", "连接电脑，传输文件", "", ID_FILES_USB},
-        {Kk::IC_BT, "蓝牙联网", "通过手机代理联网", pan, ID_FILES_PAN}};
+        {"存储空间", "浏览文件与目录", "", ID_FILES_BROWSE},
+        {"相册", "查看存储卡里的图片", "", ID_FILES_ALBUM},
+        {"U 盘模式", "连接电脑，传输文件", "", ID_FILES_USB},
+        {"蓝牙联网", "通过手机代理联网", pan, ID_FILES_PAN}};
     for (int i = 0; i < 4; i++)
     {
-      const int ry = 332 + i * 117;
-      Kk::icon(renderer, rows[i].icon, ROOT_M + 14, ry + 48, 28, Kk::INK);
-      Kk::text(renderer, ROOT_M + 54, ry + 28, rows[i].title, 24, true, Kk::INK);
-      Kk::text(renderer, ROOT_M + 54, ry + 60, rows[i].hint, Kk::T_FOOTNOTE, false, Kk::INK);
+      const int ry = 376 + i * 108;
+      Kk::text(r, 72, ry + 28, rows[i].title, 24, true, Kk::INK);
+      Kk::text(r, 72, ry + 62, rows[i].hint, 20, false, Kk::G_MUTE);
       if (rows[i].value[0])
-        Kk::text_r(renderer, Kk::W - ROOT_M - 51, ry + 32, rows[i].value,
-                   Kk::T_FOOTNOTE, false, Kk::INK);
-      Kk::icon(renderer, Kk::IC_CHEVRON_R, Kk::W - ROOT_M - 12, ry + 48, 24, Kk::INK);
-      if (i < 3) root_rule(renderer, ry + 115, 54);
-      g_ui_controls.add(Kk::MARGIN, ry, Kk::CONTENT_W, 117, rows[i].id, UI_CTL_TAP);
+        Kk::text_r(r, 658, ry + 36, rows[i].value, 22, false, Kk::G_MUTE);
+      Kk::icon(r, Kk::IC_CHEVRON_R, 688, ry + 54, 22, Kk::INK);
+      if (i < 3) Kk::rule_full(r, 32, ry + 107, 694, Kk::G_RULE);
+      g_ui_controls.add(32, ry, 694, 108, rows[i].id, UI_CTL_TAP);
     }
   }
 
   void draw_browser(Renderer *renderer)
   {
-    const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
-    Kk::nav_bar(renderer, "存储卡", ID_FILES_BACK);
-    static const char *labels[4] = {"全部", "书籍", "字体", "图片"};
-    Kk::segmented(renderer, M, Kk::NAV_H + Kk::SP_3, CW, 48, labels, 4, m_cat,
-                  ID_FILES_CAT_BASE);
+    Renderer *r = renderer;
+    Kk::nav_bar(r, "存储卡", ID_FILES_BACK);
     int pages = (m_count + FILES_ROWS - 1) / FILES_ROWS;
     if (pages < 1) pages = 1;
     if (m_page >= pages) m_page = pages - 1;
     if (m_page < 0) m_page = 0;
-    const int LY = Kk::NAV_H + Kk::SP_3 + 48 + Kk::SP_4;
     if (m_count == 0)
     {
-      Kk::text_c(renderer, Kk::W / 2, 320, m_no_card ? "存储卡不可用" : "这里还没有文件",
-                 Kk::T_TITLE3, false, Kk::INK);
+      Kk::text_c(r, Kk::W / 2, 360, m_no_card ? "存储卡不可用" : "这里还没有文件",
+                 28, true, Kk::INK);
       return;
     }
-    const int rh = Kk::ROW_H_PLAIN;
-    const int n = m_count - m_page * FILES_ROWS;
-    const int rows = n < FILES_ROWS ? n : FILES_ROWS;
+    const int rh = 104;
+    const int LY = 128;
+    const int rows = m_count - m_page * FILES_ROWS > FILES_ROWS ? FILES_ROWS : m_count - m_page * FILES_ROWS;
+    Kk::panel(r, 32, LY, 694, rh * rows, 8, Kk::G_CARD);
     for (int i = 0; i < rows; i++)
     {
       Entry &e = m_entries[m_page * FILES_ROWS + i];
       const int ry = LY + i * rh;
       const int cy = ry + rh / 2;
-      Kk::icon(renderer, e.dir ? Kk::IC_FILES : Kk::IC_BOOK, M + 28, cy, 28, Kk::INK);
-      int right = M + CW - 24;
-      if (e.dir)
-      {
-        Kk::icon(renderer, Kk::IC_CHEVRON_R, M + CW - 24, cy, 22, Kk::INK);
-        right -= 30;
-      }
-      else
-      {
-        char sz[32];
-        fmt_size((e.size + 1023) / 1024, sz, sizeof(sz));
-        Kk::text_r(renderer, right, cy - Kk::T_FOOTNOTE / 2, sz, Kk::T_FOOTNOTE, false, Kk::INK);
-        right -= Kk::text_width(renderer, sz, Kk::T_FOOTNOTE) + 14;
-      }
-      Kk::text_fit(renderer, M + 60, cy - Kk::T_BODY / 2, right - (M + 60) - 10, e.name,
-                   Kk::T_BODY, false, Kk::INK);
-      if (i < rows - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 60);
-      g_ui_controls.add(M, ry, CW, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP);
+      Kk::icon(r, e.dir ? Kk::IC_FILES : Kk::IC_BOOK, 80, cy, 28, Kk::INK);
+      char sub[32];
+      if (e.dir) rt_snprintf(sub, sizeof(sub), "文件夹");
+      else fmt_size((e.size + 1023) / 1024, sub, sizeof(sub));
+      Kk::text_fit(r, 118, cy - 26, 520, e.name, 22, true, Kk::INK);
+      Kk::text(r, 118, cy + 2, sub, 20, false, Kk::G_MUTE);
+      Kk::icon(r, Kk::IC_CHEVRON_R, 688, cy, 22, Kk::INK);
+      if (i < rows - 1) Kk::rule_full(r, 32, ry + rh - 1, 694, Kk::G_RULE);
+      g_ui_controls.add(32, ry, 694, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP);
     }
-    renderer->fill_rect(M, LY + rh * rows - Kk::HAIR, CW, Kk::HAIR, Kk::INK);
     if (pages > 1)
     {
       char pg[24];
-      rt_snprintf(pg, sizeof(pg), "第 %d 页，共 %d 页 · 上下滑动翻页", m_page + 1, pages);
-      Kk::group_footer(renderer, LY + rh * rows + Kk::SP_4, pg);
+      rt_snprintf(pg, sizeof(pg), "第 %d / %d 页", m_page + 1, pages);
+      Kk::text_c(r, Kk::W / 2, 888, pg, 20, false, Kk::G_MUTE);
     }
   }
 
@@ -1198,34 +1397,65 @@ class SettingsTab
 public:
   void draw(Renderer *renderer)
   {
+    Renderer *r = renderer;
     ui_gray_begin();
-    renderer->set_margin_top(0);
-    renderer->set_margin_left(0);
-    renderer->set_margin_right(0);
-    renderer->set_margin_bottom(0);
-    root_title(renderer, "设置");
-    Kk::text(renderer, ROOT_M, 152, "阅读", Kk::T_FOOTNOTE, false, Kk::INK);
-    Kk::text(renderer, ROOT_M, 335, "设备", Kk::T_FOOTNOTE, false, Kk::INK);
-    Kk::text(renderer, ROOT_M, 590, "信息", Kk::T_FOOTNOTE, false, Kk::INK);
-    struct SettingRow { int y; const char *label; const char *value; int id; bool separator; };
+    r->set_margin_top(0);
+    r->set_margin_left(0);
+    r->set_margin_right(0);
+    r->set_margin_bottom(0);
+    root_title(r, "设置");
+    root_dots(r);
+    Kk::text(r, 64, 118, "阅读", 20, true, Kk::G_SUB);
+    Kk::text(r, 64, 344, "设备", 20, true, Kk::G_SUB);
+    Kk::text(r, 64, 664, "信息", 20, true, Kk::G_SUB);
+    struct SettingRow { int y; int h; const char *label; const char *value; int id; };
     const SettingRow rows[] = {
-        {178, "阅读设置", "字体 · 字号 · 排版", ID_SET_ROW_BASE, true},
-        {249, "书库显示", ui_settings().shelf_list ? "列表" : "封面网格", ID_SET_ROW_BASE + 1, false},
-        {362, "显示与亮度", "前光 · 刷新", ID_SET_ROW_BASE + 2, true},
-        {433, "蓝牙与联网", !bluetooth_ui_enabled ? "已关闭" :
-         (g_bluetooth_connected ? "已连接" : "未连接"), ID_SET_ROW_BASE + 3, true},
-        {504, "锁屏与电源", sleep_text(screen_get_timeout_shutdown_minutes()), ID_SET_ROW_BASE + 4, false},
-        {617, "关于本机", "", ID_SET_ROW_BASE + 5, false}};
-    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        {144, 184, "阅读设置", "字体 · 字号 · 排版", ID_SET_ROW_BASE, },
+        {378, 276, "显示与亮度", "前光 · 刷新", ID_SET_ROW_BASE + 2},
+        {698, 92, "关于本机", "", ID_SET_ROW_BASE + 5}};
+    (void)rows;
+    /* 阅读 */
+    Kk::panel(r, 32, 144, 694, 184, 8, Kk::G_CARD);
     {
-      const SettingRow &row = rows[i];
-      Kk::text(renderer, ROOT_M, row.y + 15, row.label, 24, true, Kk::INK);
-      if (row.value[0])
-        Kk::text_r(renderer, Kk::W - ROOT_M - 42, row.y + 19, row.value,
-                   Kk::T_FOOTNOTE, false, Kk::INK);
-      Kk::icon(renderer, Kk::IC_CHEVRON_R, Kk::W - ROOT_M - 12, row.y + 30, 24, Kk::INK);
-      if (row.separator) root_rule(renderer, row.y + 66);
-      g_ui_controls.add(Kk::MARGIN, row.y, Kk::CONTENT_W, 68, row.id, UI_CTL_TAP);
+      const char *labels[2] = {"阅读设置", "书库显示"};
+      const char *vals[2] = {"字体 · 字号 · 排版", ui_settings().shelf_list ? "列表" : "封面网格"};
+      const int ids[2] = {ID_SET_ROW_BASE, ID_SET_ROW_BASE + 1};
+      for (int i = 0; i < 2; i++)
+      {
+        const int ry = 144 + i * 92, cy = ry + 46;
+        Kk::text(r, 72, cy - 13, labels[i], 24, true, Kk::INK);
+        Kk::text_r(r, 658, cy - 9, vals[i], 22, false, Kk::G_MUTE);
+        Kk::icon(r, Kk::IC_CHEVRON_R, 688, cy, 22, Kk::INK);
+        if (i == 0) Kk::rule_full(r, 32, ry + 91, 694, Kk::G_RULE);
+        g_ui_controls.add(32, ry, 694, 92, ids[i], UI_CTL_TAP);
+      }
+    }
+    /* 设备 */
+    Kk::panel(r, 32, 378, 694, 276, 8, Kk::G_CARD);
+    {
+      const char *labels[3] = {"显示与亮度", "蓝牙与联网", "锁屏与电源"};
+      char pan[32];
+      rt_snprintf(pan, sizeof(pan), "%s",
+                  !bluetooth_ui_enabled ? "已关闭" : (g_bluetooth_connected ? "已连接" : "未连接"));
+      const char *vals[3] = {"前光 · 刷新", pan, sleep_text(screen_get_timeout_shutdown_minutes())};
+      const int ids[3] = {ID_SET_ROW_BASE + 2, ID_SET_ROW_BASE + 3, ID_SET_ROW_BASE + 4};
+      for (int i = 0; i < 3; i++)
+      {
+        const int ry = 378 + i * 92, cy = ry + 46;
+        Kk::text(r, 72, cy - 13, labels[i], 24, true, Kk::INK);
+        Kk::text_r(r, 658, cy - 9, vals[i], 22, false, Kk::G_MUTE);
+        Kk::icon(r, Kk::IC_CHEVRON_R, 688, cy, 22, Kk::INK);
+        if (i < 2) Kk::rule_full(r, 32, ry + 91, 694, Kk::G_RULE);
+        g_ui_controls.add(32, ry, 694, 92, ids[i], UI_CTL_TAP);
+      }
+    }
+    /* 信息 */
+    Kk::panel(r, 32, 698, 694, 92, 8, Kk::G_CARD);
+    {
+      const int ry = 698, cy = ry + 46;
+      Kk::text(r, 72, cy - 13, "关于本机", 24, true, Kk::INK);
+      Kk::icon(r, Kk::IC_CHEVRON_R, 688, cy, 22, Kk::INK);
+      g_ui_controls.add(32, ry, 694, 92, ID_SET_ROW_BASE + 5, UI_CTL_TAP);
     }
     ui_gray_end();
   }
@@ -1366,7 +1596,6 @@ UiEventResult RootPage::onInput(UiApp &app, const UiInput &input)
 // ===========================================================================
 void SettingsSubPage::applyLight(int id, int x)
 {
-  /* 与 draw() 里的档位条几何一致：左起 M+20，宽 CW-40。 */
   int *value = (id <= ID_SET_COLD_BAR) ? &ui_settings().cold : &ui_settings().warm;
   if (id == ID_SET_COLD_MINUS || id == ID_SET_WARM_MINUS)
   {
@@ -1378,11 +1607,14 @@ void SettingsSubPage::applyLight(int id, int x)
   }
   else
   {
-    const int pct = Kk::level_bar_value_at(Kk::MARGIN + 20, Kk::CONTENT_W - 40, x);
+    const int pct = Kk::level_bar_value_at(180, 506, x);
     if (pct < 0) return;
     *value = pct;
   }
-  ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+  if (ui_settings().light_on)
+    ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+  else
+    ui_board_frontlight_apply(0, 0);
 }
 
 void SettingsSubPage::draw(UiApp &app, Renderer *r)
@@ -1396,74 +1628,94 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
   ui_gray_begin();
   static const char *titles[4] = {"显示与亮度", "蓝牙与联网", "锁屏与电源", "关于本机"};
   Kk::nav_bar(r, titles[m_kind], ID_SET_BACK);
-  const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
-  int y = Kk::NAV_H + Kk::SP_4;
-  char pan[32];
-  rt_snprintf(pan, sizeof(pan), "%s",
-              !bluetooth_ui_enabled ? "未开启" : (g_bluetooth_connected ? "已联网" : "已开启"));
+
+  auto row = [&](int y, int h, const char *label, const char *value, const char *sub,
+                 bool chevron, int id, int toggle_state, bool rule) {
+    const int cy = y + h / 2;
+    if (sub && sub[0])
+    {
+      Kk::text(r, 72, cy - 27, label, 22, true, Kk::INK);
+      Kk::text(r, 72, cy + 6, sub, 20, false, Kk::G_SUB);
+    }
+    else Kk::text(r, 72, cy - 12, label, 22, true, Kk::INK);
+    if (toggle_state >= 0)
+    {
+      Kk::toggle(r, 686, cy, toggle_state != 0);
+    }
+    else
+    {
+      if (value && value[0]) Kk::text_r(r, chevron ? 658 : 686, cy - 9, value, 22, false, Kk::G_MUTE);
+      if (chevron) Kk::icon(r, Kk::IC_CHEVRON_R, 688, cy, 22, Kk::INK);
+    }
+    if (rule) Kk::rule_full(r, 32, y + h - 1, 694, Kk::G_RULE);
+    if (id) g_ui_controls.add(32, y, 694, h, id, UI_CTL_TAP);
+  };
 
   if (m_kind == 0)
   {
-    Kk::group_header(r, y, "前光");
-    const int SY = y + GROUP_HEAD_GAP, RH = 88;
+    UiSettingsData &s = ui_settings();
+    Kk::text(r, 64, 136, "前光", 20, true, Kk::G_SUB);
+    Kk::panel(r, 32, 168, 694, 340, 8, Kk::G_CARD);
+    row(168, 96, "灯光开关", nullptr, "关闭后背光与暖色同时熄灭", false, ID_SET_LIGHT,
+        s.light_on ? 1 : 0, true);
+    if (!s.light_on) Kk::text_r(r, 600, 206, "已关闭", 20, false, Kk::G_SUB);
+    else Kk::text_r(r, 600, 206, "已开启", 20, false, Kk::G_SUB);
     struct { const char *label; int value; int minus; int plus; int bar; } sl[2] = {
-        {"背光强度", ui_settings().cold, ID_SET_COLD_MINUS, ID_SET_COLD_PLUS, ID_SET_COLD_BAR},
-        {"暖光", ui_settings().warm, ID_SET_WARM_MINUS, ID_SET_WARM_PLUS, ID_SET_WARM_BAR}};
+        {"背光", s.cold, ID_SET_COLD_MINUS, ID_SET_COLD_PLUS, ID_SET_COLD_BAR},
+        {"暖色", s.warm, ID_SET_WARM_MINUS, ID_SET_WARM_PLUS, ID_SET_WARM_BAR}};
     for (int i = 0; i < 2; i++)
     {
-      const int ry = SY + i * RH;
-      Kk::text(r, M + 20, ry + 12, sl[i].label, Kk::T_BODY, false, Kk::INK);
+      const int y = 264 + i * 122, cy = y + 61;
+      Kk::text(r, 72, cy - 24, sl[i].label, 24, true, Kk::INK);
       char vb[16];
       rt_snprintf(vb, sizeof(vb), "%d%%", sl[i].value);
-      Kk::text_r(r, M + CW - 20, ry + 14, vb, Kk::T_CALLOUT, false, Kk::INK);
-      Kk::level_bar(r, M + 20, ry + 62, CW - 40, sl[i].value, sl[i].minus, sl[i].plus,
-                    sl[i].bar);
-      if (i == 0) Kk::separator(r, M, ry + RH - 2, CW, 20);
+      Kk::text(r, 72, cy + 6, vb, 22, true, Kk::G_MUTE);
+      Kk::level_bar(r, 180, cy, 506, sl[i].value, sl[i].minus, sl[i].plus, sl[i].bar);
+      if (i == 1)
+      {
+        Kk::text(r, 232, cy + 30, "冷", 20, false, Kk::G_SUB);
+        Kk::text_r(r, 634, cy + 30, "暖", 20, false, Kk::G_SUB);
+      }
+      else Kk::rule_full(r, 32, y + 122 - 1, 694, Kk::G_RULE);
     }
-    y = SY + RH * 2 + GROUP_TAIL_GAP;
-    Kk::group_header(r, y, "屏幕");
-    Row rows[4] = {
-        {Kk::IC_REFRESH, "驱动刷新模式", refresh_mode_text(), false, false, true, ID_SET_REFRESH},
-        {Kk::IC_CHECK, "全局官方波形", "", true, ui_settings().official_refresh != 0, false,
-         ID_SET_OFFICIAL},
-        {Kk::IC_IMAGE, "界面灰阶抗锯齿", "", true, ui_settings().ui_gray_aa != 0, false, ID_SET_AA},
-        {Kk::IC_CHECK, "清除残影", "立即全刷", false, false, true, ID_SET_FULL}};
-    draw_group(r, y + GROUP_HEAD_GAP, rows, 4);
+    Kk::text(r, 64, 528, "屏幕", 20, true, Kk::G_SUB);
+    Kk::panel(r, 32, 562, 694, 252, 8, Kk::G_CARD);
+    row(562, 84, "刷新模式", "官方波形（默认）", nullptr, false, 0, -1, true);
+    row(646, 84, "界面灰阶抗锯齿", nullptr, nullptr, false, ID_SET_AA,
+        s.ui_gray_aa ? 1 : 0, true);
+    row(730, 84, "清除残影", "立即全刷", nullptr, true, ID_SET_FULL, -1, false);
+    Kk::text(r, 64, 860, "全局使用官方刷新模式；水波纹间隔在快捷面板调整。", 20, false, Kk::G_SUB);
   }
   else if (m_kind == 1)
   {
-    Kk::group_header(r, y, "蓝牙");
-    Row bt[2] = {
-        {Kk::IC_BT, "蓝牙", "", true, bluetooth_ui_enabled != 0, false, ID_SET_BT},
-        {Kk::IC_HOTSPOT, "蓝牙联网", pan, false, false, true, ID_SET_PAN}};
-    draw_group(r, y + GROUP_HEAD_GAP, bt, 2);
-    Kk::group_footer(r, y + GROUP_HEAD_GAP + Kk::ROW_H * 2 + Kk::SP_3,
-                     "通过蓝牙连接手机的个人热点上网。");
-    y += GROUP_HEAD_GAP + Kk::ROW_H * 2 + GROUP_TAIL_GAP + Kk::T_FOOTNOTE + Kk::SP_3;
-    Kk::group_header(r, y, "通用");
-    Row gen[2] = {
-        {Kk::IC_CLOCK, "日期与时间", "自动", false, false, true, 0},
-        {Kk::IC_FONT, "语言", "简体中文", false, false, true, 0}};
-    draw_group(r, y + GROUP_HEAD_GAP, gen, 2);
+    char pan[32];
+    rt_snprintf(pan, sizeof(pan), "%s", !bluetooth_ui_enabled ? "未开启" :
+                (g_bluetooth_connected ? "已联网" : "已开启"));
+    Kk::text(r, 64, 136, "蓝牙", 20, true, Kk::G_SUB);
+    Kk::panel(r, 32, 168, 694, 168, 8, Kk::G_CARD);
+    row(168, 84, "蓝牙", nullptr, nullptr, false, ID_SET_BT,
+        bluetooth_ui_enabled ? 1 : 0, true);
+    row(252, 84, "蓝牙联网", pan, nullptr, true, ID_SET_PAN, -1, false);
+    Kk::text(r, 72, 376, "通过蓝牙连接手机热点上网。", 20, false, Kk::G_SUB);
+    Kk::text(r, 64, 430, "通用", 20, true, Kk::G_SUB);
+    Kk::panel(r, 32, 462, 694, 168, 8, Kk::G_CARD);
+    row(462, 84, "日期与时间", "自动", nullptr, true, 0, -1, true);
+    row(546, 84, "语言", "简体中文", nullptr, true, 0, -1, false);
   }
   else if (m_kind == 2)
   {
     static const char *kLockStyles[4] = {"阅读票根", "书封", "书架拼贴", "纯色"};
     int ls = ui_settings().lock_style;
     if (ls < 0 || ls > 3) ls = 0;
-    Kk::group_header(r, y, "锁屏");
-    Row lock[1] = {
-        {Kk::IC_LOCK, "锁屏样式", kLockStyles[ls], false, false, true, ID_SET_LOCK_STYLE}};
-    draw_group(r, y + GROUP_HEAD_GAP, lock, 1);
-    y += GROUP_HEAD_GAP + Kk::ROW_H + GROUP_TAIL_GAP;
-    Kk::group_header(r, y, "电源");
-    Row power[2] = {
-        {Kk::IC_MOON, "自动休眠", sleep_text(screen_get_timeout_shutdown_minutes()), false, false,
-         true, ID_SET_SLEEP},
-        {Kk::IC_REFRESH, "清除残影", "立即全刷", false, false, true, ID_SET_FULL}};
-    draw_group(r, y + GROUP_HEAD_GAP, power, 2);
-    Kk::group_footer(r, y + GROUP_HEAD_GAP + Kk::ROW_H * 2 + Kk::SP_3,
-                     "无操作达到设定时间后自动锁屏休眠。");
+    Kk::text(r, 64, 136, "锁屏", 20, true, Kk::G_SUB);
+    Kk::panel(r, 32, 168, 694, 84, 8, Kk::G_CARD);
+    row(168, 84, "锁屏样式", kLockStyles[ls], nullptr, true, ID_SET_LOCK_STYLE, -1, false);
+    Kk::text(r, 64, 282, "电源", 20, true, Kk::G_SUB);
+    Kk::panel(r, 32, 314, 694, 168, 8, Kk::G_CARD);
+    row(314, 84, "自动休眠", sleep_text(screen_get_timeout_shutdown_minutes()), nullptr, true,
+        ID_SET_SLEEP, -1, true);
+    row(398, 84, "清除残影", "立即全刷", nullptr, true, ID_SET_FULL, -1, false);
+    Kk::text(r, 72, 532, "无操作达到设定时间后自动锁屏休眠。", 20, false, Kk::G_SUB);
   }
   else
   {
@@ -1479,15 +1731,13 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                   (unsigned long)(((uint64_t)st.f_blocks - st.f_bfree) * st.f_bsize / 1048576),
                   (unsigned long)((uint64_t)st.f_blocks * st.f_bsize / 1048576));
     else rt_snprintf(stor, sizeof(stor), "未插入存储卡");
-    Kk::group_header(r, y, "设备");
-    Row info[4] = {
-        {Kk::IC_INFO, "型号", "ink601", false, false, false, 0},
-        {Kk::IC_IMAGE, "屏幕", "6 寸 · 16 灰阶", false, false, false, 0},
-        {Kk::IC_BT, "电池", batt, false, false, false, 0},
-        {Kk::IC_FILES, "存储卡", stor, false, false, false, 0}};
-    draw_group(r, y + GROUP_HEAD_GAP, info, 4);
-    Kk::group_footer(r, y + GROUP_HEAD_GAP + Kk::ROW_H * 4 + Kk::SP_3,
-                     "自研固件 · RT-Thread · SiFli SF32LB52X");
+    Kk::text(r, 64, 136, "设备", 20, true, Kk::G_SUB);
+    Kk::panel(r, 32, 168, 694, 336, 8, Kk::G_CARD);
+    row(168, 84, "型号", "ink601", nullptr, false, 0, -1, true);
+    row(252, 84, "屏幕", "6 寸 · 16 灰阶", nullptr, false, 0, -1, true);
+    row(336, 84, "电池", batt, nullptr, false, 0, -1, true);
+    row(420, 84, "存储卡", stor, nullptr, false, 0, -1, false);
+    Kk::text(r, 72, 568, "自研固件 · RT-Thread · SiFli SF32LB52X", 20, false, Kk::G_SUB);
   }
   ui_gray_end();
 }
@@ -1510,6 +1760,12 @@ UiEventResult SettingsSubPage::onControl(UiApp &app, int id, UiGesture gesture, 
   case ID_SET_BT:
   case ID_SET_PAN:
     if (!bluetooth_ui_enabled) bluetooth_pending_toggle = true;
+    break;
+  case ID_SET_LIGHT:
+    s.light_on = s.light_on ? 0 : 1;
+    if (s.light_on) ui_board_frontlight_apply(s.cold, s.warm);
+    else ui_board_frontlight_apply(0, 0);
+    ui_settings_save_deferred();
     break;
   case ID_SET_AA:
     s.ui_gray_aa = s.ui_gray_aa ? 0 : 1;

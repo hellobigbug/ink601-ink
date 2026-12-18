@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="758" height="1024" viewBox="0 0 758 1024">
+<title>05 存储卡 · 文件浏览</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect x="0" y="0" width="758" height="1024" rx="0" fill="#fff"/>
+<text x="32" y="29" font-size="18" font-weight="700">12:57</text>
+<rect x="688" y="13" width="32" height="16" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="692" y="17" width="24" height="8" rx="2" fill="#000"/>
+<rect x="722" y="18" width="4" height="6" rx="1" fill="#000"/>
+<rect x="32" y="44" width="112" height="48" rx="8" fill="#ebebeb"/>
+<path d="M58.0 60 L49.2 68 L58.0 76" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="76" y="77" font-size="22" font-weight="600" fill="#000">返回</text>
+<text x="379" y="76" font-size="28" font-weight="700" fill="#000" text-anchor="middle">存储卡</text>
+<rect x="32" y="128" width="694" height="728" rx="8" fill="#ebebeb"/>
+<path d="M67 168 H77 Q79.5 168 81 170 L83.2 173 H92 Q96 173 96 177 V190 Q96 194 92 194 H67 Q63 194 63 190 V172 Q63 168 67 168 Z" fill="none" stroke="#000" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="118" y="182" font-size="22" font-weight="600" fill="#000">书籍</text>
+<text x="118" y="210" font-size="15" font-weight="400" fill="#555">文件夹 · 8 项</text>
+<path d="M684.5 173 L692.2 180 L684.5 187" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="231" x2="724" y2="231" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<path d="M67 272 H77 Q79.5 272 81 274 L83.2 277 H92 Q96 277 96 281 V294 Q96 298 92 298 H67 Q63 298 63 294 V276 Q63 272 67 272 Z" fill="none" stroke="#000" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="118" y="286" font-size="22" font-weight="600" fill="#000">字体</text>
+<text x="118" y="314" font-size="15" font-weight="400" fill="#555">文件夹 · 12 项</text>
+<path d="M684.5 277 L692.2 284 L684.5 291" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="335" x2="724" y2="335" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<path d="M67 376 H77 Q79.5 376 81 378 L83.2 381 H92 Q96 381 96 385 V398 Q96 402 92 402 H67 Q63 402 63 398 V380 Q63 376 67 376 Z" fill="none" stroke="#000" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="118" y="390" font-size="22" font-weight="600" fill="#000">图片</text>
+<text x="118" y="418" font-size="15" font-weight="400" fill="#555">文件夹 · 24 项</text>
+<path d="M684.5 381 L692.2 388 L684.5 395" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="439" x2="724" y2="439" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="69" y="478" width="22" height="28" rx="5" fill="none" stroke="#000" stroke-width="2.2"/><line x1="76" y1="483" x2="76" y2="501" stroke="#000" stroke-width="2.2" stroke-linecap="round"/>
+<text x="118" y="494" font-size="22" font-weight="600" fill="#000">剑来.epub</text>
+<text x="118" y="522" font-size="15" font-weight="400" fill="#555">12.4 MB</text>
+<path d="M684.5 485 L692.2 492 L684.5 499" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="543" x2="724" y2="543" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="69" y="582" width="22" height="28" rx="5" fill="none" stroke="#000" stroke-width="2.2"/><line x1="76" y1="587" x2="76" y2="605" stroke="#000" stroke-width="2.2" stroke-linecap="round"/>
+<text x="118" y="598" font-size="22" font-weight="600" fill="#000">十日终焉.epub</text>
+<text x="118" y="626" font-size="15" font-weight="400" fill="#555">8.1 MB</text>
+<path d="M684.5 589 L692.2 596 L684.5 603" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="647" x2="724" y2="647" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="69" y="686" width="22" height="28" rx="5" fill="none" stroke="#000" stroke-width="2.2"/><line x1="76" y1="691" x2="76" y2="709" stroke="#000" stroke-width="2.2" stroke-linecap="round"/>
+<text x="118" y="702" font-size="22" font-weight="600" fill="#000">三体.epub</text>
+<text x="118" y="730" font-size="15" font-weight="400" fill="#555">4.6 MB</text>
+<path d="M684.5 693 L692.2 700 L684.5 707" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="34" y1="751" x2="724" y2="751" stroke="#d2d2d2" stroke-width="4" stroke-linecap="round"/>
+<rect x="69" y="790" width="22" height="28" rx="5" fill="none" stroke="#000" stroke-width="2.2"/><line x1="76" y1="795" x2="76" y2="813" stroke="#000" stroke-width="2.2" stroke-linecap="round"/>
+<text x="118" y="806" font-size="22" font-weight="600" fill="#000">霞鹜文楷.ttf</text>
+<text x="118" y="834" font-size="15" font-weight="400" fill="#555">18.2 MB</text>
+<path d="M684.5 797 L692.2 804 L684.5 811" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="379" y="894" font-size="16" font-weight="400" fill="#555" text-anchor="middle">第 1 / 2 页</text>
+<rect x="32" y="932" width="694" height="70" rx="8" fill="#ebebeb"/>
+<path d="M 304 924 L 454 924 Q 462 924 463.5 931.9 L 477 1002 L 281 1002 L 294.5 931.9 Q 296 924 304 924 Z" fill="#7f7f7f"/>
+<text x="182" y="976" font-size="24" font-weight="400" fill="#333" text-anchor="middle">书库</text>
+<text x="379" y="976" font-size="24" font-weight="700" fill="#fff" text-anchor="middle">文件</text>
+<text x="576" y="976" font-size="24" font-weight="400" fill="#333" text-anchor="middle">设置</text>
+</svg>

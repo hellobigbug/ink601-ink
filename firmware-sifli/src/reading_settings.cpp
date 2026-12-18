@@ -74,6 +74,7 @@ static int g_antialias = 1;
 static int g_edge_idx = 1;
 static int g_stroke_fine = 0;
 static int g_reading_line = 0;
+static int g_original_style = 1;
 static const float EDGE_GAMMAS[] = {0.5f, 0.8f, 1.0f};
 static const int EDGE_COUNT = sizeof(EDGE_GAMMAS) / sizeof(EDGE_GAMMAS[0]);
 static bool g_settings_changed = false;
@@ -116,7 +117,7 @@ void reading_settings_save(void)
         return;
     }
 
-    char buf[384];
+    char buf[448];
     int len = snprintf(buf, sizeof(buf),
                        "font_name=%s\n"
                        "font_size=%d\n"
@@ -130,7 +131,8 @@ void reading_settings_save(void)
                        "antialias=%d\n"
                        "edge=%d\n"
                        "stroke_fine=%d\n"
-                       "reading_line=%d\n",
+                       "reading_line=%d\n"
+                       "original_style=%d\n",
                        font_manager_get_name(g_font_type_idx),
                        FONT_SIZES[g_font_size_idx],
                        BOLD_LEVELS[g_bold_idx],
@@ -143,7 +145,8 @@ void reading_settings_save(void)
                        g_antialias,
                        g_edge_idx,
                        g_stroke_fine,
-                       g_reading_line);
+                       g_reading_line,
+                       g_original_style);
 
     write(fd, buf, len);
     close(fd);
@@ -210,12 +213,12 @@ void reading_settings_load(Renderer *renderer)
     char font_name[48] = {0};
     int font_size = 0, bold = 0, line_spacing = 0, margin = 0;
     int letter_spacing = -1, para_spacing = -1, book_images = -1, immersive = -1;
-    int antialias = -1, edge = -1, stroke_fine = 0, reading_line = -1;
+    int antialias = -1, edge = -1, stroke_fine = 0, reading_line = -1, original_style = -1;
     bool file_loaded = false;
 
     int fd = open(SETTINGS_FILE_PATH, O_RDONLY);
     if (fd >= 0) {
-        char buf[384] = {0};
+        char buf[448] = {0};
         int n = read(fd, buf, sizeof(buf) - 1);
         close(fd);
 
@@ -251,6 +254,8 @@ void reading_settings_load(Renderer *renderer)
                     stroke_fine = atoi(line + 12);
                 } else if (strncmp(line, "reading_line=", 13) == 0) {
                     reading_line = atoi(line + 13);
+                } else if (strncmp(line, "original_style=", 15) == 0) {
+                    original_style = atoi(line + 15);
                 }
                 line = strtok(NULL, "\n");
             }
@@ -289,6 +294,7 @@ void reading_settings_load(Renderer *renderer)
     if (stroke_fine > 8) stroke_fine = 8;
     g_stroke_fine = stroke_fine;
     if (reading_line >= 0 && reading_line <= 2) g_reading_line = reading_line;
+    if (original_style >= 0) g_original_style = original_style ? 1 : 0;
 
     int font_idx = find_font_by_name(font_name);
     if (font_idx < 0) {
@@ -378,6 +384,8 @@ void reading_settings_step_stroke_fine(int dir)
     if (n != g_stroke_fine) { g_stroke_fine = n; g_settings_changed = true; }
 }
 int reading_settings_get_reading_line(void) { return g_reading_line; }
+int reading_settings_get_original_style(void) { return g_original_style; }
+void reading_settings_toggle_original_style(void) { g_original_style = !g_original_style; g_settings_changed = true; }
 void reading_settings_step_reading_line(int dir)
 {
     int n = g_reading_line + dir;
@@ -442,6 +450,24 @@ void reading_settings_set_font(int idx)
 }
 int reading_settings_get_font_count(void) { return font_manager_get_count(); }
 int reading_settings_get_font_index(void) { return g_font_type_idx; }
+void reading_settings_snapshot(int out[14])
+{
+  out[0]=g_font_type_idx; out[1]=g_font_size_idx; out[2]=g_bold_idx;
+  out[3]=g_line_spacing_idx; out[4]=g_margin_idx; out[5]=g_letter_idx;
+  out[6]=g_para_idx; out[7]=g_book_images; out[8]=g_immersive;
+  out[9]=g_antialias; out[10]=g_edge_idx; out[11]=g_stroke_fine; out[12]=g_reading_line;
+  out[13]=g_original_style;
+}
+void reading_settings_restore(const int in[14])
+{
+  g_font_type_idx=in[0]; g_font_size_idx=in[1]; g_bold_idx=in[2];
+  g_line_spacing_idx=in[3]; g_margin_idx=in[4]; g_letter_idx=in[5];
+  g_para_idx=in[6]; g_book_images=in[7]; g_immersive=in[8];
+  g_antialias=in[9]; g_edge_idx=in[10]; g_stroke_fine=in[11]; g_reading_line=in[12];
+  g_original_style=in[13];
+  g_settings_changed = true;
+  g_font_changed = true;
+}
 void reading_settings_commit(Renderer *renderer)
 {
     if (g_settings_changed)

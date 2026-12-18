@@ -16,3 +16,14 @@ static inline uint32_t epd_wipe_transition(uint32_t previous, uint32_t target, i
     const uint32_t old = previous & 0x0f0f0f0fu;
     return (old << 4) | (active ? target & 0x0f0f0f0fu : old);
 }
+/* 每列（物理 row）所属的竖条带序号（0 最先开始）：direction>0 右→左，
+ * direction<0 左→右；与 epd_wipe_rows 的分段边界完全一致。 */
+static inline unsigned epd_wipe_row_stage(uint32_t rows, uint32_t row, unsigned stages,
+                                          int direction)
+{
+    if (stages < 1) stages = 1;
+    if (row >= rows) return stages - 1;
+    const uint32_t idx = direction > 0 ? row : (rows - 1 - row);
+    const uint32_t stage = (uint32_t)(((uint64_t)(idx + 1) * stages - 1) / rows);
+    return stage < stages ? (unsigned)stage : stages - 1;
+}

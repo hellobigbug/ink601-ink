@@ -8,7 +8,7 @@
 #define UI_CFG_PATH "/ui.cfg"
 #define UI_CFG_BUF  1024
 
-static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, 0, "/sdcard/Documents", 0, 30};
+static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, 0, "/sdcard/Documents", 0, 30, 1};
 static char s_cfg_buf[UI_CFG_BUF];
 
 UiSettingsData &ui_settings(void)
@@ -57,6 +57,7 @@ void ui_settings_load(void)
       else if (!strcmp(key, "bt_enabled")) s_settings.bt_enabled = val ? 1 : 0;
       else if (!strcmp(key, "cold")) s_settings.cold = val;
       else if (!strcmp(key, "warm")) s_settings.warm = val;
+      else if (!strcmp(key, "light_on")) s_settings.light_on = val ? 1 : 0;
       else if (!strcmp(key, "pct_badge")) s_settings.pct_badge = val ? 1 : 0;
       else if (!strcmp(key, "batt_pct")) s_settings.batt_pct = val ? 1 : 0;
       else if (!strcmp(key, "sound")) s_settings.sound = val ? 1 : 0;
@@ -98,7 +99,7 @@ void ui_settings_save(void)
                         "pct_badge=%d\nbatt_pct=%d\nsound=%d\ndouble_unlock=%d\n"
                         "auto_turn=%d\nturn_sec=%d\nlock_style=%d\nshelf_list=%d\n"
                         "ui_gray_aa=%d\nofficial_refresh=%d\npage_wipe_interval=%d\n"
-                        "shelf_path=%s\n",
+                        "light_on=%d\nshelf_path=%s\n",
                         s_settings.timeout_min,
                         s_settings.bt_enabled,
                         s_settings.cold,
@@ -114,6 +115,7 @@ void ui_settings_save(void)
                         s_settings.ui_gray_aa,
                         s_settings.official_refresh ? 1 : 0,
                         s_settings.page_wipe,
+                        s_settings.light_on ? 1 : 0,
                         s_settings.shelf_path);
   int fd = open(UI_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
   if (fd < 0)

@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="1710" viewBox="0 0 1320 1710">
+<title>INK601 · 全系统重设计 · 风格与色板</title>
+<style>@font-face { font-family: "INKHeavy"; src: url("file:///D:/Fonts/思源黑体CN-Heavy.otf") format("opentype"); } text { font-family: "INKHeavy", "Source Han Sans CN Heavy", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect width="1320" height="1710" fill="#ededed"/>
+<text x="48" y="52" font-size="30" font-weight="700" fill="#000">INK601 · 全系统界面重设计 · 风格与色板</text>
+<text x="48" y="80" font-size="15" font-weight="400" fill="#555">从当前首页抽象：纸白 + 浅灰面 + 中灰选中 + 墨黑文字 · 圆角面板 / 圆角梯形 / 4px 圆头规则线 · 无渐变、无阴影</text>
+<text x="1272" y="52" font-size="14" font-weight="400" fill="#555" text-anchor="end" letter-spacing="1">STYLE SYSTEM</text>
+<rect x="48" y="110" width="1224" height="1140" rx="8" fill="#fff"/>
+<text x="80" y="156" font-size="20" font-weight="700" fill="#000">01  颜色</text>
+<rect x="80" y="176" width="130" height="92" rx="8" fill="#fff" stroke="#b5b5b5" stroke-width="1"/>
+<text x="92" y="200" font-size="14" font-weight="700" fill="#000">纸白</text>
+<text x="92" y="252" font-size="12" font-weight="400" fill="#000">#FFFFFF</text>
+<rect x="226" y="176" width="130" height="92" rx="8" fill="#ebebeb" stroke="#b5b5b5" stroke-width="1"/>
+<text x="238" y="200" font-size="14" font-weight="700" fill="#000">浅灰面</text>
+<text x="238" y="252" font-size="12" font-weight="400" fill="#000">#EBEBEB</text>
+<rect x="372" y="176" width="130" height="92" rx="8" fill="#7f7f7f"/>
+<text x="384" y="200" font-size="14" font-weight="700" fill="#fff">选中灰</text>
+<text x="384" y="252" font-size="12" font-weight="400" fill="#fff">#7F7F7F</text>
+<rect x="518" y="176" width="130" height="92" rx="8" fill="#000000"/>
+<text x="530" y="200" font-size="14" font-weight="700" fill="#fff">墨黑</text>
+<text x="530" y="252" font-size="12" font-weight="400" fill="#fff">#000000</text>
+<rect x="664" y="176" width="130" height="92" rx="8" fill="#444444"/>
+<text x="676" y="200" font-size="14" font-weight="700" fill="#fff">次级字</text>
+<text x="676" y="252" font-size="12" font-weight="400" fill="#fff">#444444</text>
+<rect x="810" y="176" width="130" height="92" rx="8" fill="#666666"/>
+<text x="822" y="200" font-size="14" font-weight="700" fill="#fff">弱化字</text>
+<text x="822" y="252" font-size="12" font-weight="400" fill="#fff">#666666</text>
+<rect x="956" y="176" width="130" height="92" rx="8" fill="#c8c8c8"/>
+<text x="968" y="200" font-size="14" font-weight="700" fill="#000">规则线</text>
+<text x="968" y="252" font-size="12" font-weight="400" fill="#000">#C8C8C8</text>
+<rect x="1102" y="176" width="130" height="92" rx="8" fill="#dedede" stroke="#b5b5b5" stroke-width="1"/>
+<text x="1114" y="200" font-size="14" font-weight="700" fill="#000">点阵</text>
+<text x="1114" y="252" font-size="12" font-weight="400" fill="#000">#DEDEDE</text>
+<text x="80" y="320" font-size="20" font-weight="700" fill="#000">02  字体与层级</text>
+<text x="80" y="382" font-size="44" font-weight="700" fill="#000">书库</text>
+<text x="210" y="374" font-size="15" font-weight="400" fill="#555">页标题  44 粗体 / 页面大标题</text>
+<text x="80" y="440" font-size="28" font-weight="700" fill="#000">显示与亮度</text>
+<text x="270" y="436" font-size="15" font-weight="400" fill="#555">子页标题  28 粗体（居中）</text>
+<text x="500" y="440" font-size="26" font-weight="400" fill="#111" font-family="'INKHeavy','Source Han Sans CN Heavy','PingFang SC',sans-serif">第 864 章 · 道理不在书上</text>
+<text x="500" y="472" font-size="15" font-weight="400" fill="#555">阅读正文  26 宋体 / 行距 46</text>
+<text x="80" y="510" font-size="22" font-weight="400" fill="#000">正文 22 / 次级 16-18 / 标签 23 白字</text>
+<text x="80" y="576" font-size="20" font-weight="700" fill="#000">03  组件</text>
+<text x="80" y="610" font-size="14" font-weight="600" fill="#555">底栏 + 选中圆角梯形（宽 196 / 166，高 78）；“全部书籍”标签宽同、高 70 靠右</text>
+<g transform="translate(56.96,-45.04) scale(0.72)"><rect x="32" y="932" width="694" height="70" rx="8" fill="#ebebeb"/>
+<path d="M 107 924 L 257 924 Q 265 924 266.5 931.9 L 280 1002 L 84 1002 L 97.5 931.9 Q 99 924 107 924 Z" fill="#7f7f7f"/>
+<text x="182" y="976" font-size="24" font-weight="700" fill="#fff" text-anchor="middle">书库</text>
+<text x="379" y="976" font-size="24" font-weight="400" fill="#333" text-anchor="middle">文件</text>
+<text x="576" y="976" font-size="24" font-weight="400" fill="#333" text-anchor="middle">设置</text></g>
+<text x="700" y="610" font-size="14" font-weight="600" fill="#555">“全部书籍”标签</text>
+<g transform="translate(249.50,565.10) scale(0.85)"><path d="M 553 74 L 703 74 Q 711 74 712.7 82 L 726 144 L 530 144 L 543.3 82 Q 545 74 553 74 Z" fill="#7f7f7f"/><text x="628" y="117" font-size="23" font-weight="700" fill="#fff" text-anchor="middle" letter-spacing="2">全部书籍</text></g>
+<text x="80" y="734" font-size="14" font-weight="600" fill="#555">进度 / 亮度条：浅灰圆角轨道 + 墨黑圆头填充</text>
+<rect x="80" y="756" width="420" height="16" rx="8.0" fill="#dedede"/>
+<rect x="80" y="756" width="256.2" height="16" rx="8.0" fill="#000"/>
+<text x="80" y="834" font-size="14" font-weight="600" fill="#555">开关</text>
+<rect x="62" y="859.0" width="68" height="38" rx="12" fill="#fff" stroke="#000" stroke-width="2"/>
+<rect x="67" y="864.0" width="28" height="28" rx="9" fill="#000"/>
+<rect x="162" y="859.0" width="68" height="38" rx="12" fill="#7f7f7f"/>
+<rect x="197" y="864.0" width="28" height="28" rx="9" fill="#fff"/>
+<text x="330" y="834" font-size="14" font-weight="600" fill="#555">分段选择</text>
+<rect x="320" y="854" width="300" height="52" rx="8" fill="#ebebeb"/>
+<rect x="399.0" y="858" width="67.0" height="44" rx="6" fill="#7f7f7f"/>
+<text x="357.5" y="885.95" font-size="17" font-weight="400" fill="#333" text-anchor="middle">文字</text>
+<text x="432.5" y="885.95" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">排版</text>
+<text x="507.5" y="885.95" font-size="17" font-weight="400" fill="#333" text-anchor="middle">更多</text>
+<text x="582.5" y="885.95" font-size="17" font-weight="400" fill="#333" text-anchor="middle">手势</text>
+<text x="660" y="834" font-size="14" font-weight="600" fill="#555">按钮（次要 / 主要）</text>
+<rect x="660" y="854" width="160" height="54" rx="8" fill="#ebebeb"/>
+<text x="740.0" y="889.0" font-size="22" font-weight="700" fill="#000" text-anchor="middle">清理进度</text>
+<rect x="840" y="854" width="160" height="54" rx="8" fill="#7f7f7f"/>
+<text x="920.0" y="889.0" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">重新扫描</text>
+<text x="80" y="972" font-size="14" font-weight="600" fill="#555">对话框：纯白、无描边、r14、左侧尖角，用于摘录和金句</text>
+<path d="M 150 992 L 330 992 Q 344 992 344 1006 L 344 1062 Q 344 1076 330 1076 L 150 1076 Q 136 1076 136 1062 L 136 1058 L 112 1047 L 136 1036 L 136 1006 Q 136 992 150 992 Z" fill="#ebebeb"/>
+<text x="240" y="1024" font-size="19" font-weight="400" fill="#333" text-anchor="middle">“道理不在书上，</text>
+<text x="240" y="1052" font-size="19" font-weight="400" fill="#333" text-anchor="middle">在走过的路里。”</text>
+<text x="900" y="972" font-size="14" font-weight="600" fill="#555">点阵纹理（仅页眉与继续卡片）</text>
+<rect x="900" y="986" width="310" height="110" rx="8" fill="#ebebeb"/>
+<defs><clipPath id="sd_clip"><rect x="900" y="986" width="310" height="110" rx="8"/></clipPath></defs>
+<g clip-path="url(#sd_clip)"><line x1="900.0" y1="986" x2="900.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="922.0" y1="986" x2="922.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="944.0" y1="986" x2="944.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="966.0" y1="986" x2="966.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="988.0" y1="986" x2="988.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1010.0" y1="986" x2="1010.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1032.0" y1="986" x2="1032.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1054.0" y1="986" x2="1054.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1076.0" y1="986" x2="1076.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1098.0" y1="986" x2="1098.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1120.0" y1="986" x2="1120.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1142.0" y1="986" x2="1142.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1164.0" y1="986" x2="1164.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1186.0" y1="986" x2="1186.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="1208.0" y1="986" x2="1208.0" y2="1096" stroke="#dedede" stroke-width="1"/>
+<line x1="900" y1="986.0" x2="1210" y2="986.0" stroke="#dedede" stroke-width="1"/>
+<line x1="900" y1="1008.0" x2="1210" y2="1008.0" stroke="#dedede" stroke-width="1"/>
+<line x1="900" y1="1030.0" x2="1210" y2="1030.0" stroke="#dedede" stroke-width="1"/>
+<line x1="900" y1="1052.0" x2="1210" y2="1052.0" stroke="#dedede" stroke-width="1"/>
+<line x1="900" y1="1074.0" x2="1210" y2="1074.0" stroke="#dedede" stroke-width="1"/>
+<line x1="900" y1="1096.0" x2="1210" y2="1096.0" stroke="#dedede" stroke-width="1"/>
+<circle cx="900.0" cy="986.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="900.0" cy="1030.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="900.0" cy="1074.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="922.0" cy="1008.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="922.0" cy="1030.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="922.0" cy="1052.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="922.0" cy="1096.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="944.0" cy="986.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="944.0" cy="1030.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="944.0" cy="1074.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="966.0" cy="1008.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="966.0" cy="1052.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="966.0" cy="1096.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="988.0" cy="986.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="988.0" cy="1008.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="988.0" cy="1030.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="988.0" cy="1074.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1010.0" cy="1008.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1010.0" cy="1052.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1010.0" cy="1096.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1032.0" cy="986.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1032.0" cy="1030.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1032.0" cy="1074.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1032.0" cy="1096.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1054.0" cy="986.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1054.0" cy="1008.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1054.0" cy="1052.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1054.0" cy="1096.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1076.0" cy="986.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1076.0" cy="1030.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1076.0" cy="1074.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1098.0" cy="1008.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1098.0" cy="1052.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1098.0" cy="1074.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1098.0" cy="1096.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1120.0" cy="986.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1120.0" cy="1030.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1120.0" cy="1074.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1142.0" cy="1008.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1142.0" cy="1052.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1142.0" cy="1096.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1164.0" cy="986.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1164.0" cy="1030.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1164.0" cy="1052.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1164.0" cy="1074.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1186.0" cy="1008.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1186.0" cy="1052.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1186.0" cy="1096.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1208.0" cy="986.0" r="2.4" fill="#bbbbbb"/>
+<circle cx="1208.0" cy="1030.0" r="1.4" fill="#cdcdcd"/>
+<circle cx="1208.0" cy="1074.0" r="1.4" fill="#cdcdcd"/></g>
+<text x="80" y="1118" font-size="14" font-weight="600" fill="#555">封面 + 进度标签</text>
+<defs><clipPath id="sb_c"><rect x="81" y="1133" width="76" height="108" rx="4"/></clipPath></defs>
+<image x="80" y="1132" width="78" height="110" href="data:image/png;base64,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" preserveAspectRatio="xMidYMid slice" clip-path="url(#sb_c)"/>
+<rect x="81" y="1133" width="76" height="108" rx="4" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="119" y="1217" width="34" height="20" rx="4" fill="#fff" stroke="#000" stroke-width="2"/>
+<text x="136" y="1231.5" font-size="11.5" font-weight="600" fill="#000" text-anchor="middle">61%</text>
+<text x="192" y="1160" font-size="16" font-weight="400" fill="#333">5:7 比例 · 2px 墨黑描边 · r4 圆角</text>
+<text x="192" y="1190" font-size="16" font-weight="400" fill="#333">进度标签白底黑边、压在封面右下角</text>
+<text x="192" y="1220" font-size="16" font-weight="400" fill="#333">未读 0% 也显示标签，保持位置稳定</text>
+<rect x="48" y="1274" width="1224" height="392" rx="8" fill="#fff"/>
+<text x="80" y="1320" font-size="20" font-weight="700" fill="#000">04  规则</text>
+<circle cx="94" cy="1353" r="3" fill="#7f7f7f"/>
+<text x="112" y="1358" font-size="16" font-weight="400" fill="#222">颜色只用纸白、浅灰面、中灰选中、墨黑与两级灰字；不用彩色、不用渐变和阴影。</text>
+<circle cx="94" cy="1383" r="3" fill="#7f7f7f"/>
+<text x="112" y="1388" font-size="16" font-weight="400" fill="#222">灰阶层次用平涂色块、点阵和粗细区分；点阵只做小面积纹理，不铺满书架。</text>
+<circle cx="94" cy="1413" r="3" fill="#7f7f7f"/>
+<text x="112" y="1418" font-size="16" font-weight="400" fill="#222">普通面板 / 卡片 / 按钮 / 标签 r8，加减键 r10，浮层卡片 r20 / 内卡 r14，封面与标签 r4，气泡 r14。</text>
+<circle cx="94" cy="1443" r="3" fill="#7f7f7f"/>
+<text x="112" y="1448" font-size="16" font-weight="400" fill="#222">不用直角矩形和直角细线；分隔线用 4px 圆头灰线，左右拉满到容器边缘，延伸到图标下方。</text>
+<circle cx="94" cy="1473" r="3" fill="#7f7f7f"/>
+<text x="112" y="1478" font-size="16" font-weight="400" fill="#222">导航只留文字；选中项用上窄下宽梯形（中灰底白字，上圆角下贴边）；开关与加减键用圆角方形。</text>
+<circle cx="94" cy="1503" r="3" fill="#7f7f7f"/>
+<text x="112" y="1508" font-size="16" font-weight="400" fill="#222">进度 / 亮度统一用浅灰圆角轨道 + 墨黑圆头填充；锁屏进度改为封面角上的倾斜印章。</text>
+<circle cx="94" cy="1533" r="3" fill="#7f7f7f"/>
+<text x="112" y="1538" font-size="16" font-weight="400" fill="#222">封面统一 5:7（首页 125×175，继续阅读 110×154），2px 墨黑描边，进度标签压右下角。</text>
+<circle cx="94" cy="1563" r="3" fill="#7f7f7f"/>
+<text x="112" y="1568" font-size="16" font-weight="400" fill="#222">列表行高 84–108px，标题 22–24 粗体，说明 15–16 灰字，右侧放数值或开关；行间用圆头灰线。</text>
+<circle cx="94" cy="1593" r="3" fill="#7f7f7f"/>
+<text x="112" y="1598" font-size="16" font-weight="400" fill="#222">阅读页保持纸白无装饰，正文宋体 26 / 行距 46；工具栏与快捷面板用浅灰浮层卡片承载控件。</text>
+<circle cx="94" cy="1623" r="3" fill="#7f7f7f"/>
+<text x="112" y="1628" font-size="16" font-weight="400" fill="#222">空状态居中：浅灰图形块 + 30px 粗体提示 + 18px 灰色引导，不放装饰性插画。</text>
+</svg>

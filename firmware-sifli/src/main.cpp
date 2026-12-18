@@ -3,6 +3,7 @@
 #include <rtdevice.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string>
 #include <board.h>
 #include <bf0_hal.h>
@@ -64,6 +65,10 @@ extern "C"
   void SD_card_power_on(void);
   rt_err_t msd_reinit(void);
   void bc601_tf_power_cycle(void);
+  extern volatile int g_usb_storage_ready;
+  int usbd_vbus_present(void);
+  uint8_t usbd_devctl_read(void);
+  void usbd_regs_read(uint32_t *power, uint32_t *usbcfg, uint32_t *faddr);
 }
 
 const char *TAG = "main";
@@ -277,6 +282,8 @@ static void request_flush(void)
     renderer->flush_display();
 }
 
+static int lock_year = 0;
+static int lock_weekday = 0;
 static void lock_clock(int *hh, int *mm, int *mon, int *day)
 {
   static rt_device_t rtc = RT_NULL;
@@ -288,7 +295,7 @@ static void lock_clock(int *hh, int *mm, int *mon, int *day)
     rt_uint32_t raw = 0;
     if (rt_device_control(rtc, RT_DEVICE_CTRL_RTC_GET_TIME, &raw) == RT_EOK) ts = (time_t)raw;
   }
-  *hh = -1; *mm = 0; *mon = 0; *day = 0;
+  *hh = -1; *mm = 0; *mon = 0; *day = 0; lock_year = 0; lock_weekday = 0;
   if (ts <= 0) return;
   long local = (long)ts + 8 * 3600;
   long days = local / 86400;
@@ -303,77 +310,252 @@ static void lock_clock(int *hh, int *mm, int *mon, int *day)
   unsigned mp = (5 * doy + 2) / 153;
   *day = (int)(doy - (153 * mp + 2) / 5 + 1);
   *mon = (int)(mp < 10 ? mp + 3 : mp - 9);
+  lock_year = (int)(yoe + era * 400 + (mp >= 10 ? 1 : 0));
+  lock_weekday = (int)((days + 4) % 7);
 }
 
-static void lock_dashes(Renderer *r, int x0, int x1, int y)
+static void lock_dots(Renderer *r, int x0, int x1, int y)
 {
-  r->needs_gray(0x99);
-  for (int x = x0; x < x1; x += 18) r->fill_rect(x, y, 9, 3, 0x99);
+  r->needs_gray(0x88);
+  for (int x = x0; x < x1; x += 10) ui_round_fill(r, x, y, 4, 3, 1, 0x88);
 }
 
-static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh, int mm)
+static int lock_isqrt(int v)
 {
-  const int W = Kk::W;
-  const int M = 54;
-  const int CW = W - M * 2;   /* 650 */
-  renderer->fill_rect(0, 0, W, Kk::H, 0x77);
-  ui_dither_mask(renderer, 0, 0, W, Kk::H);
-  /* 票根面板改线框：白底 + 黑色圆角实线（与电源菜单一致） */
-  ui_round_fill(renderer, M, 80, CW, 830, 6, Kk::PAPER);
-  ui_round_stroke(renderer, M, 80, CW, 830, 6, 3, Kk::INK);
+  if (v <= 0) return 0;
+  int s = (int)sqrtf((float)v);
+  while (s * s > v) s--;
+  while ((s + 1) * (s + 1) <= v) s++;
+  return s;
+}
 
-  /* 封面 */
+/* 逐行扫描的圆环：只画 r_in 以外、r_out 以内，并裁剪到 [x0,x1)×[y0,y1) */
+static void lock_ring_clip(Renderer *r, int cx, int cy, int r_out, int r_in, uint8_t color,
+                           int x0, int y0, int x1, int y1)
+{
+  if (r_in < 0) r_in = 0;
+  if (r_in > r_out) r_in = r_out;
+  for (int dy = -r_out; dy <= r_out; dy++)
   {
-    const int bw = 250, bh = 340;
-    int bx = W / 2 - bw / 2, by = 116;
-    int ox, oy, ow, oh;
-    if (has_book) ui_cover_prefetch(last);
-    if (has_book && ui_cover_blit_fit_cached(renderer, last, bx, by, bw, bh, &ox, &oy, &ow, &oh))
+    int y = cy + dy;
+    if (y < y0 || y >= y1) continue;
+    int ho = lock_isqrt(r_out * r_out - dy * dy);
+    int hi = (dy >= -r_in && dy <= r_in) ? lock_isqrt(r_in * r_in - dy * dy) : -1;
+    if (hi < 0)
     {
-      renderer->fill_rect(ox - 4, oy - 4, ow + 8, 4, Kk::PAPER);
-      renderer->fill_rect(ox - 4, oy + oh, ow + 8, 4, Kk::PAPER);
+      int a = cx - ho < x0 ? x0 : cx - ho;
+      int b = cx + ho >= x1 ? x1 - 1 : cx + ho;
+      if (b >= a) r->fill_rect(a, y, b - a + 1, 1, color);
+      continue;
     }
-    else
+    int l0 = cx - ho, l1 = cx - hi - 1;
+    if (l1 >= l0)
     {
-      Kk::text_c(renderer, W / 2, by + bh / 2 - 20, "读书", 40, true, Kk::SUBTLE);
+      int a = l0 < x0 ? x0 : l0;
+      int b = l1 >= x1 ? x1 - 1 : l1;
+      if (b >= a) r->fill_rect(a, y, b - a + 1, 1, color);
+    }
+    int r0 = cx + hi + 1, r1 = cx + ho;
+    if (r1 >= r0)
+    {
+      int a = r0 < x0 ? x0 : r0;
+      int b = r1 >= x1 ? x1 - 1 : r1;
+      if (b >= a) r->fill_rect(a, y, b - a + 1, 1, color);
     }
   }
-  renderer->fill_rect(M + 32, 492, CW - 64, 2, 0xAA);
+}
 
-  const char *title = has_book ? epub_list_state.epub_list[last].title : "尚未开始阅读";
-  Kk::text_fit(renderer, M + 32, 516, CW - 200, title, 34, true, Kk::INK);
-  Kk::text(renderer, M + 32, 562, "本次阅读", Kk::PX_SMALL, false, Kk::SUBTLE);
+/* 在票面上打一个圆孔：露出与全屏背景无缝衔接的灰底 + 3px 网点 */
+static void lock_punch(Renderer *r, int cx, int cy, int rad)
+{
+  r->fill_circle(cx, cy, rad, 0x77);
+  int y_start = cy - rad;
+  int yy = ((y_start % 3) + 3) % 3;
+  if (yy != 0) yy = 3 - yy;
+  yy += y_start;
+  for (; yy <= cy + rad; yy += 3)
+  {
+    int dy = yy - cy;
+    int rem = rad * rad - dy * dy;
+    if (rem < 0) continue;
+    int half = lock_isqrt(rem);
+    int xoff = ((yy / 3) & 1) ? 1 : 0;
+    int xa = cx - half, xb = cx + half;
+    int m = ((xoff - xa) % 3 + 3) % 3;
+    for (int xx = xa + m; xx <= xb; xx += 3)
+      r->fill_rect(xx, yy, 1, 1, 0);
+  }
+}
 
-  int pct = 0;
-  char pos[32] = "";
+/* 居中文字，放不下时按 UTF-8 截断加省略号 */
+static void lock_text_fit_c(Renderer *r, int cx, int y_top, int max_w, const char *s,
+                            int px, bool bold, uint8_t color)
+{
+  if (!s || !s[0]) return;
+  if (Kk::text_width(r, s, px, bold) <= max_w)
+  {
+    Kk::text_c(r, cx, y_top, s, px, bold, color);
+    return;
+  }
+  char buf[160];
+  int n = 0, last = 0;
+  const int ew = Kk::text_width(r, "…", px, bold);
+  buf[0] = 0;
+  while (s[n] && n < (int)sizeof(buf) - 5)
+  {
+    unsigned char c = (unsigned char)s[n];
+    int len = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+    if (n + len >= (int)sizeof(buf) - 2) break;
+    memcpy(buf + n, s + n, len);
+    n += len;
+    buf[n] = 0;
+    if (Kk::text_width(r, buf, px, bold) + ew > max_w)
+    {
+      buf[last] = 0;
+      break;
+    }
+    last = n;
+  }
+  if (last == 0)
+  {
+    unsigned char c = (unsigned char)s[0];
+    int len = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+    int sl = (int)strlen(s);
+    if (len > sl) len = sl;
+    memcpy(buf, s, len);
+    buf[len] = 0;
+  }
+  strncat(buf, "…", sizeof(buf) - strlen(buf) - 1);
+  Kk::text_c(r, cx, y_top, buf, px, bold, color);
+}
+
+static void lock_ellipse(Renderer *r, int cx, int cy, int rx, int ry, float ang, uint8_t color)
+{
+  const float ca = cosf(ang), sa = sinf(ang);
+  const int ext = (int)sqrtf((float)(rx * rx)) + 1;
+  for (int y = -ry - 2; y <= ry + 2; y++)
+  {
+    for (int x = -ext; x <= ext; x++)
+    {
+      const float lx = x * ca + y * sa;
+      const float ly = -x * sa + y * ca;
+      if ((lx * lx) / (float)(rx * rx) + (ly * ly) / (float)(ry * ry) <= 1.0f)
+        r->fill_rect(cx + x, cy + y, 1, 1, color);
+    }
+  }
+}
+
+static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh, int mm,
+                             int mon, int day)
+{
+  Renderer *r = renderer;
+  const int W = Kk::W;
+  r->fill_rect(0, 0, W, Kk::H, 173);
+
+  /* 窄长票根 352×880 */
+  const int TW = 352, TH = 880;
+  const int TX = (W - TW) / 2, TY = (Kk::H - TH) / 2;
+  const int IX = TX + 36, IW = TW - 72;
+  const int CX = W / 2;
+  const int TEAR = TY + 716;
+  Kk::fill(r, TX, TY, TW, TH, 20, Kk::PAPER);
+  ui_round_stroke(r, TX, TY, TW, TH, 20, 2, Kk::INK);
+
+  auto punch = [&](int cx, int cy, int rad) {
+    r->fill_circle(cx, cy, rad, 173);
+    ui_round_stroke(r, cx - rad, cy - rad, rad * 2, rad * 2, rad, 2, Kk::INK);
+  };
+  for (int i = 0; i < 13; i++)
+  {
+    const int cx = TX + 30 + (i * 2 + 1) * (TW - 60) / 26;
+    punch(cx, TY, 6);
+    punch(cx, TY + TH, 6);
+  }
+  for (int i = 0; i < 34; i++)
+  {
+    const int cy = TY + 30 + (i * 2 + 1) * (TH - 60) / 68;
+    if (cy > TEAR - 26 && cy < TEAR + 26) continue;
+    punch(TX, cy, 6);
+    punch(TX + TW, cy, 6);
+  }
+  punch(TX, TEAR, 11);
+  punch(TX + TW, TEAR, 11);
+  for (int i = 0; i < 20; i++)
+  {
+    const int hx = TX + 34 + i * (TW - 68) / 19;
+    r->fill_circle(hx, TEAR, 4, 173);
+  }
+
+  /* 票头 */
+  Kk::text_c(r, CX, TY + 32, "读 书 票 根", 22, true, Kk::INK);
+  Kk::rule_full(r, IX, TY + 40, 74, Kk::G_RULE);
+  Kk::rule_full(r, CX + 78, TY + 40, 74, Kk::G_RULE);
+
+  /* 封面 200×280 */
+  const int bw = 200, bh = 280, bx = CX - bw / 2, by = TY + 76;
   if (has_book)
   {
-    const EpubListItem &it = epub_list_state.epub_list[last];
-    if (it.pages_in_current_section)
-      pct = (int)it.current_page * 100 / (int)it.pages_in_current_section;
-    rt_snprintf(pos, sizeof(pos), "第 %d 章 · 第 %d 页", it.current_section + 1,
-                it.current_page + 1);
+    ui_cover_prefetch(last);
+    if (!ui_cover_blit_cover_cached(r, last, bx, by, bw, bh))
+      ui_cover_draw_generated(r, bx, by, bw, bh, epub_list_state.epub_list[last].title,
+                              epub_list_state.epub_list[last].path);
   }
-  Kk::text_r(renderer, W - M - 32, 500, "正文", Kk::PX_SMALL, false, Kk::SUBTLE);
-  char pb[16];
-  rt_snprintf(pb, sizeof(pb), "%d%%", pct);
-  Kk::text_r(renderer, W - M - 32, 528, pb, 34, false, Kk::INK);
-  Kk::progress(renderer, M + 32, 610, CW - 64, 10, pct, Kk::INK, Kk::TRACK);
-  if (pos[0]) Kk::text(renderer, M + 32, 646, pos, Kk::PX_TINY, false, Kk::SUBTLE);
+  else
+  {
+    ui_cover_draw_generated(r, bx, by, bw, bh, "读书", "obook");
+  }
 
-  lock_dashes(renderer, M + 32, W - M - 32, 700);
+  const EpubListItem *it = has_book ? &epub_list_state.epub_list[last] : nullptr;
+  int pct = 0;
+  if (it)
+  {
+    pct = it->progress_pct > 100 ? 100 : (int)it->progress_pct;
+    if (pct == 0 && it->pages_in_current_section)
+      pct = (int)it->current_page * 100 / (int)it->pages_in_current_section;
+  }
 
+  /* 已读印章：倾斜椭圆双环，挂在封面右上角 */
+  {
+    const float ang = -12.0f * 3.14159265f / 180.0f;
+    const int scx = 466, scy = TY + 88;
+    lock_ellipse(r, scx, scy, 48, 34, ang, 102);
+    lock_ellipse(r, scx, scy, 45, 31, ang, Kk::PAPER);
+    lock_ellipse(r, scx, scy, 42, 28, ang, 102);
+    lock_ellipse(r, scx, scy, 40, 26, ang, Kk::PAPER);
+    char sb[24];
+    rt_snprintf(sb, sizeof(sb), "已读 %d%%", pct);
+    Kk::text_c(r, scx, scy - 11, sb, 22, true, Kk::G_MUTE);
+  }
+
+  /* 书名 / 章节 */
+  const char *title = has_book ? epub_list_state.epub_list[last].title : "尚未开始阅读";
+  lock_text_fit_c(r, CX, TY + 412, IW, title, 28, true, Kk::INK);
+  char pos[48] = "";
+  if (it)
+  {
+    if (it->pages_in_current_section > 0)
+      rt_snprintf(pos, sizeof(pos), "第 %d 章 · 第 %d 页", it->current_section + 1,
+                  it->current_page + 1);
+    else
+      rt_snprintf(pos, sizeof(pos), "第 %d 章", it->current_section + 1);
+  }
+  if (pos[0]) Kk::text_c(r, CX, TY + 446, pos, 22, false, Kk::G_MUTE);
+
+  /* 时间区域 + 点阵纹理 */
+  Kk::dot_texture(r, IX, TY + 500, IW, 180, 22);
+  Kk::text_c(r, CX, TY + 514, "上次打开设备时间", 24, false, Kk::G_MUTE);
   char tb[8];
   if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
   else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
-  Kk::text(renderer, M + 32, 740, tb, 64, true, Kk::INK);
-
-  /* 撕票口 */
-  for (int x = M + 26; x < W - M - 10; x += 46)
-  {
-    renderer->fill_circle(x, 908, 12, 0x77);
-  }
-  Kk::text_c(renderer, W / 2, 956, "按电源键唤醒", Kk::PX_SMALL, false, Kk::PAPER);
+  Kk::text_c(r, CX, TY + 554, tb, 70, true, Kk::INK);
+  char db[48];
+  static const char *kWd[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+  if (mon > 0)
+    rt_snprintf(db, sizeof(db), "%d 年 %d 月 %d 日 · %s", lock_year, mon, day, kWd[lock_weekday]);
+  else
+    rt_snprintf(db, sizeof(db), "时间未校准");
+  Kk::text_c(r, CX, TY + 642, db, 22, false, Kk::G_MUTE);
+  Kk::text_c(r, CX, TEAR + 46, "按电源键唤醒", 28, false, Kk::INK);
 }
 
 static void draw_lock_cover(Renderer *renderer, int last, bool has_book, int hh, int mm)
@@ -387,6 +569,12 @@ static void draw_lock_cover(Renderer *renderer, int last, bool has_book, int hh,
   {
     renderer->fill_rect(ox - 6, oy - 6, ow + 12, 6, Kk::PAPER);
     renderer->fill_rect(ox - 6, oy + oh, ow + 12, 6, Kk::PAPER);
+  }
+  else
+  {
+    ui_cover_draw_generated(renderer, 96, 96, W - 192, 760,
+                            has_book ? epub_list_state.epub_list[last].title : "读书",
+                            has_book ? epub_list_state.epub_list[last].path : "obook");
   }
   char tb[8];
   if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
@@ -433,13 +621,15 @@ static void draw_lock_collage(Renderer *renderer, int hh, int mm)
       ui_cover_prefetch(i);
       if (!ui_cover_blit_fit_cached(renderer, i, cx, cy, cw, ch, &ox, &oy, &ow, &oh))
       {
-        Kk::text_c(renderer, cx + cw / 2, cy + ch / 2, "书", 40, false, Kk::SUBTLE);
+        ui_cover_draw_generated(renderer, cx, cy, cw, ch,
+                                epub_list_state.epub_list[i].title,
+                                epub_list_state.epub_list[i].path);
       }
     }
   }
   /* 顶部书名带 */
   renderer->fill_rect(0, 0, W, 76, Kk::PAPER);
-  Kk::text(renderer, 40, 18, "我的书架", 48, true, Kk::INK);
+  Kk::text(renderer, 40, 22, "我的书架", 48, true, Kk::INK);
   char tb[8];
   if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
   else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
@@ -477,7 +667,7 @@ void draw_welcome_page(Battery *battery)
   if (style == 1) draw_lock_cover(renderer, last, has_book, hh, mm);
   else if (style == 2) draw_lock_collage(renderer, hh, mm);
   else if (style == 3) draw_lock_plain(renderer, last, has_book, hh, mm, mon, day);
-  else draw_lock_ticket(renderer, last, has_book, hh, mm);
+  else draw_lock_ticket(renderer, last, has_book, hh, mm, mon, day);
 
   ui_gray_end();
   request_flush();
@@ -551,9 +741,13 @@ static int usbstat(int argc, char **argv)
   (void)argc; (void)argv;
   rt_device_t d = rt_device_find("usbd");
   udevice_t ud = d ? rt_usbd_find_device((udcd_t)d) : RT_NULL;
-  rt_kprintf("usb: udc=%p state=%d backend=%s\n", (void *)d,
-             ud ? (int)ud->state : -1,
-             rt_device_find("sd0") ? "sd0" : "elmblk0");
+  uint32_t power = 0, usbcfg = 0, faddr = 0;
+  usbd_regs_read(&power, &usbcfg, &faddr);
+  rt_kprintf("usb: udc=%p state=%d backend=%s vbus=%d devctl=0x%02x power=0x%02x cfg=0x%02x faddr=%u\n",
+             (void *)d, ud ? (int)ud->state : -1,
+             rt_device_find("sd0") ? "sd0" : "elmblk0",
+             usbd_vbus_present(), (unsigned)usbd_devctl_read(),
+             (unsigned)power, (unsigned)usbcfg, (unsigned)faddr);
   return 0;
 }
 MSH_CMD_EXPORT(usbstat, usb device state);
@@ -841,7 +1035,7 @@ extern "C" void ui_backlight_reassert(void)
   {
     return;
   }
-  ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+  ui_board_frontlight_apply(ui_settings().light_on ? ui_settings().cold : 0, ui_settings().light_on ? ui_settings().warm : 0);
 }
 
 /* USB MSC 是否已被 PC 配置（枚举完成） */
@@ -1039,7 +1233,7 @@ void main_task(void *param)
   }
 
   bluetooth_ui_enabled = ui_settings().bt_enabled ? true : false;
-  ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+  ui_board_frontlight_apply(ui_settings().light_on ? ui_settings().cold : 0, ui_settings().light_on ? ui_settings().warm : 0);
 
   if (button_controls->did_wake_from_deep_sleep())
   {
@@ -1082,15 +1276,28 @@ void main_task(void *param)
     {
       static bool s_usb_mode = false;
       static bool s_usb_reg_open = false;
+      static int s_usb_lost = 0;
+      static bool s_usb_vbus_seen = false;
       if (ui_usb_mode_request && !s_usb_reg_open)
       {
         rt_device_t ureg = rt_device_find("usb_reg");
-        if (ureg) s_usb_reg_open = (rt_device_open(ureg, RT_DEVICE_OFLAG_RDWR) == RT_EOK);
+        if (ureg)
+        {
+          rt_err_t r = rt_device_open(ureg, RT_DEVICE_OFLAG_RDWR);
+          /* rt_device_open 不会触发 rt_usb_control：必须显式发 OPEN 才会打开
+           * USB PHY/软连接，PC 此时才开始枚举（开机不再连 USB，避免抢读 sd0）。 */
+          rt_device_control(ureg, RT_DEVICE_OFLAG_OPEN, RT_NULL);
+          s_usb_reg_open = (r == RT_EOK);
+          s_usb_lost = 0;
+          s_usb_vbus_seen = false;
+          rt_kprintf("[usbmode] usb device enable r=%d\n", (int)r);
+        }
       }
       const bool cfg = usb_msc_configured();
-      /* 手动模式：只有用户在文件页点「U 盘模式」后才卸载本地文件系统。
-       * 否则插着 USB 刷机/充电时 PC 枚举 MSC 会把 / 与 /sdcard 卸掉，
-       * 导致书架/设置/TF 全部不可用（2026-12-12 实测）。 */
+      if (cfg && usbd_vbus_present())
+        s_usb_vbus_seen = true;
+      const bool vbus_lost = s_usb_vbus_seen && !usbd_vbus_present();
+      /* 手动模式：只有用户在文件页点「U 盘模式」后才卸载本地文件系统。 */
       const bool want_usb = cfg && ui_usb_mode_request != 0;
       if (want_usb && !s_usb_mode)
       {
@@ -1115,20 +1322,39 @@ void main_task(void *param)
         }
         /* New-2：MSC 后端可能是 TF（sd0 优先），双卷同卸，避免陈旧 FAT 回写 */
         rt_kprintf("[usbmode] enter: unmount sdcard+root\n");
+        g_usb_storage_ready = 0;
         dfs_unmount("/sdcard");
         dfs_unmount("/");
+        s_usb_lost = 0;
+        s_usb_vbus_seen = false;
         s_usb_mode = true;
+        g_usb_storage_ready = 1;   /* 卸载完成，usb_disk 可以开始读 sd0 */
         draw_usb_storage_page();
         rt_kprintf("[usbmode] enter done\n");
       }
-      else if (!cfg && s_usb_mode)
+      else if (s_usb_mode)
+      {
+        /* 退出条件：主机断开（拔线/挂起 → HAL 报 suspend/disconnect，core state 离开
+         * CONFIGURED）或 VBUS 持续掉电。用 5×200ms 去抖，避免主机 USB reset 时误退。 */
+        if (!cfg || vbus_lost)
+          ++s_usb_lost;
+        else
+          s_usb_lost = 0;
+      }
+      if (s_usb_mode && s_usb_lost >= 5)
       {
         s_usb_mode = false;
+        g_usb_storage_ready = 0;
         ui_usb_mode_request = 0;
+        rt_kprintf("[usbmode] exit cfg=%d vbus_lost=%d\n", cfg ? 1 : 0, vbus_lost ? 1 : 0);
         if (s_usb_reg_open)
         {
           rt_device_t ureg = rt_device_find("usb_reg");
-          if (ureg) rt_device_close(ureg);
+          if (ureg)
+          {
+            rt_device_control(ureg, RT_DEVICE_OFLAG_CLOSE, RT_NULL);
+            rt_device_close(ureg);
+          }
           s_usb_reg_open = false;
         }
         dfs_mount("flash0", "/", "elm", 0, 0);

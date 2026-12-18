@@ -10,8 +10,16 @@
 
 /* USB MSC 读路径诊断快照（单线环境下事后通过 msh usbdiag 读取） */
 volatile unsigned int g_msc_seq, g_msc_done, g_msc_stage, g_msc_pos, g_msc_cnt;
+/* 主循环完成 / 与 /sdcard 卸载后才置 1；此前主机发来的扇区读写先等待，
+ * 避免 PC 枚举后抢在卸载前读 sd0（与 FatFs 并发）。 */
+volatile int g_usb_storage_ready;
 
 static rt_device_t _backend_dev;
+static void _wait_storage_ready(void)
+{
+    for (int i = 0; i < 500 && !g_usb_storage_ready; ++i)
+        rt_thread_mdelay(10);
+}
 static rt_device_t _backend(void)
 {
     rt_device_t d = _backend_dev;
@@ -83,6 +91,7 @@ static void _vbr_scale(uint8_t *p, int mul)
 
 static rt_size_t _usbdisk_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_size_t count)
 {
+    _wait_storage_ready();
     rt_device_t b = _backend();
     (void)dev;
     if (!b) return 0;
@@ -103,6 +112,7 @@ static rt_size_t _usbdisk_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_s
 
 static rt_size_t _usbdisk_write(rt_device_t dev, rt_off_t pos, const void *buffer, rt_size_t count)
 {
+    _wait_storage_ready();
     rt_device_t b = _backend();
     (void)dev;
     if (!b) return 0;

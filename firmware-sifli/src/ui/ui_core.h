@@ -12,7 +12,7 @@ namespace UiTheme
   const int SCREEN_H = 1024;
   const int STATUS_H = 44;          // 顶部状态栏
   const int NAV_H = 88;             // 底部浮动标签栏
-  const int NAV_Y = 887;            // 止于局刷安全边界 975
+  const int NAV_Y = 920;            // 底部安全边 16px（1024-88-16）
   const int CONTENT_Y = STATUS_H;
   const int CONTENT_H = NAV_Y - STATUS_H;
   const int PAD = 12;
@@ -30,7 +30,7 @@ namespace UiTheme
   const uint8_t G_AUX     = 153;
   const uint8_t G_HAIR    = 187;
   const uint8_t G_FRAME   = 204;
-  const uint8_t G_CARD    = 238;
+  const uint8_t G_CARD    = 170;
   const uint8_t G_PAPER   = 255;
   const uint8_t GRAY_TEXT = 0;
   const uint8_t GRAY_TEXT_LIGHT = 0;
@@ -61,8 +61,10 @@ inline void ui_text_gray(Renderer *r, int x, int y_top, const char *text,
 void ui_text_tracked(Renderer *r, int x, int y_top, const char *text,
                      int tracking, bool bold = false, uint8_t level = UiTheme::GRAY_TEXT);
 
-// 2px 发丝线
+// 2px 发丝线（旧接口，内部改为 4px 圆角分隔条）
 void ui_hairline(Renderer *r, int x, int y, int w);
+// 圆角分隔条：4px 厚、两端半圆；y 与旧 2px 发丝线对齐（条覆盖 y-1..y+2）。
+void ui_rule_bar(Renderer *r, int x, int y, int w, uint8_t color = 0);
 // 圆角矩形：填充 / 描边（描边靠外层填黑、内层填白实现）
 void ui_round_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color);
 void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int thickness = 2,
