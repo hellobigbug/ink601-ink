@@ -28,3 +28,6 @@ __pycache__/
 
 # 生成的字体头（由 scripts/generate_fonts.sh 产出）
 firmware-sifli/scripts/regular_font.h
+
+# 调试/构建中间过程文件
+.tmp-*
