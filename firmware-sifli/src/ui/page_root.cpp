@@ -151,34 +151,31 @@ void show_opening_hint(UiApp &app, const char *title)
   }
 
   /* “全部书籍”标签与书架面板连成一体：逐行扫描填充合并后的轮廓，
-   * 顶部 18px 圆角、左侧衔接内凹 R28、右侧 R160 大圆弧平滑收进面板右边，
+   * 顶部 18px 圆角、左侧衔接内凹 R28 与面板顶边相切、右侧竖直边与面板右边同一直线，
    * 底部与面板同色无缝衔接，无凸角、无缝隙。 */
   void draw_all_tag_merged(Renderer *r)
   {
     const int cx = 628, top = 84, jt = 144, bh = 98;
     const float slope = 0.176327f;
     const float th = bh - (jt - top) * slope;            /* 87.42 */
-    const float topLx = cx - th, topRx = cx + th;        /* 540.58 / 715.42 */
-    const float cLx = topLx + 18.0f * 0.8391f, cLy = top + 18.0f; /* 左侧顶部圆角圆心 */
-    const float cRx = topRx - 18.0f * 0.8391f;           /* 右侧顶部圆角圆心 */
-    const float fLx = (cx - bh) - 28.0f * 0.8391f, fLy = jt - 28.0f;
-    const float rCx = 566.0f, rCy = 158.0f;              /* 右侧 R160 圆弧圆心 */
-    for (int y = top; y <= 158; y++)
+    const float topLx = cx - th;                         /* 540.58 */
+    const float cLx = topLx + 18.0f * 0.8391f;           /* 左侧顶部圆角圆心 */
+    const float cRx = 726.0f - 18.0f;                    /* 右侧顶部圆角圆心（右边竖直） */
+    const float fLx = (cx - bh) - 28.0f * 0.8391f;
+    for (int y = top; y <= 152; y++)
     {
       float l, rr;
       if (y < jt)
       {
         if (y <= 98) l = cLx - sqrtf(324.0f - (float)(y - 102) * (y - 102));
         else if (y <= 120) l = topLx - (float)(y - top) * slope;
-        else l = fLx + sqrtf(784.0f - (float)(y - (int)fLy) * (y - (int)fLy));
-        if (y <= 98) rr = cRx + sqrtf(324.0f - (float)(y - 102) * (y - 102));
-        else if (y <= 130) rr = topRx + (float)(y - top) * slope;
-        else rr = rCx + sqrtf(25600.0f - (float)(y - 158) * (y - 158));
+        else l = fLx + sqrtf(784.0f - (float)(y - 116) * (y - 116));
+        rr = (y <= 102) ? (cRx + sqrtf(324.0f - (float)(y - 102) * (y - 102))) : 726.0f;
       }
       else
       {
         l = 530.0f;
-        rr = rCx + sqrtf(25600.0f - (float)(y - 158) * (y - 158));
+        rr = 726.0f;
       }
       int x0 = (int)floorf(l + 0.5f);
       int x1 = (int)floorf(rr + 0.5f);
@@ -827,7 +824,7 @@ public:
       }
       /* 全部书籍：与书架面板同底色一体化圆角标签（顶部圆角18、左侧内凹R28、右侧大圆弧R160） */
       draw_all_tag_merged(r);
-      Kk::text_c(r, 628, 96, "全部书籍", 23, true, Kk::INK);
+      Kk::text_c(r, 632, 96, "全部书籍", 23, true, Kk::INK);
       g_ui_controls.add(530, 70, 196, 84, ID_ALL_TAG, UI_CTL_TAP);
 
       /* 继续阅读卡片：参考稿布局，左文右封面，封面左缘自然过渡到浅色底，无点阵 */
