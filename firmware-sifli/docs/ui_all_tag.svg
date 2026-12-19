@@ -5,7 +5,7 @@
 <rect width="758" height="740" fill="#FFFFFF"/>
 <text x="32" y="24" font-size="18" font-weight="700">全部书籍标签 · 右边竖直与面板齐平，圆角半径统一为 8px（与书架面板一致）</text>
 <g transform="translate(0,60)"><path d="M 40 144 L 523.29 144 A 8.0 8.0 0 0 0 531.17 137.39 L 539.41 90.61 A 8.0 8.0 0 0 1 547.29 84.00 L 718.00 84.00 A 8.0 8.0 0 0 1 726.00 92.00 L 726 348 Q 726 356 718 356 L 40 356 Q 32 356 32 348 L 32 152 Q 32 144 40 144 Z" fill="#AAAAAA"/>
-<text x="633.3" y="123.0" font-size="23" font-weight="700" text-anchor="middle" fill="#000000">全部书籍</text></g>
+<text x="633.3" y="127.0" font-size="23" font-weight="700" text-anchor="middle" fill="#000000">全部书籍</text></g>
 <text x="32" y="414" font-size="18" font-weight="700">细节放大 ×2.15（左：R8 内凹圆角融入面板 · 右：竖直边线与面板齐平）</text>
 <defs><clipPath id="zl"><rect x="32" y="426" width="330" height="240" rx="8"/></clipPath><clipPath id="zr"><rect x="396" y="426" width="330" height="240" rx="8"/></clipPath></defs>
 <g clip-path="url(#zl)"><rect x="32" y="426" width="330" height="240" fill="#F5F5F5"/>

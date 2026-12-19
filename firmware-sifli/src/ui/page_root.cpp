@@ -824,7 +824,7 @@ public:
       }
       /* 全部书籍：与书架面板同底色一体化圆角标签（顶部圆角18、左侧内凹R28、右侧大圆弧R160） */
       draw_all_tag_merged(r);
-      Kk::text_c(r, 632, 96, "全部书籍", 23, true, Kk::INK);
+      Kk::text_c(r, 632, 100, "全部书籍", 23, true, Kk::INK);
       g_ui_controls.add(530, 70, 196, 84, ID_ALL_TAG, UI_CTL_TAP);
 
       /* 继续阅读卡片：参考稿布局，左文右封面，封面左缘自然过渡到浅色底，无点阵 */
