@@ -854,9 +854,8 @@ public:
           r->fill_rect(M + CW - inset, CY + CH - 1 - i, inset, 1, 255);
         }
       }
-      /* 左侧文字：小标 / 书名 / 章节（上）/ 书摘（下）/ 进度 */
-      Kk::text(r, 64, 706, "继续阅读", 20, true, Kk::G_MUTE);
-      Kk::text_fit(r, 64, 732, cov_x - 64 - 80, book_title(it), 32, true, Kk::INK);
+      /* 左侧文字：书名 / 章节+进度（上）/ 书摘（下） */
+      Kk::text_fit(r, 64, 710, cov_x - 64 - 80, book_title(it), 32, true, Kk::INK);
       char chp[32];
       if (it.pages_in_current_section > 0)
         rt_snprintf(chp, sizeof(chp), "第 %d 章 · 第 %d 页", it.current_section + 1, it.current_page + 1);
@@ -864,8 +863,8 @@ public:
         rt_snprintf(chp, sizeof(chp), "第 %d 章", it.current_section + 1);
       char pb[16];
       rt_snprintf(pb, sizeof(pb), "%d%%", book_pct(it));
-      Kk::text(r, 64, 776, chp, 22, true, Kk::INK);
-      Kk::text(r, 64 + Kk::text_width(r, chp, 22, true) + 16, 776, pb, 22, true, Kk::INK);
+      Kk::text(r, 64, 752, chp, 22, true, Kk::INK);
+      Kk::text(r, 64 + Kk::text_width(r, chp, 22, true) + 16, 752, pb, 22, true, Kk::INK);
       const char *ex = ui_book_excerpt_for(it.path);
       if (!ex || !ex[0]) ex = "继续上次的阅读，回到故事里。";
       int starts[4], lens[4];
@@ -877,7 +876,7 @@ public:
         if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
         memcpy(line, ex + starts[q], len);
         line[len] = 0;
-        Kk::text(r, 64, 806 + q * 28, line, 22, false, Kk::G_MUTE);
+        Kk::text(r, 64, 790 + q * 28, line, 22, false, Kk::G_MUTE);
       }
       g_ui_controls.add(M, CY, CW, CH, ID_HOME_CONTINUE, UI_CTL_TAP);
     }
