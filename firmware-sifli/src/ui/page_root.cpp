@@ -150,6 +150,44 @@ void show_opening_hint(UiApp &app, const char *title)
     return slash ? slash + 1 : it.path;
   }
 
+  /* “全部书籍”标签与书架面板连成一体：逐行扫描填充合并后的轮廓，
+   * 顶部 18px 圆角、左侧衔接内凹 R28、右侧 R160 大圆弧平滑收进面板右边，
+   * 底部与面板同色无缝衔接，无凸角、无缝隙。 */
+  void draw_all_tag_merged(Renderer *r)
+  {
+    const int cx = 628, top = 84, jt = 144, bh = 98;
+    const float slope = 0.176327f;
+    const float th = bh - (jt - top) * slope;            /* 87.42 */
+    const float topLx = cx - th, topRx = cx + th;        /* 540.58 / 715.42 */
+    const float cLx = topLx + 18.0f * 0.8391f, cLy = top + 18.0f; /* 左侧顶部圆角圆心 */
+    const float cRx = topRx - 18.0f * 0.8391f;           /* 右侧顶部圆角圆心 */
+    const float fLx = (cx - bh) - 28.0f * 0.8391f, fLy = jt - 28.0f;
+    const float rCx = 566.0f, rCy = 158.0f;              /* 右侧 R160 圆弧圆心 */
+    for (int y = top; y <= 158; y++)
+    {
+      float l, rr;
+      if (y < jt)
+      {
+        if (y <= 98) l = cLx - sqrtf(324.0f - (float)(y - 102) * (y - 102));
+        else if (y <= 120) l = topLx - (float)(y - top) * slope;
+        else l = fLx + sqrtf(784.0f - (float)(y - (int)fLy) * (y - (int)fLy));
+        if (y <= 98) rr = cRx + sqrtf(324.0f - (float)(y - 102) * (y - 102));
+        else if (y <= 130) rr = topRx + (float)(y - top) * slope;
+        else rr = rCx + sqrtf(25600.0f - (float)(y - 158) * (y - 158));
+      }
+      else
+      {
+        l = 530.0f;
+        rr = rCx + sqrtf(25600.0f - (float)(y - 158) * (y - 158));
+      }
+      int x0 = (int)floorf(l + 0.5f);
+      int x1 = (int)floorf(rr + 0.5f);
+      if (x0 < 32) x0 = 32;
+      if (x1 > 725) x1 = 725;
+      if (x1 >= x0) r->fill_rect(x0, y, x1 - x0 + 1, 1, Kk::G_CARD);
+    }
+  }
+
   void draw_cover(Renderer *r, int index, const EpubListItem &it, int x, int y, int w, int h)
   {
     ui_cover_prefetch(index);
@@ -808,12 +846,10 @@ public:
         g_ui_controls.add(cx - cw / 2 - 4, by, cw + 8, ch + 32,
                           ID_LIB_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
       }
-      /* 全部书籍：与书架面板同底色，靠右贴书架边缘 */
-      Kk::trapezoid(r, 628, 74, 144, 83, 99, 8, Kk::G_CARD);
-      /* 与书架面板直接连成一体：向下多铺一段同色，完全盖住面板右上圆角，杜绝缝线 */
-      r->fill_rect(530, 144, 196, 22, Kk::G_CARD);
-      Kk::text_c(r, 628, 95, "全部书籍", 23, true, Kk::INK);
-      g_ui_controls.add(530, 70, 196, 74, ID_ALL_TAG, UI_CTL_TAP);
+      /* 全部书籍：与书架面板同底色一体化圆角标签（顶部圆角18、左侧内凹R28、右侧大圆弧R160） */
+      draw_all_tag_merged(r);
+      Kk::text_c(r, 628, 96, "全部书籍", 23, true, Kk::INK);
+      g_ui_controls.add(530, 70, 196, 84, ID_ALL_TAG, UI_CTL_TAP);
 
       /* 继续阅读卡片：参考稿布局，左文右封面，封面左缘自然过渡到浅色底，无点阵 */
       const EpubListItem &it = epub_list_state.epub_list[last];

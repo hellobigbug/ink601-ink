@@ -196,6 +196,9 @@ void progress_bar(Renderer *r, int x, int y, int w, int pct, int h = 16,
 // 上窄下宽的圆角梯形标签：仅顶部两角圆角，底边平直
 void trapezoid(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
                int radius, uint8_t color);
+// 同上，但底部两角也按 radius_bottom 做圆角（导航选中标签）
+void trapezoid_rounded(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
+                       int radius_top, int radius_bottom, uint8_t color);
 // 卡片点阵纹理（浅灰网格 + 交错圆点）
 void dot_texture(Renderer *r, int x, int y, int w, int h, int step = 24);
 

@@ -701,30 +701,49 @@ void progress_bar(Renderer *r, int x, int y, int w, int pct, int h, uint8_t trac
   (void)track;
 }
 
-void trapezoid(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
-               int radius, uint8_t color)
+void trapezoid_rounded(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
+                       int radius_top, int radius_bottom, uint8_t color)
 {
   if (bottom <= top) return;
   color = snap(color);
   const int h = bottom - top;
-  if (radius > half_top) radius = half_top;
-  if (radius > h) radius = h;
-  /* 用逐行扫描保证斜边平滑：上窄下宽，仅顶部两角圆角，底边平直 */
+  if (radius_top > half_top) radius_top = half_top;
+  if (radius_top > h) radius_top = h;
+  if (radius_bottom > half_bottom) radius_bottom = half_bottom;
+  if (radius_bottom > h) radius_bottom = h;
+  /* 逐行扫描：上窄下宽，顶部/底部四角均可圆角 */
   for (int y = top; y < bottom; y++)
   {
     const int dy = y - top;
     const int half = half_top + (half_bottom - half_top) * dy / h;
     int inset = 0;
-    if (dy < radius)
+    if (dy < radius_top)
     {
-      const int d = radius - dy;
-      int ext = (int)sqrtf((float)(radius * radius - d * d));
-      inset = radius - ext;
+      const int d = radius_top - dy;
+      int ext = (int)sqrtf((float)(radius_top * radius_top - d * d));
+      inset = radius_top - ext;
+    }
+    if (radius_bottom > 0)
+    {
+      const int db = (bottom - 1) - y;
+      if (db < radius_bottom)
+      {
+        const int d = radius_bottom - db;
+        int ext = (int)sqrtf((float)(radius_bottom * radius_bottom - d * d));
+        const int ib = radius_bottom - ext;
+        if (ib > inset) inset = ib;
+      }
     }
     int l = cx - half + inset;
     int w = half * 2 - inset * 2;
     if (w > 0) r->fill_rect(l, y, w, 1, color);
   }
+}
+
+void trapezoid(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
+               int radius, uint8_t color)
+{
+  trapezoid_rounded(r, cx, top, bottom, half_top, half_bottom, radius, 0, color);
 }
 
 void dot_texture(Renderer *r, int x, int y, int w, int h, int step)

@@ -639,8 +639,8 @@ void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
   const int cx = centers[index < 0 ? 0 : (index >= UiTheme::TAB_COUNT ? UiTheme::TAB_COUNT - 1 : index)];
   w = 200;
   x = cx - w / 2;
-  y = Kk::TAB_Y - 10;
-  h = Kk::TAB_H + 12;
+  y = Kk::TAB_Y - 16;
+  h = Kk::TAB_H + 26;
 }
 
 void ui_draw_bottom_nav(Renderer *renderer, int selected)
@@ -652,14 +652,17 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  const int bx = 32, by = Kk::TAB_Y, bw = Kk::W - bx * 2, bh = Kk::TAB_H;
+  /* 浅色面板整体上移 6px；选中梯形上探 6px、下探 8px，上下四角均圆角；
+   * 文字垂直居中（按字形视觉中心对齐面板中线）。 */
+  const int bx = 32, by = Kk::TAB_Y - 6, bw = Kk::W - bx * 2, bh = Kk::TAB_H;
   Kk::panel(renderer, bx, by, bw, bh, 8, Kk::G_CARD);
   if (selected >= 0 && selected < UiTheme::TAB_COUNT)
-    Kk::trapezoid(renderer, centers[selected], by - 8, by + bh, 83, 98, 8, Kk::G_ACCENT);
+    Kk::trapezoid_rounded(renderer, centers[selected], by - 6, by + bh + 8, 83, 98, 8, 8,
+                          Kk::G_ACCENT);
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
     const bool sel = (i == selected);
-    Kk::text_c(renderer, centers[i], 957, kLabels[i], 24, sel,
+    Kk::text_c(renderer, centers[i], 943, kLabels[i], 24, sel,
                      sel ? Kk::PAPER : Kk::INK);
   }
 }
@@ -668,7 +671,7 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
 static uint8_t *s_chrome_status = nullptr;
 static uint8_t *s_chrome_tabs = nullptr;
 static uint32_t s_chrome_key = 0xFFFFFFFFu;
-static const int CHROME_TAB_Y0 = Kk::TAB_Y - 10;
+static const int CHROME_TAB_Y0 = Kk::TAB_Y - 20;
 
 /* 竖屏帧缓冲：屏幕的一列 x 对应一段连续字节；按列整段拷贝。
  * save：帧缓冲 → 紧凑缓存；load：紧凑缓存 → 帧缓冲 */
