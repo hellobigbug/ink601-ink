@@ -809,7 +809,9 @@ public:
                           ID_LIB_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
       }
       /* 全部书籍：与书架面板同底色，靠右贴书架边缘 */
-      Kk::trapezoid(r, 628, 74, 144, 83, 98, 8, Kk::G_CARD);
+      Kk::trapezoid(r, 628, 74, 144, 83, 99, 8, Kk::G_CARD);
+      /* 与书架面板无缝相接：补平面板右上圆角，避免接缝和右下角白缝 */
+      r->fill_rect(530, 144, 196, 10, Kk::G_CARD);
       Kk::text_c(r, 628, 95, "全部书籍", 23, true, Kk::INK);
       g_ui_controls.add(530, 70, 196, 74, ID_ALL_TAG, UI_CTL_TAP);
 
