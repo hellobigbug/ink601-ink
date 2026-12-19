@@ -229,7 +229,7 @@ void show_opening_hint(UiApp &app, const char *title)
     const int tx = x + w - 6 - tw, ty = y + h - 6 - th;
     Kk::fill(r, tx, ty, tw, th, 4, Kk::PAPER);
     ui_round_stroke(r, tx, ty, tw, th, 4, 1, 136);
-    Kk::text_c(r, tx + tw / 2, ty + 4, buf, 20, true, Kk::INK);
+    Kk::text_c(r, tx + tw / 2, ty - 1, buf, 20, true, Kk::INK);
   }
 
   // ---------------------------------------------------------------------------
@@ -302,24 +302,6 @@ void show_opening_hint(UiApp &app, const char *title)
   void root_title(Renderer *r, const char *title)
   {
     Kk::text(r, ROOT_M, 56, title, 44, true, Kk::INK);
-  }
-
-  void root_dots(Renderer *r)
-  {
-    /* 页眉右侧点阵装饰 */
-    for (int j = 0; j < 3; j++)
-      for (int i = 0; i < 6; i++)
-        r->fill_rect(602 + i * 16, 48 + j * 16, 1, 1, Kk::G_TRACK);
-    for (int j = 0; j < 3; j++)
-      for (int i = 0; i < 6; i++)
-      {
-        if ((i * 3 + j * 2) % 7 == 0)
-          r->fill_circle(602 + i * 16, 48 + j * 16, 2, Kk::G_RULE);
-        else if ((i + j) % 2 == 0)
-          r->fill_circle(602 + i * 16, 48 + j * 16, 1, Kk::G_RULE);
-      }
-    r->fill_rect(710, 54, 7, 2, Kk::G_RULE);
-    r->fill_rect(712, 52, 2, 7, Kk::G_RULE);
   }
 
   void root_progress(Renderer *r, int x, int y, int w, int pct)
@@ -765,7 +747,6 @@ public:
     if (count == 0)
     {
       root_title(r, "书库");
-      root_dots(r);
       if (s_scan_phase == 1)
       {
         Kk::text_c(r, W / 2, 380, "正在扫描书籍", 28, true, Kk::INK);
@@ -793,7 +774,6 @@ public:
     if (list_view)
     {
       root_title(r, "书库");
-      root_dots(r);
       const int rh = 108;
       Kk::panel(r, M, 144, CW, rh * 7, 8, Kk::G_CARD);
       const int per = perOnPage(m_page);
@@ -830,7 +810,6 @@ public:
     if (m_page == 0 && has_last)
     {
       root_title(r, "书库");
-      root_dots(r);
       Kk::panel(r, M, 144, CW, 508, 8, Kk::G_CARD);
       const int ys[2] = {170, 416};
       for (int i = 0; i < 8; i++)
@@ -1331,7 +1310,6 @@ private:
   {
     Renderer *r = renderer;
     root_title(r, "文件");
-    root_dots(r);
     Kk::panel(r, 32, 144, 694, 206, 8, Kk::G_CARD);
     Kk::text(r, 72, 164, "存储卡", 20, false, Kk::G_SUB);
     if (m_total_kb)
@@ -1441,7 +1419,6 @@ public:
     r->set_margin_right(0);
     r->set_margin_bottom(0);
     root_title(r, "设置");
-    root_dots(r);
     Kk::text(r, 64, 118, "阅读", 20, true, Kk::G_SUB);
     Kk::text(r, 64, 344, "设备", 20, true, Kk::G_SUB);
     Kk::text(r, 64, 664, "信息", 20, true, Kk::G_SUB);
