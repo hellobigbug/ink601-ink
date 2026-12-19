@@ -151,7 +151,7 @@ void show_opening_hint(UiApp &app, const char *title)
   }
 
   /* “全部书籍”标签与书架面板连成一体：逐行扫描填充合并后的轮廓，
-   * 顶部 18px 圆角、左侧衔接内凹 R28 与面板顶边相切、右侧竖直边与面板右边同一直线，
+   * 圆角统一 8px（与书架面板一致）、左侧衔接内凹 R8 与面板顶边相切、右侧竖直边与面板右边同一直线，
    * 底部与面板同色无缝衔接，无凸角、无缝隙。 */
   void draw_all_tag_merged(Renderer *r)
   {
@@ -159,18 +159,18 @@ void show_opening_hint(UiApp &app, const char *title)
     const float slope = 0.176327f;
     const float th = bh - (jt - top) * slope;            /* 87.42 */
     const float topLx = cx - th;                         /* 540.58 */
-    const float cLx = topLx + 18.0f * 0.8391f;           /* 左侧顶部圆角圆心 */
-    const float cRx = 726.0f - 18.0f;                    /* 右侧顶部圆角圆心（右边竖直） */
-    const float fLx = (cx - bh) - 28.0f * 0.8391f;
+    const float cLx = topLx + 8.0f * 0.8391f;            /* 左侧顶部圆角圆心 R8 */
+    const float cRx = 726.0f - 8.0f;                     /* 右侧顶部圆角圆心 R8（右边竖直） */
+    const float fLx = (cx - bh) - 8.0f * 0.8391f;        /* 左侧衔接内凹 R8 */
     for (int y = top; y <= 152; y++)
     {
       float l, rr;
       if (y < jt)
       {
-        if (y <= 98) l = cLx - sqrtf(324.0f - (float)(y - 102) * (y - 102));
-        else if (y <= 120) l = topLx - (float)(y - top) * slope;
-        else l = fLx + sqrtf(784.0f - (float)(y - 116) * (y - 116));
-        rr = (y <= 102) ? (cRx + sqrtf(324.0f - (float)(y - 102) * (y - 102))) : 726.0f;
+        if (y <= 90) l = cLx - sqrtf(64.0f - (float)(y - 92) * (y - 92));
+        else if (y <= 136) l = topLx - (float)(y - top) * slope;
+        else l = fLx + sqrtf(64.0f - (float)(y - 136) * (y - 136));
+        rr = (y <= 91) ? (cRx + sqrtf(64.0f - (float)(y - 92) * (y - 92))) : 726.0f;
       }
       else
       {

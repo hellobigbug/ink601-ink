@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="758" height="740" viewBox="0 0 758 740">
-<title>全部书籍标签（右侧竖直衔接）</title>
+<title>全部书籍标签（右侧竖直、R8 圆角）</title>
 <style>@font-face { font-family: "INKRegular"; src: url("file:///D:/Fonts/04-思源黑体-CN-Regular.ttf") format("truetype"); } text { font-family: "INKRegular", "Source Han Sans CN", "PingFang SC", sans-serif; font-synthesis: weight; }</style>
 <rect width="758" height="740" fill="#FFFFFF"/>
-<text x="32" y="24" font-size="18" font-weight="700">全部书籍标签 · 右边改为竖直，与面板右边直接连成一线（无倾斜、无凸角）</text>
-<g transform="translate(0,60)"><path d="M 40 144 L 506.51 144 A 28.0 28.0 0 0 0 534.08 120.86 L 537.96 98.87 A 18.0 18.0 0 0 1 555.68 84.00 L 708.00 84.00 A 18.0 18.0 0 0 1 726.00 102.00 L 726 348 Q 726 356 718 356 L 40 356 Q 32 356 32 348 L 32 152 Q 32 144 40 144 Z" fill="#AAAAAA"/>
+<text x="32" y="24" font-size="18" font-weight="700">全部书籍标签 · 右边竖直与面板齐平，圆角半径统一为 8px（与书架面板一致）</text>
+<g transform="translate(0,60)"><path d="M 40 144 L 523.29 144 A 8.0 8.0 0 0 0 531.17 137.39 L 539.41 90.61 A 8.0 8.0 0 0 1 547.29 84.00 L 718.00 84.00 A 8.0 8.0 0 0 1 726.00 92.00 L 726 348 Q 726 356 718 356 L 40 356 Q 32 356 32 348 L 32 152 Q 32 144 40 144 Z" fill="#AAAAAA"/>
 <text x="633.3" y="123.0" font-size="23" font-weight="700" text-anchor="middle" fill="#000000">全部书籍</text></g>
-<text x="32" y="414" font-size="18" font-weight="700">细节放大 ×2.15（左：内凹 R28 · 右：竖直边线与面板右边齐平）</text>
+<text x="32" y="414" font-size="18" font-weight="700">细节放大 ×2.15（左：R8 内凹圆角融入面板 · 右：竖直边线与面板齐平）</text>
 <defs><clipPath id="zl"><rect x="32" y="426" width="330" height="240" rx="8"/></clipPath><clipPath id="zr"><rect x="396" y="426" width="330" height="240" rx="8"/></clipPath></defs>
 <g clip-path="url(#zl)"><rect x="32" y="426" width="330" height="240" fill="#F5F5F5"/>
-<g transform="translate(-988.0,296.7) scale(2.15)"><path d="M 40 144 L 506.51 144 A 28.0 28.0 0 0 0 534.08 120.86 L 537.96 98.87 A 18.0 18.0 0 0 1 555.68 84.00 L 708.00 84.00 A 18.0 18.0 0 0 1 726.00 102.00 L 726 236 Q 726 244 718 244 L 40 244 Q 32 244 32 236 L 32 152 Q 32 144 40 144 Z" fill="#AAAAAA"/></g></g>
+<g transform="translate(-988.0,296.7) scale(2.15)"><path d="M 40 144 L 523.29 144 A 8.0 8.0 0 0 0 531.17 137.39 L 539.41 90.61 A 8.0 8.0 0 0 1 547.29 84.00 L 718.00 84.00 A 8.0 8.0 0 0 1 726.00 92.00 L 726 236 Q 726 244 718 244 L 40 244 Q 32 244 32 236 L 32 152 Q 32 144 40 144 Z" fill="#AAAAAA"/></g></g>
 <g clip-path="url(#zr)"><rect x="396" y="426" width="330" height="240" fill="#F5F5F5"/>
-<g transform="translate(-901.5,296.7) scale(2.15)"><path d="M 40 144 L 506.51 144 A 28.0 28.0 0 0 0 534.08 120.86 L 537.96 98.87 A 18.0 18.0 0 0 1 555.68 84.00 L 708.00 84.00 A 18.0 18.0 0 0 1 726.00 102.00 L 726 236 Q 726 244 718 244 L 40 244 Q 32 244 32 236 L 32 152 Q 32 144 40 144 Z" fill="#AAAAAA"/></g></g>
-<text x="32" y="690" font-size="14" fill="#333">左衔接：圆弧与面板顶边、标签斜边均相切</text>
+<g transform="translate(-901.5,296.7) scale(2.15)"><path d="M 40 144 L 523.29 144 A 8.0 8.0 0 0 0 531.17 137.39 L 539.41 90.61 A 8.0 8.0 0 0 1 547.29 84.00 L 718.00 84.00 A 8.0 8.0 0 0 1 726.00 92.00 L 726 236 Q 726 244 718 244 L 40 244 Q 32 244 32 236 L 32 152 Q 32 144 40 144 Z" fill="#AAAAAA"/></g></g>
+<text x="32" y="690" font-size="14" fill="#333">左衔接：R8 圆弧与面板顶边、标签斜边相切</text>
 <text x="396" y="690" font-size="14" fill="#333">右衔接：标签右边竖直，与面板右边同一直线</text>
-<text x="32" y="714" font-size="13" fill="#666">顶部圆角 18px · 左侧 80° · 右侧竖直 · 与书架面板同色无缝一体</text>
+<text x="32" y="714" font-size="13" fill="#666">顶部圆角 8px · 左侧 80° · 右侧竖直 · 与书架面板同色无缝一体</text>
 </svg>
