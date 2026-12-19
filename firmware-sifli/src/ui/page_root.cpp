@@ -794,7 +794,7 @@ public:
       root_title(r, "书库");
       root_dots(r);
       Kk::panel(r, M, 144, CW, 508, 8, Kk::G_CARD);
-      const int ys[2] = {180, 426};
+      const int ys[2] = {170, 416};
       for (int i = 0; i < 8; i++)
       {
         const int index = start + i;
@@ -889,7 +889,7 @@ public:
       rt_snprintf(hint, sizeof(hint), "上下滑动翻页 · %d / %d", m_page + 1, pages);
       Kk::text_r(r, W - M, 64, hint, 20, false, Kk::G_SUB);
       Kk::panel(r, M, 144, CW, 762, 8, Kk::G_CARD);
-      const int ys[3] = {176, 416, 656};
+      const int ys[3] = {170, 410, 650};
       const int per = perOnPage(m_page);
       for (int i = 0; i < per; i++)
       {
