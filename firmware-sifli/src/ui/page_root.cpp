@@ -151,16 +151,16 @@ void show_opening_hint(UiApp &app, const char *title)
   }
 
   /* “全部书籍”标签与书架面板连成一体：逐行扫描填充合并后的轮廓，
-   * 圆角统一 8px（与书架面板一致）、左侧衔接内凹 R8 与面板顶边相切、右侧竖直边与面板右边同一直线，
+   * 圆角统一 8px（与书架面板一致）、左右斜边 80°、左侧内凹 R8 切入面板顶边、右侧经 R160 大圆弧顺滑收进面板，
    * 底部与面板同色无缝衔接，无凸角、无缝隙。 */
   void draw_all_tag_merged(Renderer *r)
   {
     const int cx = 628, top = 84, jt = 144, bh = 98;
     const float slope = 0.176327f;
     const float th = bh - (jt - top) * slope;            /* 87.42 */
-    const float topLx = cx - th;                         /* 540.58 */
+    const float topLx = cx - th, topRx = cx + th;        /* 540.58 / 715.42 */
     const float cLx = topLx + 8.0f * 0.8391f;            /* 左侧顶部圆角圆心 R8 */
-    const float cRx = 726.0f - 8.0f;                     /* 右侧顶部圆角圆心 R8（右边竖直） */
+    const float cRx = topRx - 8.0f * 0.8391f;            /* 右侧顶部圆角圆心 R8 */
     const float fLx = (cx - bh) - 8.0f * 0.8391f;        /* 左侧衔接内凹 R8 */
     for (int y = top; y <= 152; y++)
     {
@@ -170,12 +170,14 @@ void show_opening_hint(UiApp &app, const char *title)
         if (y <= 90) l = cLx - sqrtf(64.0f - (float)(y - 92) * (y - 92));
         else if (y <= 136) l = topLx - (float)(y - top) * slope;
         else l = fLx + sqrtf(64.0f - (float)(y - 136) * (y - 136));
-        rr = (y <= 91) ? (cRx + sqrtf(64.0f - (float)(y - 92) * (y - 92))) : 726.0f;
+        if (y <= 91) rr = cRx + sqrtf(64.0f - (float)(y - 92) * (y - 92));
+        else if (y <= 130) rr = topRx + (float)(y - top) * slope;
+        else rr = 566.0f + sqrtf(25600.0f - (float)(y - 158) * (y - 158));
       }
       else
       {
         l = 530.0f;
-        rr = 726.0f;
+        rr = 566.0f + sqrtf(25600.0f - (float)(y - 158) * (y - 158));
       }
       int x0 = (int)floorf(l + 0.5f);
       int x1 = (int)floorf(rr + 0.5f);
@@ -824,7 +826,7 @@ public:
       }
       /* 全部书籍：与书架面板同底色一体化圆角标签（顶部圆角18、左侧内凹R28、右侧大圆弧R160） */
       draw_all_tag_merged(r);
-      Kk::text_c(r, 632, 100, "全部书籍", 23, true, Kk::INK);
+      Kk::text_c(r, 628, 100, "全部书籍", 23, true, Kk::INK);
       g_ui_controls.add(530, 70, 196, 84, ID_ALL_TAG, UI_CTL_TAP);
 
       /* 继续阅读卡片：参考稿布局，左文右封面，封面左缘自然过渡到浅色底，无点阵 */
