@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="758" height="360" viewBox="0 0 758 360">
+<title>底部导航栏规范</title>
+<style>@font-face { font-family: "INKRegular"; src: url("file:///D:/Fonts/04-思源黑体-CN-Regular.ttf") format("truetype"); } text { font-family: "INKRegular", "Source Han Sans CN", "PingFang SC", sans-serif; font-synthesis: none; }</style>
+<rect width="758" height="360" fill="#FFFFFF"/>
+<text x="32" y="40" font-size="18">选中：书库（导航面板整体上移 6px；文字上下居中；梯形上探 6px、下探 8px，四角圆角）</text>
+<rect x="32" y="74" width="694" height="70" rx="8" fill="#AAAAAA"/>
+<line x1="32" y1="109.0" x2="726" y2="109.0" stroke="#7A7A7A" stroke-width="1" stroke-dasharray="6 6" opacity="0.8"/>
+<path d="M 106.81 68 L 257.19 68 Q 265.19 68 266.60 76.0 L 278.59 144.0 Q 280.00 152 272.00 152 L 92.00 152 Q 84.00 152 85.41 144.0 L 97.40 76.0 Q 98.81 68 106.81 68 Z" fill="#111111"/>
+<text x="182" y="118.00" text-anchor="middle" font-size="24" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="0.9" paint-order="stroke">书库</text>
+<text x="379" y="118.00" text-anchor="middle" font-size="24" fill="#000000">文件</text>
+<text x="576" y="118.00" text-anchor="middle" font-size="24" fill="#000000">设置</text>
+<line x1="720" y1="68" x2="720" y2="74" stroke="#555555" stroke-width="1"/><line x1="716" y1="68" x2="724" y2="68" stroke="#555555" stroke-width="1"/><line x1="716" y1="74" x2="724" y2="74" stroke="#555555" stroke-width="1"/><text x="728" y="76.0" font-size="14" fill="#555555">6px</text>
+<line x1="720" y1="144" x2="720" y2="152" stroke="#555555" stroke-width="1"/><line x1="716" y1="144" x2="724" y2="144" stroke="#555555" stroke-width="1"/><line x1="716" y1="152" x2="724" y2="152" stroke="#555555" stroke-width="1"/><text x="728" y="153.0" font-size="14" fill="#555555">8px</text>
+<text x="32" y="208" font-size="18">选中：设置（同一规格，三个位置通用）</text>
+<rect x="32" y="234" width="694" height="70" rx="8" fill="#AAAAAA"/>
+<line x1="32" y1="269.0" x2="726" y2="269.0" stroke="#7A7A7A" stroke-width="1" stroke-dasharray="6 6" opacity="0.8"/>
+<path d="M 500.81 228 L 651.19 228 Q 659.19 228 660.60 236.0 L 672.59 304.0 Q 674.00 312 666.00 312 L 486.00 312 Q 478.00 312 479.41 304.0 L 491.40 236.0 Q 492.81 228 500.81 228 Z" fill="#111111"/>
+<text x="182" y="278.00" text-anchor="middle" font-size="24" fill="#000000">书库</text>
+<text x="379" y="278.00" text-anchor="middle" font-size="24" fill="#000000">文件</text>
+<text x="576" y="278.00" text-anchor="middle" font-size="24" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="0.9" paint-order="stroke">设置</text>
+</svg>
