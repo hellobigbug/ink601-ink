@@ -1,0 +1,1499 @@
+#include <rtthread.h>
+#include <rthw.h>
+#include <rtdevice.h>
+#include <string.h>
+#include <stdlib.h>
+#include <string>
+#include <board.h>
+#include <bf0_hal.h>
+#include <dfs_posix.h>
+#include "drivers/usb_device.h"
+#include "drivers/usb_common.h"
+#include "book_progress.h"
+#include "EpubList/EpubList.h"
+#include "EpubList/Epub.h"
+#include "epub_mem.h"
+#include "boards/Board.h"
+#include "boards/controls/Actions.h"
+#include "epub_screen.h"
+#include "boards/SF32PaperRenderer.h"
+#include "gui_app_pm.h"
+#include "bf0_pm.h"
+#include "type.h"
+#include "reading_settings.h"
+#include "font_manager.h"
+#include "font_ft.h"
+#include "ulog.h"
+#include "ui/ui_app.h"
+#include "ui/page_root.h"
+#include "ui/page_reader.h"
+#include "ui/page_power_menu.h"
+#include "ui/ui_settings.h"
+#include "ui/ui_board.h"
+#include "ui/kk_ui.h"
+#include "ui/ui_covers.h"
+#ifndef SF32LB57X
+#include "boards/battery/ADCBattery.h"
+#endif
+
+#undef LOG_TAG
+#undef DBG_LEVEL
+#define  DBG_LEVEL            DBG_LOG //DBG_INFO  //
+#define LOG_TAG                "EPUB.main"
+#define TIMEOUT_SHUTDOWN_TIME 5 // 默认关机超时（小时）；0 表示不关机
+#include <rtdbg.h>
+
+
+
+extern "C"
+{
+  #include "pan.h"
+  int main();
+  rt_uint32_t heap_free_size(void);
+  extern const uint8_t low_power_map[];
+  extern const uint8_t chargeing_map[];
+  extern const uint8_t welcome_map[];
+  extern const uint8_t shutdown_map[];
+  extern const uint32_t bluetooth_icon_width;
+  extern const uint32_t bluetooth_icon_height;
+  extern const uint8_t bluetooth_connected_map[];
+  extern const uint8_t bluetooth_disconnected_map[];
+  // 内置 TTF（font/DroidSansFallback.ttf 经 ConvertFont 生成）
+  extern const unsigned char epub_ttf_data[];
+  extern const int epub_ttf_data_size;
+  void SD_card_power_on(void);
+  rt_err_t msd_reinit(void);
+  void bc601_tf_power_cycle(void);
+}
+
+const char *TAG = "main";
+
+// 新系统 UI：页面栈与手势识别
+static UiApp *g_ui = nullptr;
+static UiGestureRecognizer g_ui_gesture;
+
+// 系统页状态（欢迎/低电/充电）；常规页面由 UiApp 页面栈管理
+AppUIState ui_state = MAIN_PAGE;
+// the state data for the epub list and reader
+EpubListState epub_list_state;
+
+// 最近一次真实打开并阅读的书本索引（-1 表示无记录）
+int g_last_read_index = -1;
+
+// 空闲休眠是否已执行过落盘（唤醒后清除）
+static bool have_idle_state = false;
+
+/* ---- 书籍进度持久化 ---- */
+void apply_saved_progress(void)
+{
+    static book_progress_entry ents[BOOK_PROGRESS_MAX_BOOKS];
+    char last[BOOK_PROGRESS_MAX_PATH] = {0};
+    int n = book_progress_load(ents, BOOK_PROGRESS_MAX_BOOKS, last, sizeof(last));
+    if (n > 0)
+    {
+        for (int i = 0; i < epub_list_state.num_epubs; i++)
+        {
+            for (int j = 0; j < n; j++)
+            {
+                if (!strcmp(epub_list_state.epub_list[i].path, ents[j].path))
+                {
+                    epub_list_state.epub_list[i].current_section = ents[j].current_section;
+                    epub_list_state.epub_list[i].current_page = ents[j].current_page;
+                    break;
+                }
+            }
+        }
+    }
+    if (last[0])
+    {
+        for (int i = 0; i < epub_list_state.num_epubs; i++)
+        {
+            if (!strcmp(epub_list_state.epub_list[i].path, last))
+            {
+                g_last_read_index = i;
+                break;
+            }
+        }
+    }
+}
+
+void save_reading_progress(void)
+{
+    static book_progress_entry ents[BOOK_PROGRESS_MAX_BOOKS];
+    int n = epub_list_state.num_epubs;
+    if (n <= 0)
+        return;
+    if (n > BOOK_PROGRESS_MAX_BOOKS)
+        n = BOOK_PROGRESS_MAX_BOOKS;
+    memset(ents, 0, sizeof(ents));
+    for (int i = 0; i < n; i++)
+    {
+        strncpy(ents[i].path, epub_list_state.epub_list[i].path, BOOK_PROGRESS_MAX_PATH - 1);
+        ents[i].current_section = epub_list_state.epub_list[i].current_section;
+        ents[i].current_page = epub_list_state.epub_list[i].current_page;
+    }
+    const char *last = NULL;
+    if (g_last_read_index >= 0 && g_last_read_index < n)
+        last = epub_list_state.epub_list[g_last_read_index].path;
+    book_progress_save(ents, n, last);
+}
+
+static volatile int g_pan_init_state = 0;
+
+static void pan_init_thread_entry(void *parameter)
+{
+  const char *local_name = (const char *)parameter;
+  rt_err_t result = pan_service_init(local_name, RT_FALSE);
+  if (result != RT_EOK)
+  {
+    g_pan_init_state = 0;
+    bluetooth_ui_enabled = false;
+    ui_request_redraw = 1;
+    ulog_w("main", "PAN service init failed: %d", result);
+    return;
+  }
+
+  g_pan_init_state = 2;
+  if (!bluetooth_ui_enabled)
+    pan_service_set_enabled(RT_FALSE);
+}
+
+Battery *battery = nullptr;
+// 给open_tp_lcd和close_tp_lcd用的
+Renderer *renderer = nullptr;
+TouchControls *touch_controls = nullptr;
+rt_mq_t ui_queue = RT_NULL;
+
+/* ---- 系统页（欢迎/低电/充电/关机）沿用旧式状态栏绘制 ---- */
+
+void draw_battery_level(Renderer *renderer, float voltage, float percentage)
+{
+  renderer->set_margin_top(0);
+  int width = 40;
+  int height = 20;
+  int margin_right = 5;
+  int margin_top = 10;
+  int xpos = renderer->get_page_width() - width - margin_right;
+  int ypos = margin_top;
+  int percent_width = width * percentage / 100;
+  renderer->fill_rect(xpos, ypos, width, height, 255);
+  renderer->fill_rect(xpos + width - percent_width, ypos, percent_width, height, 0);
+  renderer->draw_rect(xpos, ypos, width, height, 0);
+  renderer->fill_rect(xpos - 4, ypos + height / 4, 4, height / 2, 0);
+  renderer->set_margin_top(35);
+}
+
+void draw_lightning(Renderer *renderer, int x, int y, int size) {
+    const float tilt_factor = 0.3f;
+    int tri1_A_x = x + 1;
+    int tri1_A_y = y + 1;
+    int tri1_B_x = tri1_A_x - size/4;
+    int tri1_B_y = tri1_A_y + (int)(size/4 * tilt_factor);
+    int tri1_C_x = tri1_A_x + (int)(size/2 * tilt_factor);
+    int tri1_C_y = tri1_A_y - size/2;
+    renderer->fill_triangle(tri1_A_x, tri1_A_y, tri1_B_x, tri1_B_y, tri1_C_x, tri1_C_y, 0);
+
+    int tri2_D_x = x;
+    int tri2_D_y = y;
+    int tri2_E_x = tri2_D_x + size/4;
+    int tri2_E_y = tri2_D_y - (int)(size/4 * tilt_factor);
+    int tri2_F_x = tri2_D_x - (int)(size/2 * tilt_factor);
+    int tri2_F_y = tri2_D_y + size/2;
+    renderer->fill_triangle(tri2_D_x, tri2_D_y, tri2_E_x, tri2_E_y, tri2_F_x, tri2_F_y, 0);
+}
+
+void draw_charge_status(Renderer *renderer, Battery *battery)
+{
+    const int icon_size = 30;
+    int battery_width = 40;
+    int margin_right = 0;
+    int margin_top = 3;
+    int xpos = renderer->get_page_width() - battery_width - margin_right - icon_size - 4;
+    int ypos = margin_top;
+
+    if (battery->is_charging())
+    {
+      draw_lightning(renderer, xpos + icon_size/2, ypos + icon_size/2, icon_size);
+    }
+}
+
+// 蓝牙状态图标：仅在蓝牙 UI 开启时显示
+void draw_bluetooth_status(Renderer *renderer, bool enabled, bool connected)
+{
+  int battery_width = 40;
+  int charge_icon_size = 30;
+  int charge_margin_right = 0;
+  int charge_margin_top = 3;
+  int charge_x = renderer->get_page_width() - battery_width - charge_margin_right - charge_icon_size - 4;
+  int xpos = charge_x - (int)bluetooth_icon_width - 3;
+  int ypos = charge_margin_top + ((charge_icon_size - (int)bluetooth_icon_height) / 2) +2;
+
+  if (!enabled)
+  {
+    // show_img 不加 margin 偏移，用全白 buffer 覆盖图标区域以清除旧图标
+    static uint8_t white_buf[(24 * 24) / 2];
+    static bool white_init = false;
+    if (!white_init) { memset(white_buf, 0xFF, sizeof(white_buf)); white_init = true; }
+    renderer->show_img(xpos, ypos, (int)bluetooth_icon_width, (int)bluetooth_icon_height, white_buf);
+    return;
+  }
+
+  const uint8_t *icon = connected ? bluetooth_connected_map : bluetooth_disconnected_map;
+  renderer->show_img(xpos, ypos, (int)bluetooth_icon_width, (int)bluetooth_icon_height, icon);
+}
+
+void draw_status_bar(Renderer *renderer, Battery *battery)
+{
+  draw_bluetooth_status(renderer, bluetooth_ui_enabled, g_bluetooth_connected != 0);
+  if (battery)
+  {
+    draw_charge_status(renderer, battery);
+    draw_battery_level(renderer, battery->get_voltage(), battery->get_percentage());
+  }
+}
+
+// 统一刷屏入口：按历史行为直接同步 flush 当前帧缓冲
+static void request_flush(void)
+{
+  if (renderer)
+    renderer->flush_display();
+}
+
+static void lock_clock(int *hh, int *mm, int *mon, int *day)
+{
+  static rt_device_t rtc = RT_NULL;
+  static int looked = 0;
+  if (!looked) { rtc = rt_device_find("rtc"); looked = 1; }
+  time_t ts = 0;
+  if (rtc)
+  {
+    rt_uint32_t raw = 0;
+    if (rt_device_control(rtc, RT_DEVICE_CTRL_RTC_GET_TIME, &raw) == RT_EOK) ts = (time_t)raw;
+  }
+  *hh = -1; *mm = 0; *mon = 0; *day = 0;
+  if (ts <= 0) return;
+  long local = (long)ts + 8 * 3600;
+  long days = local / 86400;
+  int sec = (int)(local % 86400);
+  *hh = sec / 3600;
+  *mm = (sec / 60) % 60;
+  long z = days + 719468;
+  long era = (z >= 0 ? z : z - 146096) / 146097;
+  unsigned doe = (unsigned)(z - era * 146097);
+  unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  unsigned mp = (5 * doy + 2) / 153;
+  *day = (int)(doy - (153 * mp + 2) / 5 + 1);
+  *mon = (int)(mp < 10 ? mp + 3 : mp - 9);
+}
+
+static void lock_dashes(Renderer *r, int x0, int x1, int y)
+{
+  r->needs_gray(0x99);
+  for (int x = x0; x < x1; x += 18) r->fill_rect(x, y, 9, 3, 0x99);
+}
+
+static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh, int mm)
+{
+  const int W = Kk::W;
+  const int M = 54;
+  const int CW = W - M * 2;   /* 650 */
+  renderer->fill_rect(0, 0, W, Kk::H, 0x77);
+  ui_dither_mask(renderer, 0, 0, W, Kk::H);
+  /* 票根面板改线框：白底 + 黑色圆角实线（与电源菜单一致） */
+  ui_round_fill(renderer, M, 80, CW, 830, 6, Kk::PAPER);
+  ui_round_stroke(renderer, M, 80, CW, 830, 6, 3, Kk::INK);
+
+  /* 封面 */
+  {
+    const int bw = 250, bh = 340;
+    int bx = W / 2 - bw / 2, by = 116;
+    int ox, oy, ow, oh;
+    if (has_book) ui_cover_prefetch(last);
+    if (has_book && ui_cover_blit_fit_cached(renderer, last, bx, by, bw, bh, &ox, &oy, &ow, &oh))
+    {
+      renderer->fill_rect(ox - 4, oy - 4, ow + 8, 4, Kk::PAPER);
+      renderer->fill_rect(ox - 4, oy + oh, ow + 8, 4, Kk::PAPER);
+    }
+    else
+    {
+      Kk::text_c(renderer, W / 2, by + bh / 2 - 20, "读书", 40, true, Kk::SUBTLE);
+    }
+  }
+  renderer->fill_rect(M + 32, 492, CW - 64, 2, 0xAA);
+
+  const char *title = has_book ? epub_list_state.epub_list[last].title : "尚未开始阅读";
+  Kk::text_fit(renderer, M + 32, 516, CW - 200, title, 34, true, Kk::INK);
+  Kk::text(renderer, M + 32, 562, "本次阅读", Kk::PX_SMALL, false, Kk::SUBTLE);
+
+  int pct = 0;
+  char pos[32] = "";
+  if (has_book)
+  {
+    const EpubListItem &it = epub_list_state.epub_list[last];
+    if (it.pages_in_current_section)
+      pct = (int)it.current_page * 100 / (int)it.pages_in_current_section;
+    rt_snprintf(pos, sizeof(pos), "第 %d 章 · 第 %d 页", it.current_section + 1,
+                it.current_page + 1);
+  }
+  Kk::text_r(renderer, W - M - 32, 500, "正文", Kk::PX_SMALL, false, Kk::SUBTLE);
+  char pb[16];
+  rt_snprintf(pb, sizeof(pb), "%d%%", pct);
+  Kk::text_r(renderer, W - M - 32, 528, pb, 34, false, Kk::INK);
+  Kk::progress(renderer, M + 32, 610, CW - 64, 10, pct, Kk::INK, Kk::TRACK);
+  if (pos[0]) Kk::text(renderer, M + 32, 646, pos, Kk::PX_TINY, false, Kk::SUBTLE);
+
+  lock_dashes(renderer, M + 32, W - M - 32, 700);
+
+  char tb[8];
+  if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
+  else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
+  Kk::text(renderer, M + 32, 740, tb, 64, true, Kk::INK);
+
+  /* 撕票口 */
+  for (int x = M + 26; x < W - M - 10; x += 46)
+  {
+    renderer->fill_circle(x, 908, 12, 0x77);
+  }
+  Kk::text_c(renderer, W / 2, 956, "轻触唤醒", Kk::PX_SMALL, false, Kk::PAPER);
+}
+
+static void draw_lock_cover(Renderer *renderer, int last, bool has_book, int hh, int mm)
+{
+  const int W = Kk::W;
+  renderer->fill_rect(0, 0, W, Kk::H, 0x55);
+  ui_dither_mask(renderer, 0, 0, W, Kk::H);
+  int ox, oy, ow, oh;
+  if (has_book) ui_cover_prefetch(last);
+  if (has_book && ui_cover_blit_fit_cached(renderer, last, 96, 96, W - 192, 760, &ox, &oy, &ow, &oh))
+  {
+    renderer->fill_rect(ox - 6, oy - 6, ow + 12, 6, Kk::PAPER);
+    renderer->fill_rect(ox - 6, oy + oh, ow + 12, 6, Kk::PAPER);
+  }
+  char tb[8];
+  if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
+  else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
+  Kk::text(renderer, 40, 34, tb, 44, true, Kk::PAPER);
+  Kk::text_c(renderer, W / 2, 956, "轻触唤醒", Kk::PX_SMALL, false, Kk::PAPER);
+}
+
+static void draw_lock_plain(Renderer *renderer, int last, bool has_book, int hh, int mm,
+                            int mon, int day)
+{
+  const int W = Kk::W;
+  renderer->fill_rect(0, 0, W, Kk::H, Kk::PAPER);
+  char tb[8];
+  if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
+  else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
+  Kk::text_c(renderer, W / 2, 260, tb, 120, true, Kk::INK);
+  char db[32];
+  if (mon > 0) rt_snprintf(db, sizeof(db), "%d 月 %d 日", mon, day);
+  else rt_snprintf(db, sizeof(db), "时间未校准");
+  Kk::text_c(renderer, W / 2, 410, db, 28, false, Kk::SUBTLE);
+  if (has_book)
+    Kk::text_c(renderer, W / 2, 480, epub_list_state.epub_list[last].title, 30, false,
+               Kk::INK);
+  Kk::text_c(renderer, W / 2, 760, "轻触唤醒", Kk::PX_SMALL, false, Kk::SUBTLE);
+}
+
+static void draw_lock_collage(Renderer *renderer, int hh, int mm)
+{
+  const int W = Kk::W;
+  renderer->fill_rect(0, 0, W, Kk::H, Kk::PAPER);
+  const int cols = 3, gap = 8;
+  const int cw = (W - gap * (cols + 1)) / cols;   /* ~245 */
+  const int ch = 300;
+  int n = epub_list_state.num_epubs;
+  if (n > 9) n = 9;
+  for (int i = 0; i < 9; i++)
+  {
+    int cx = gap + (i % cols) * (cw + gap);
+    int cy = 84 + (i / cols) * (ch + gap);
+    if (i < n)
+    {
+      int ox, oy, ow, oh;
+      ui_cover_prefetch(i);
+      if (!ui_cover_blit_fit_cached(renderer, i, cx, cy, cw, ch, &ox, &oy, &ow, &oh))
+      {
+        Kk::text_c(renderer, cx + cw / 2, cy + ch / 2, "书", 40, false, Kk::SUBTLE);
+      }
+    }
+  }
+  /* 顶部书名带 */
+  renderer->fill_rect(0, 0, W, 76, Kk::PAPER);
+  Kk::text(renderer, 40, 18, "我的书架", 48, true, Kk::INK);
+  char tb[8];
+  if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
+  else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
+  Kk::text_r(renderer, W - 40, 26, tb, 34, false, Kk::INK);
+  /* 底部数量 */
+  char nb[24];
+  rt_snprintf(nb, sizeof(nb), "%d 本", epub_list_state.num_epubs);
+  renderer->needs_gray(Kk::INK);
+  ui_round_fill(renderer, W - 240, Kk::H - 120, 200, 84, 16, Kk::INK);
+  Kk::text_c(renderer, W - 140, Kk::H - 108, nb, 44, true, Kk::PAPER);
+}
+
+void draw_welcome_page(Battery *battery)
+{
+  if (ui_state == WELCOME_PAGE) return;
+  ui_state = WELCOME_PAGE;
+  renderer->set_margin_top(0);
+  renderer->set_margin_left(0);
+  renderer->set_margin_right(0);
+  renderer->set_margin_bottom(0);
+
+  ui_gray_begin();
+  int hh = -1, mm = 0, mon = 0, day = 0;
+  lock_clock(&hh, &mm, &mon, &day);
+  int last = g_last_read_index;
+  bool has_book = (last >= 0 && last < epub_list_state.num_epubs);
+  (void)battery;
+
+  int style = ui_settings().lock_style;
+  if (style < 0 || style > 3) style = 0;
+  if (style == 1) draw_lock_cover(renderer, last, has_book, hh, mm);
+  else if (style == 2) draw_lock_collage(renderer, hh, mm);
+  else if (style == 3) draw_lock_plain(renderer, last, has_book, hh, mm, mon, day);
+  else draw_lock_ticket(renderer, last, has_book, hh, mm);
+
+  ui_gray_end();
+  request_flush();
+}
+
+void draw_low_power_page(Battery *battery)
+{
+  if (ui_state == LOW_POWER_PAGE) return;
+  ui_state = LOW_POWER_PAGE;
+  renderer->set_margin_top(0);
+  renderer->set_margin_left(0);
+  renderer->set_margin_right(0);
+  renderer->set_margin_bottom(0);
+  renderer->fill_rect(0, 0, UiTheme::SCREEN_W, UiTheme::SCREEN_H, 0);
+  renderer->set_margin_top(35);
+  draw_status_bar(renderer, battery);
+  const int img_width = 200, img_height = 200;
+  int center_x = renderer->get_page_width() / 2;
+  int center_y = 35 + (renderer->get_page_height() - 35) / 2;
+  EpdiyFrameBufferRenderer* fb_renderer = static_cast<EpdiyFrameBufferRenderer*>(renderer);
+  fb_renderer->show_img(center_x - img_width / 2, center_y - img_height / 2, img_width, img_height, low_power_map);
+  request_flush();
+}
+
+void draw_charge_page(Battery *battery)
+{
+  if (ui_state == CHARGING_PAGE) return;
+  ui_state = CHARGING_PAGE;
+  renderer->set_margin_top(0);
+  renderer->set_margin_left(0);
+  renderer->set_margin_right(0);
+  renderer->set_margin_bottom(0);
+  renderer->fill_rect(0, 0, UiTheme::SCREEN_W, UiTheme::SCREEN_H, 0);
+  renderer->set_margin_top(35);
+  draw_status_bar(renderer, battery);
+  const int img_width = 200, img_height = 200;
+  int center_x = renderer->get_page_width() / 2;
+  int center_y = 35 + (renderer->get_page_height() - 35) / 2;
+  EpdiyFrameBufferRenderer* fb_renderer = static_cast<EpdiyFrameBufferRenderer*>(renderer);
+  fb_renderer->show_img(center_x - img_width / 2, center_y - img_height / 2, img_width, img_height, chargeing_map);
+  request_flush();
+}
+
+void draw_shutdown_page()
+{
+    renderer->set_margin_top(0);
+  renderer->set_margin_left(0);
+  renderer->set_margin_right(0);
+  renderer->set_margin_bottom(0);
+  renderer->fill_rect(0, 0, UiTheme::SCREEN_W, UiTheme::SCREEN_H, 255);
+    renderer->set_margin_top(35);
+    draw_status_bar(renderer, battery);
+    const int img_width = 200, img_height = 200;
+    int center_x = renderer->get_page_width() / 2;
+    int center_y = 35 + (renderer->get_page_height() - 35) / 2;
+    int x_pos = center_x - img_width / 2;
+    int y_pos = center_y - img_height / 2;
+    EpdiyFrameBufferRenderer* fb_renderer = static_cast<EpdiyFrameBufferRenderer*>(renderer);
+    fb_renderer->show_img(x_pos, y_pos, img_width, img_height, shutdown_map);
+    const char *shutdown_text = "请长按 Key1 开机";
+    int text_width = renderer->get_text_width(shutdown_text);
+    int text_x = center_x - text_width / 2;
+    int text_y = y_pos + img_height + 10;
+    renderer->draw_text(text_x, text_y, shutdown_text, false, true);
+    renderer->flush_display();
+}
+
+/* USB 状态诊断 */
+static int usbstat(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  rt_device_t d = rt_device_find("usbd");
+  udevice_t ud = d ? rt_usbd_find_device((udcd_t)d) : RT_NULL;
+  rt_kprintf("usb: udc=%p state=%d backend=%s\n", (void *)d,
+             ud ? (int)ud->state : -1,
+             rt_device_find("sd0") ? "sd0" : "elmblk0");
+  return 0;
+}
+MSH_CMD_EXPORT(usbstat, usb device state);
+
+/* SD 卡裸读/挂载诊断：不依赖 USB，直接验证 spi_msd 读路径 */
+static int sdtest(int argc, char **argv){
+  (void)argc; (void)argv;
+  rt_device_t d = rt_device_find("sd0");
+  if (!d) { rt_kprintf("sdtest: no sd0\n"); return 0; }
+  /* 不 open：sd0 是 STANDALONE，open 后不关闭会让后面的 dfs_mount 永远 EBUSY。
+   * 裸读直接走驱动 read，不依赖 ref_count。 */
+  /* 先卸载 /sdcard：如果文件系统还挂着，书架扫描/封面线程会在同一总线并发读，
+   * 裸读结果会与 FatFs 的读交错，看起来像“扇区内容随机”。 */
+  dfs_unmount("/sdcard");
+  rt_kprintf("sdtest: ref=%d flag=%d\n", (int)d->ref_count, (int)d->open_flag);
+  /* 运行期读失败疑似卡/SPI 进入休眠：先复用回 SPI1，再重新初始化 */
+  SD_card_power_on();
+  bc601_tf_power_cycle();
+  rt_kprintf("sdtest: msd_reinit=%d\n", (int)msd_reinit());
+  void *buf = rt_malloc_align(512, 32);
+  if (!buf) { rt_kprintf("sdtest: no mem\n"); return 0; }
+  rt_thread_mdelay(300);
+  rt_kprintf("sdtest: dev name=%s read=%p write=%p\n", d->parent.name,
+             (void *)d->read, (void *)d->write);
+  rt_tick_t t0 = rt_tick_get_millisecond();
+  rt_size_t n = 0;
+  for (int i = 0; i < 3 && n == 0; i++)
+  {
+    /* 绕过 rt_device_read 的 ref_count 门控（sd0 是 STANDALONE，可能已 open_flag 但 ref=0，
+     * 那样 rt_device_read 会静默返回 0 而根本不进驱动）。直接调驱动 read 验证真实卡状态。 */
+    n = d->read ? d->read(d, 0, buf, 1) : 0;
+    rt_kprintf("sdtest: try%d n=%d (direct) ref=%d flag=%d\n", i, (int)n,
+               (int)d->ref_count, (int)(d->open_flag & RT_DEVICE_OFLAG_OPEN));
+    if (n == 0) rt_thread_mdelay(300);
+  }
+  rt_uint32_t dt = rt_tick_get_millisecond() - t0;
+  rt_kprintf("sdtest: read n=%d dt=%ums\n", (int)n, (unsigned)dt);
+  /* 命令/块号对照：多块(CMD18) 与 不同块号(CMD17)，均直调驱动（不依赖 ref_count） */
+  {
+    void *b2 = rt_malloc_align(1024, 32);
+    if (b2)
+    {
+      rt_tick_t t1 = rt_tick_get_millisecond();
+      rt_size_t n2 = d->read ? d->read(d, 0, b2, 2) : 0;
+      rt_kprintf("sdtest: read2(cmd18) n=%d dt=%ums\n", (int)n2,
+                 (unsigned)(rt_tick_get_millisecond() - t1));
+      rt_free_align(b2);
+    }
+    rt_tick_t t3 = rt_tick_get_millisecond();
+    rt_size_t n3 = d->read ? d->read(d, 100, buf, 1) : 0;
+    rt_kprintf("sdtest: read@100 n=%d dt=%ums\n", (int)n3,
+               (unsigned)(rt_tick_get_millisecond() - t3));
+    /* 同一块两次读到不同缓冲，若内容不一致说明是 DMA/cache 问题而非卡内容 */
+    unsigned char *q = (unsigned char *)rt_malloc_align(512, 32);
+    if (q)
+    {
+      rt_memset(q, 0xA5, 512);
+      if (n3) d->read(d, 0, q, 1);
+      rt_kprintf("sdtest: sec0 again %02x%02x %s\n", q[0], q[1],
+                 (q[0] == ((unsigned char *)buf)[0]) ? "same-first-byte" : "DIFF");
+      rt_free_align(q);
+    }
+  }
+  if (n)
+  {
+    unsigned char *p = (unsigned char *)buf;
+    rt_kprintf("sdtest: sig=%02x%02x bps=%u spc=%u\n", p[510], p[511],
+               (unsigned)(p[11] | (p[12] << 8)), (unsigned)p[13]);
+    for (int i = 0; i < 16; i++) rt_kprintf("%02x ", p[i]);
+    rt_kprintf("\n");
+  }
+  rt_free_align(buf);
+  mkdir("/sdcard", 0777);
+  int r = dfs_mount("sd0", "/sdcard", "elm", 0, 0);
+  rt_kprintf("sdtest: mount r=%d\n", r);
+  return 0;
+}
+MSH_CMD_EXPORT(sdtest, test sd0 raw read and mount);
+
+
+/* 逐本/指定打开 EPUB：定位书架里打不开的书（zip 中央目录坏 / 解压失败）。
+ * 注意：miniz/tinyxml2 的解包链需要 >8KB 栈，不能直接在 4KB 的 tshell 线程里跑。 */
+static volatile int s_et_mode = 0;   /* 0 空闲 1 all 2 single */
+static volatile int s_et_idx = -1;
+
+static void epub_test_one(int idx, const char *path)
+{
+  /* 先自检文件尾部：EOCD（PK\x05\x06）是否存在、字段是否合理，
+   * 用来区分“文件真坏”与“文件系统/读取路径出错”。 */
+  {
+    FILE *f = fopen(path, "rb");
+    if (!f)
+    {
+      rt_kprintf("[epubtest] #%d fopen FAIL: %s\n", idx, path);
+      return;
+    }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    long off = sz > 4096 ? sz - 4096 : 0;
+    fseek(f, off, SEEK_SET);
+    uint8_t *buf = (uint8_t *)rt_malloc(4096);
+    int n = 0, eocd = -1;
+    unsigned entries = 0, cdsz = 0, cdoff = 0;
+    if (buf)
+    {
+      n = (int)fread(buf, 1, (size_t)(sz - off), f);
+      for (int i = n - 4; i >= 0; i--)
+      {
+        if (buf[i] == 0x50 && buf[i + 1] == 0x4b && buf[i + 2] == 0x05 && buf[i + 3] == 0x06)
+        {
+          eocd = (int)(off + i);
+          if (i + 20 <= n)
+          {
+            entries = (unsigned)(buf[i + 10] | (buf[i + 11] << 8));
+            cdsz = (unsigned)(buf[i + 12] | (buf[i + 13] << 8) |
+                              (buf[i + 14] << 16) | ((unsigned)buf[i + 15] << 24));
+            cdoff = (unsigned)(buf[i + 16] | (buf[i + 17] << 8) |
+                               (buf[i + 18] << 16) | ((unsigned)buf[i + 19] << 24));
+          }
+          break;
+        }
+      }
+      rt_free(buf);
+    }
+    rt_kprintf("[epubtest] #%d size=%ld tail=%d eocd=%d entries=%u cd=%u@%u path=%s\n",
+               idx, sz, n, eocd, entries, cdsz, cdoff, path);
+    fclose(f);
+    if (eocd < 0) return;   /* 文件确实没有 ZIP 尾：截断/损坏，跳过解析 */
+  }
+  Epub epub(path);
+  bool ok = epub.load();
+  rt_kprintf("[epubtest] #%d load=%d path=%s\n", idx, ok ? 1 : 0, path);
+  if (!ok) return;
+  int spine = epub.get_spine_items_count();
+  rt_kprintf("[epubtest]   title=%s spine=%d toc=%d\n",
+             epub.get_title().c_str(), spine, epub.get_toc_items_count());
+  if (spine > 0)
+  {
+    std::string &href = epub.get_spine_item(0);
+    size_t sz = 0;
+    uint8_t *d = epub.get_item_contents(href, &sz);
+    rt_kprintf("[epubtest]   item0=%s size=%d %s\n", href.c_str(), (int)sz,
+               d ? "OK" : "READ_FAIL");
+    if (d) epub_mem_free(d);
+  }
+}
+
+static void epub_test_worker(void *param)
+{
+  (void)param;
+  if (s_et_mode == 1)
+  {
+    for (int i = 0; i < epub_list_state.num_epubs; i++)
+      epub_test_one(i, epub_list_state.epub_list[i].path);
+  }
+  else if (s_et_mode == 2 && s_et_idx >= 0 && s_et_idx < epub_list_state.num_epubs)
+  {
+    epub_test_one(s_et_idx, epub_list_state.epub_list[s_et_idx].path);
+  }
+  rt_kprintf("[epubtest] done n=%d\n", epub_list_state.num_epubs);
+  s_et_mode = 0;
+}
+
+static int epubtest(int argc, char **argv)
+{
+  if (s_et_mode != 0)
+  {
+    rt_kprintf("epubtest: busy\n");
+    return 0;
+  }
+  if (argc >= 2 && !strcmp(argv[1], "all"))
+  {
+    s_et_mode = 1;
+  }
+  else
+  {
+    int idx = (argc >= 2) ? atoi(argv[1]) : -1;
+    if (idx < 0 || idx >= epub_list_state.num_epubs)
+    {
+      rt_kprintf("usage: epubtest <index|all> (n=%d)\n", epub_list_state.num_epubs);
+      return 0;
+    }
+    s_et_idx = idx;
+    s_et_mode = 2;
+  }
+  rt_thread_t t = rt_thread_create("etest", epub_test_worker, RT_NULL, 32768, 25, 10);
+  if (!t)
+  {
+    s_et_mode = 0;
+    rt_kprintf("epubtest: no mem\n");
+    return 0;
+  }
+  rt_thread_startup(t);
+  return 0;
+}
+MSH_CMD_EXPORT(epubtest, test epub open (index|all));
+
+/* 引脚复用现场诊断：打印 SPI1 相关 pad 当前功能 */
+static int pindump(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  const int pads[8] = {PAD_PA24, PAD_PA25, PAD_PA28, PAD_PA29,
+                       PAD_PA38, PAD_PA39, PAD_PA42, PAD_PA43};
+  for (int i = 0; i < 8; i++)
+  {
+    pin_function f = (pin_function)0;
+    PIN_ModeTypeDef md = (PIN_ModeTypeDef)0;
+    int r = HAL_PIN_Get(pads[i], &f, &md, 1);
+    rt_kprintf("pindump %d: r=%d func=%d mode=%d\n", pads[i], r, (int)f, (int)md);
+  }
+  return 0;
+}
+MSH_CMD_EXPORT(pindump, dump pin mux of spi1 candidate pads);
+
+/* USB MSC 读路径事后诊断：USB 模式下周期性快照到 RAM，换回串口后用 usbdiag 读 */
+extern "C" {
+extern volatile unsigned int g_msc_seq, g_msc_done, g_msc_stage, g_msc_pos, g_msc_cnt;
+extern rt_err_t msd_reinit(void);
+}
+struct UsbDiagSnap
+{
+  rt_uint32_t tick, seq, done, stage, pos, cnt;
+  rt_uint16_t sd0_ref;
+  rt_uint8_t usbd_stat;
+  rt_uint8_t pad;
+};
+static UsbDiagSnap s_diag[64];
+static int s_diag_n;
+
+static void usbdiag_sample(void)
+{
+  UsbDiagSnap *s = &s_diag[s_diag_n % 64];
+  s_diag_n++;
+  rt_device_t sd = rt_device_find("sd0");
+  rt_thread_t t = rt_thread_find("usbd");
+  s->tick = rt_tick_get_millisecond();
+  s->seq = g_msc_seq; s->done = g_msc_done; s->stage = g_msc_stage;
+  s->pos = g_msc_pos; s->cnt = g_msc_cnt;
+  s->sd0_ref = sd ? sd->ref_count : 0;
+  s->usbd_stat = t ? (rt_uint8_t)t->stat : 0xFF;
+}
+
+static int usbdiag(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  rt_kprintf("usbdiag n=%d seq=%u done=%u stage=%u pos=%u cnt=%u\n",
+             s_diag_n, g_msc_seq, g_msc_done, g_msc_stage, g_msc_pos, g_msc_cnt);
+  int start = s_diag_n > 64 ? s_diag_n - 64 : 0;
+  for (int i = start; i < s_diag_n; i++)
+  {
+    UsbDiagSnap *s = &s_diag[i % 64];
+    rt_kprintf("t=%u seq=%u done=%u st=%u pos=%u cnt=%u sd0ref=%u usbd=%u\n",
+               s->tick, s->seq, s->done, s->stage, s->pos, s->cnt,
+               (unsigned)s->sd0_ref, (unsigned)s->usbd_stat);
+  }
+  return 0;
+}
+MSH_CMD_EXPORT(usbdiag, dump usb msc diag ring);
+
+/* 新 UI：页面栈诊断 */
+static int uistate(int argc, char **argv)
+{
+  (void)argc;
+  (void)argv;
+  if (!g_ui)
+  {
+    rt_kprintf("ui: not created\n");
+    return 0;
+  }
+  UiPage *top = g_ui->top();
+  rt_kprintf("ui: depth=%d top=%s dirty=%d touchq=%d bton=%d\n",
+             g_ui->depth(), top ? top->name() : "null",
+             g_ui->isDirty() ? 1 : 0,
+             ui_touch_queue ? 1 : 0,
+             bluetooth_ui_enabled ? 1 : 0);
+  return 0;
+}
+MSH_CMD_EXPORT(uistate, print UI page stack);
+
+/* EPD 刷新会经 AW9523B/FP9931 电源时序把 LM3630A 复位回默认亮度，
+ * 每次新 UI 刷屏完成后重申一次用户设置。休眠页除外。 */
+extern "C" void ui_backlight_reassert(void)
+{
+  if (ui_state == WELCOME_PAGE)
+  {
+    return;
+  }
+  ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+}
+
+/* USB MSC 是否已被 PC 配置（枚举完成） */
+static bool usb_msc_configured(void)
+{
+  rt_device_t d = rt_device_find("usbd");
+  if (!d) return false;
+  udevice_t ud = rt_usbd_find_device((udcd_t)d);
+  return ud != RT_NULL && ud->state == USB_STATE_CONFIGURED;
+}
+
+static void draw_usb_storage_page(void)
+{
+  renderer->set_margin_top(0);
+  renderer->set_margin_left(0);
+  renderer->set_margin_right(0);
+  renderer->set_margin_bottom(0);
+  renderer->clear_screen();
+  const int W = Kk::W;
+  const int M = Kk::MARGIN;
+  const int CW = W - M * 2;
+  ui_gray_begin();
+
+  Kk::text_c(renderer, W / 2, 64, "USB 读卡", 34, true, Kk::INK);
+
+  /* 连接状态 */
+  Kk::text(renderer, M, 136, "连接状态", Kk::PX_SMALL, false, Kk::SUBTLE);
+  Kk::card(renderer, M, 166, CW, 150, Kk::R_CARD);
+  Kk::text(renderer, M + 24, 186, "电脑已连接", 32, true, Kk::INK);
+  Kk::text(renderer, M + 24, 236, "磁盘名称", Kk::PX_SMALL, false, Kk::SUBTLE);
+  Kk::text(renderer, M + 120, 236, "SD_CARD", Kk::PX_SMALL, false, Kk::INK);
+  Kk::text(renderer, M + 24, 272, "TF 卡容量", Kk::PX_SMALL, false, Kk::SUBTLE);
+  extern EpubListState epub_list_state;
+  (void)epub_list_state;
+  Kk::text(renderer, M + 120, 272, "已挂载", Kk::PX_SMALL, false, Kk::INK);
+
+  /* 文件存放位置 */
+  Kk::text(renderer, M, 344, "文件存放位置", Kk::PX_SMALL, false, Kk::SUBTLE);
+  Kk::card(renderer, M, 374, CW, 180, Kk::R_CARD);
+  Kk::text(renderer, M + 24, 394, "books", 28, true, Kk::INK);
+  Kk::text(renderer, M + 24, 430, "EPUB、TXT 书籍", Kk::PX_SMALL, false, Kk::SUBTLE);
+  Kk::text(renderer, M + 24, 476, "fonts", 28, true, Kk::INK);
+  Kk::text(renderer, M + 24, 512, "TTF、OTF 字体", Kk::PX_SMALL, false, Kk::SUBTLE);
+
+  /* 完成传输提示 */
+  Kk::text(renderer, M, 586, "完成传输", Kk::PX_SMALL, false, Kk::SUBTLE);
+  Kk::card(renderer, M, 616, CW, 170, Kk::R_CARD);
+  Kk::text(renderer, M + 24, 642, "1  在电脑上等待复制完成", Kk::PX_BODY, false, Kk::INK);
+  Kk::text(renderer, M + 24, 694, "2  安全弹出 SD_CARD，再退出读卡", Kk::PX_BODY, false, Kk::INK);
+
+  renderer->needs_gray(Kk::INK);
+  ui_round_fill(renderer, M, 900, CW, 64, 32, Kk::INK);
+  Kk::text_c(renderer, W / 2, 900 + (64 - Kk::PX_BODY) / 2 - 2, "拔线后自动恢复阅读", Kk::PX_BODY,
+             false, Kk::PAPER);
+
+  ui_gray_end();
+  ui_board_epd_request_full();
+  renderer->flush_display();
+}
+
+static void ui_drain_touch_queue(bool dispatch)
+{
+  if (!g_ui)
+  {
+    return;
+  }
+  UiTouchEvent evt;
+  UiInput input;
+  bool dragging = false;
+  const bool allow = dispatch &&
+                     !(battery && battery->get_low_power_state() == 1) &&
+                     ui_state != LOW_POWER_PAGE && ui_state != CHARGING_PAGE;
+  while (rt_mq_recv(ui_touch_queue, &evt, sizeof(evt), 0) == RT_EOK)
+  {
+    if (evt.evt == UI_TP_DOWN)
+    {
+      if (allow && g_ui->beginDrag(evt.x, evt.y))
+      {
+        dragging = true;
+      }
+      g_ui_gesture.feed(evt, input);   // 记录手势起点
+      continue;
+    }
+    if (evt.evt == UI_TP_MOVE)
+    {
+      if (dragging)
+      {
+        g_ui->dragMove(evt.x, evt.y);
+      }
+      else
+      {
+        g_ui_gesture.feed(evt, input);
+      }
+      continue;
+    }
+    // UP
+    bool produced = g_ui_gesture.feed(evt, input);
+    if (dragging)
+    {
+      g_ui->endDrag(evt.x, evt.y);
+      dragging = false;
+      continue;   // 拖拽结束不再触发点击/滑动
+    }
+    if (produced && allow)
+    {
+      g_ui->handleInput(input);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------
+ * 防死机：主循环心跳 + 高优先级监控线程。
+ * TF 读卡/排版线程若把系统拖死，20 秒无心跳自动硬复位。
+ * ------------------------------------------------------------------ */
+static volatile rt_tick_t g_ui_heartbeat = 0;
+static volatile int g_monitor_stop = 0;
+
+static void ui_monitor_thread(void *param)
+{
+  (void)param;
+  while (!g_monitor_stop)
+  {
+    rt_thread_mdelay(1000);
+    rt_tick_t last = g_ui_heartbeat;
+    if (last != 0 && (rt_tick_get_millisecond() - last) > 20000)
+    {
+      rt_kprintf("[monitor] UI heartbeat lost >20s, force reset\n");
+      rt_hw_cpu_reset();
+    }
+  }
+}
+
+void main_task(void *param)
+{
+  ulog_i("main", "Powering up the board");
+  Board *board = Board::factory();
+  board->power_up();
+  /* USB MSC 不再开机常开：只有文件页点「U 盘模式」才打开 usb_reg。
+   * 常开时 PC 会持续枚举并抢读 sd0，与本地 FAT 挂载竞争，实测导致
+   * TF 读扇区随机变化、f_mount 返回 13（2026-12-12）。 */
+
+  rt_kprintf("TTF data at %p, size=%d\n", epub_ttf_data, epub_ttf_data_size);
+  rt_kprintf("PSRAM free before font init: %d\n", heap_free_size());
+
+  ulog_i("main", "Creating renderer");
+  ::renderer = board->get_renderer();
+  ulog_i("main", "Starting file system");
+  /* TF 卡：先上电/复用 SPI1 再初始化（顺序在 start_filesystem 内保证）。
+   * 这里不再单独 msd_reinit——引脚未复用前初始化会偶发“能过但块读全错”。
+   * 注意：这里不能 open sd0 —— sd0 是 STANDALONE 设备，dfs_mount 内部要 open 它，
+   * 被别人占着会返回 EBUSY，/sdcard 就永远挂不上。 */
+  board->start_filesystem();
+
+  // FreeType 字体管理器初始化
+  int font_count = font_manager_init("/fonts");
+  for (int i = 0; i < font_count; i++) {
+    rt_kprintf("Font [%d]: %s\n", i, font_manager_get_name(i));
+  }
+  reading_settings_load(renderer);
+  reading_settings_use_reader_face(0);   /* UI 统一用内置字体（快） */
+  ui_settings_load();
+
+  rt_kprintf("PSRAM free after font init: %d\n", heap_free_size());
+
+  ui_queue = rt_mq_create("ui_act", sizeof(UIAction), 32, 0);
+  ui_touch_queue = rt_mq_create("ui_tch", sizeof(UiTouchEvent), 64, 0);
+  ulog_i("main", "Starting battery monitor");
+  battery = board->get_battery(ui_queue);
+  if (battery)
+  {
+    battery->setup();
+  }
+  renderer->set_margin_top(35);
+  renderer->set_margin_left(10);
+  renderer->set_margin_right(10);
+
+  ulog_i("main", "Setting up controls");
+  ButtonControls *button_controls = board->get_button_controls(ui_queue);
+  ::touch_controls = board->get_touch_controls(renderer, ui_queue);
+
+  ulog_i("main", "Controls configured");
+
+  /* 新系统 UI：页面栈 + 三栏主页。触摸驱动只入队原始坐标。 */
+  UiServices::setRenderer(renderer);
+  UiServices::setBattery(battery);
+  g_ui = new UiApp(renderer);
+  g_ui->setTouchControls(touch_controls);
+  g_ui->push(new RootPage());
+  ui_new_input_enabled = 1;
+  {
+    rt_thread_t mt = rt_thread_create("ui_mon", ui_monitor_thread, RT_NULL, 2048, 1, 20);
+    if (mt) rt_thread_startup(mt);
+  }
+
+  bluetooth_ui_enabled = ui_settings().bt_enabled ? true : false;
+  ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+
+  if (button_controls->did_wake_from_deep_sleep())
+  {
+    renderer->hydrate();
+  }
+  else
+  {
+    renderer->reset();
+  }
+  ui_state = MAIN_PAGE;
+  g_ui->markDirty();
+  g_ui->requestFullRefresh();
+  g_ui->tick();
+
+  if(!touch_controls->isTouchEnabled())
+  {
+    touch_controls->powerOffTouch();
+  }
+  /* 不要在 UI 启动时停 SD：sleep_filesystem() 会把 SPI1 引脚复用成 GPIO 下拉，
+   * PA25(MISO) 被拉低后所有 SD 读都返回 0x00（USB/书架读卡全挂）。 */
+  // board->sleep_filesystem();
+  rt_tick_t last_user_interaction = rt_tick_get_millisecond();
+  int last_battery_percent = battery ? battery->get_percentage() : -1;
+  bool last_battery_charging = battery ? battery->is_charging() : false;
+  g_bluetooth_connected = pan_service_is_bt_connected() ? 1 : 0;
+  int last_bluetooth_connected = g_bluetooth_connected;
+  static int s_charge_flap = 0;
+
+  screen_init(ui_settings().timeout_min);   /* 单位是分钟；从 /ui.cfg 恢复，默认 30 */
+  screen_load_full_refresh_period();          /* 读取上次选择的刷新模式 */
+  ui_board_epd_set_full_refresh_period(screen_get_full_refresh_period());
+
+  while (!ui_request_shutdown &&
+         (rt_tick_get_millisecond() - last_user_interaction < 60 * 1000 * 60 * TIMEOUT_SHUTDOWN_TIME))
+  {
+    g_ui_heartbeat = rt_tick_get_millisecond();
+    /* USB 存储模式：PC 枚举成 MSC 后卸载本地 FAT，避免两端并发写坏文件系统；
+     * 安全弹出/拔线（state 离开 CONFIGURED）后自动重挂载并恢复 UI。 */
+    {
+      static bool s_usb_mode = false;
+      static bool s_usb_reg_open = false;
+      if (ui_usb_mode_request && !s_usb_reg_open)
+      {
+        rt_device_t ureg = rt_device_find("usb_reg");
+        if (ureg) s_usb_reg_open = (rt_device_open(ureg, RT_DEVICE_OFLAG_RDWR) == RT_EOK);
+      }
+      const bool cfg = usb_msc_configured();
+      /* 手动模式：只有用户在文件页点「U 盘模式」后才卸载本地文件系统。
+       * 否则插着 USB 刷机/充电时 PC 枚举 MSC 会把 / 与 /sdcard 卸掉，
+       * 导致书架/设置/TF 全部不可用（2026-12-12 实测）。 */
+      const bool want_usb = cfg && ui_usb_mode_request != 0;
+      if (want_usb && !s_usb_mode)
+      {
+        /* SD 引脚可能被 UI 空闲/休眠逻辑复用成 GPIO → 进入 USB 存储模式前先还原为 SPI1，
+         * 否则 PC 侧读 sd0 全部拿到 0x00（U 盘挂不上/超时）。 */
+        SD_card_power_on();
+        /* P0-4：强制停排版/预热线程并【阻塞确认退出】后再卸载文件系统。
+         * 替代旧的 40×50ms=2s 盲等：超时卸载时排版线程仍可能经
+         * ImageBlock/ZipFile 访问 dfs → elm/dhara UAF / 坏盘。 */
+        ui_reader_quiesce();
+        epd_font_ft_preheat_stop();
+        ui_reader_persist();
+        /* New-1：文件字体的 FT face 持有 dfs fd，卸载后悬垂 → 先切内置内存字体 */
+        {
+          /* 用户字体的 FT face 可能仍常驻（即使当前显示的是内置字体） */
+          int sz = epd_font_ft_get_size();
+          epd_font_ft_deinit();
+          epd_font_ft_init_builtin(sz > 0 ? sz : 32);
+          reading_settings_use_reader_face(0);   /* 同步“当前为 UI 字体”状态 */
+        }
+        /* New-2：MSC 后端可能是 TF（sd0 优先），双卷同卸，避免陈旧 FAT 回写 */
+        rt_kprintf("[usbmode] enter: unmount sdcard+root\n");
+        dfs_unmount("/sdcard");
+        dfs_unmount("/");
+        s_usb_mode = true;
+        draw_usb_storage_page();
+        rt_kprintf("[usbmode] enter done\n");
+      }
+      else if (!cfg && s_usb_mode)
+      {
+        s_usb_mode = false;
+        ui_usb_mode_request = 0;
+        if (s_usb_reg_open)
+        {
+          rt_device_t ureg = rt_device_find("usb_reg");
+          if (ureg) rt_device_close(ureg);
+          s_usb_reg_open = false;
+        }
+        dfs_mount("flash0", "/", "elm", 0, 0);
+        {
+          /* USB 后端访问时会 open sd0；sd0 是 STANDALONE，不先关闭则 dfs_mount 的 open 返回 EBUSY */
+          rt_device_t sd = rt_device_find("sd0");
+          if (sd && (sd->open_flag & RT_DEVICE_OFLAG_OPEN))
+            rt_device_close(sd);
+        }
+        if (rt_device_find("sd0"))
+        {
+          mkdir("/sdcard", 0777);
+          rt_kprintf("[usbmode] remount sdcard r=%d\n", dfs_mount("sd0", "/sdcard", "elm", 0, 0));
+        }
+        /* New-1：恢复用户字体（文件 face 重建）与排版设置 */
+        reading_settings_load(renderer);
+        /* P1-3：PC 可能增删书，复位加载标志让书架强制重扫 */
+        epub_list_state.is_loaded = false;
+        for (int i = 0; i < g_ui->depth(); i++)
+        {
+          if (g_ui->at(i)) g_ui->at(i)->onStorageExit();
+        }
+        /* New-4：PC 删了正在读的书 → 回书架，避免坏书路径 */
+        if (g_ui->top() && strcmp(g_ui->top()->name(), "reader") == 0 && !ui_reader_active())
+        {
+          g_ui->popToRoot();
+        }
+        last_user_interaction = rt_tick_get_millisecond();
+        g_ui->markDirty();
+        g_ui->requestFullRefresh();
+        g_ui->tick();
+      }
+      if (s_usb_mode)
+      {
+        usbdiag_sample();
+        rt_thread_mdelay(200);
+        continue;
+      }
+    }
+    if (rt_tick_get_millisecond() - last_user_interaction >= 60 * 1000 * screen_get_timeout_shutdown_minutes() &&
+      battery && battery->get_low_power_state() != 1 &&
+      ui_state != WELCOME_PAGE &&
+      ui_state != CHARGING_PAGE &&
+      ui_state != LOW_POWER_PAGE &&
+      screen_get_timeout_shutdown_minutes())
+    {
+      if (!have_idle_state)
+      {
+        have_idle_state = true;
+        board->wakeup_filesystem();
+        ui_reader_persist();   /* 休眠前落盘 */
+        /* 官方运行期从不把 SPI1 引脚复用走：屏保页仍会预取封面，一旦此刻
+         * 引脚是 GPIO 下拉，封面线程会读到随机扇区。SD 只在真正深睡时停。 */
+      }
+      ui_board_frontlight_sleep();   /* 空闲休眠：先关前光，降低功耗/发热 */
+      renderer->set_margin_bottom(0);
+      draw_welcome_page(battery);
+      ui_board_epd_power_down();   /* 空闲下电，唤醒刷新重新上电 */
+    }
+    /* SDK 用 -fshort-enums：UIAction 只有 1 字节，队列消息也是 1 字节。
+     * 必须按 sizeof(UIAction) 接收；用 uint32_t 收会留下 3 字节栈垃圾，
+     * UI_TOUCH_EVENT 变成 0xFFFFFFxx 负值，触摸队列永远得不到分发。 */
+    UIAction msg_data = NONE;
+    const bool got_msg =
+        (rt_mq_recv(ui_queue, &msg_data, sizeof(UIAction), rt_tick_from_millisecond(500)) == RT_EOK);
+    if (got_msg)
+    {
+      UIAction ui_action = (UIAction)msg_data;
+
+      if (ui_action == MSG_UPDATE_CHARGE_STATUS)
+      {
+        /* 充电芯片的状态回调会频繁触发且标志来回翻转：只有电量百分比或
+         * （稳定后的）充电状态与屏上已显示的不同时才重画，否则不做整屏刷新。 */
+        int pct_now = battery ? battery->get_percentage() : -1;
+        if (battery && pct_now != last_battery_percent)
+        {
+          last_battery_percent = pct_now;
+          g_ui->markDirty();
+          g_ui->tick();
+        }
+        continue;
+      }
+      if (ui_action == MSG_BATTERY_CHECK)
+      {
+        // Periodic battery check: do the heavy work (ADC, calculator) here
+        // in main loop context instead of timer callback
+        if (battery)
+        {
+          float voltage = battery->get_voltage();
+          uint8_t percentage = battery->get_percentage();
+          bool is_charging = battery->is_charging();
+          rt_kprintf("[ADCBattery] Battery Level %f, percent %d, charging %d\n",
+                     voltage, (int)percentage, is_charging);
+
+#ifndef SF32LB57X
+          ADCBattery* adc_battery = static_cast<ADCBattery*>(battery);
+          if (percentage < 2 && !is_charging && adc_battery->get_low_power_state() != 1) {
+            adc_battery->set_low_power_state(1);
+            UIAction msg = MSG_DRAW_LOW_POWER_PAGE;
+            rt_mq_send(ui_queue, &msg, sizeof(UIAction));
+          } else if (is_charging && adc_battery->get_low_power_state() == 1) {
+            UIAction msg = MSG_DRAW_CHARGE_PAGE;
+            rt_mq_send(ui_queue, &msg, sizeof(UIAction));
+          } else if (percentage >= 2 && adc_battery->get_low_power_state() == 1) {
+            adc_battery->set_low_power_state(0);
+            UIAction msg = MSG_DRAW_WELCOME_PAGE;
+            rt_mq_send(ui_queue, &msg, sizeof(UIAction));
+          }
+#endif
+        }
+        continue;
+      }
+      if (ui_action == MSG_DRAW_LOW_POWER_PAGE || ui_action == MSG_DRAW_CHARGE_PAGE || ui_action == MSG_DRAW_WELCOME_PAGE)
+      {
+        rt_kprintf("battery msg: %d\n", ui_action);
+        switch (ui_action)
+        {
+            case MSG_DRAW_LOW_POWER_PAGE:
+                rt_kprintf("low_power\n");
+                renderer->set_margin_bottom(0);
+                draw_low_power_page(battery);
+                break;
+            case MSG_DRAW_CHARGE_PAGE:
+                rt_kprintf("charge_power\n");
+                draw_charge_page(battery);
+                break;
+            case MSG_DRAW_WELCOME_PAGE:
+                rt_kprintf("power ok , welcome\n");
+                draw_welcome_page(battery);
+                break;
+            default:
+                break;
+        }
+        continue;   /* 系统页已自行刷屏，不要再用底栏/状态栏覆盖 */
+      }
+
+      rt_kprintf("no battery msg: %d\n", msg_data);
+      board->wakeup_filesystem();
+      if (ui_action != NONE)
+      {
+        if(ui_state == WELCOME_PAGE)
+        {
+          ui_board_frontlight_resume();   /* 唤醒：恢复休眠前的前光 */
+          ui_drain_touch_queue(false);   /* 丢弃唤醒用的按下/抬起，避免下一轮重复命中 */
+          ui_state = MAIN_PAGE;
+          g_ui->markDirty();
+          g_ui->requestFullRefresh();
+          g_ui->tick();
+          have_idle_state = false;
+          last_user_interaction = rt_tick_get_millisecond();
+          epd_font_ft_preheat_stop();
+          /* 不要在唤醒后停 SD：引脚被切成 GPIO 下拉后，后台书架扫描/封面线程
+           * 读到的是随机数据（线上表现为 TF 内容时好时坏）。SD 只在真正
+           * 深度休眠（prepare_to_sleep）时停。 */
+          continue;
+        }
+        last_user_interaction = rt_tick_get_millisecond();
+
+        if (ui_action == UI_TOUCH_EVENT)
+        {
+          ui_drain_touch_queue(true);
+        }
+        else if (ui_action == UP || ui_action == DOWN || ui_action == SELECT)
+        {
+          g_ui->handleKey(ui_action);   /* 实体翻页键/确认键 */
+        }
+        epd_font_ft_preheat_stop();
+        /* SD 卡休眠推迟到 tick 之后：阅读页重绘/排版需要文件系统 */
+      }
+
+      // 注意：蓝牙 toggle 处理放在 flush 之前，确保一次刷屏就显示最新状态
+      if (bluetooth_pending_toggle)
+      {
+        rt_err_t toggle_result = RT_EOK;
+
+        renderer->show_busy();
+        bool new_bluetooth_state = !bluetooth_ui_enabled;
+        if (new_bluetooth_state)
+        {
+          if (g_pan_init_state == 0)
+          {
+             rt_thread_t pan_init_thread = rt_thread_create("pan_init",
+                                                           pan_init_thread_entry,
+                                                           (void *)"EPD_Reader",
+                                                           8192,
+                                                           18,
+                                                           20);
+
+              if (pan_init_thread == RT_NULL)
+              {
+                toggle_result = -RT_ENOMEM;
+              }
+              else
+              {
+                g_pan_init_state = 1;
+                rt_thread_startup(pan_init_thread);
+                // 给 PAN 初始化线程一些缓冲时间，避免立即与其他线程发生长时间竞争
+                rt_thread_mdelay(5);
+              }
+          }
+          else
+          {
+            toggle_result = pan_service_set_enabled(RT_TRUE);
+          }
+        }
+        else
+        {
+          if (g_pan_init_state == 2)
+            toggle_result = pan_service_set_enabled(RT_FALSE);
+          g_bluetooth_connected = 0;
+          last_bluetooth_connected = 0;
+        }
+
+        if (toggle_result != RT_EOK)
+        {
+          ulog_w("main", "PAN async init start failed: %d", toggle_result);
+        }
+        else
+        {
+          bluetooth_ui_enabled = new_bluetooth_state;
+          if (!new_bluetooth_state)
+          {
+            g_bluetooth_connected = 0;
+            last_bluetooth_connected = 0;
+          }
+        }
+
+        bluetooth_pending_toggle = false;
+        g_ui->markDirty();
+      }
+
+      g_ui->tick();
+      if (ui_request_sleep)
+      {
+        ui_request_sleep = 0;
+        have_idle_state = false;
+        ui_board_frontlight_sleep();
+        renderer->set_margin_bottom(0);
+        draw_welcome_page(battery);
+      }
+      /* 不再在空闲时停 SD：sleep_filesystem() 会把 SPI1 引脚复用成 GPIO 下拉，
+       * 之后书架/文件/USB 任何读卡都会拿到 0x00。内置卡常开即可。 */
+      if (battery) {
+        last_battery_percent = battery->get_percentage();
+        last_battery_charging = battery->is_charging();
+      }
+
+    } else {
+      // ============================================================
+      // rt_mq_recv 超时（500ms 无按键）— 内置 SD 常开，不再停车
+      // ============================================================
+    }
+
+    /* 电源键长按：3 秒弹电源菜单，继续按到 10 秒强制重启 */
+    if (g_pwr_down && ui_state == MAIN_PAGE)
+    {
+      rt_tick_t now = rt_tick_get_millisecond();
+      rt_tick_t held = (now >= g_pwr_down_ms) ? (now - g_pwr_down_ms) : 0;
+      if (held >= 10000)
+      {
+        rt_kprintf("[power] long-hold 10s, force reboot\n");
+        rt_hw_cpu_reset();
+      }
+      if (held >= 3000 && !g_pwr_dialog_done && !g_pwr_dialog_open)
+      {
+        g_pwr_dialog_done = 1;
+        g_ui->push(new PowerMenuPage());
+        g_ui->tick();
+      }
+    }
+
+    /* 自动翻页：仅阅读页顶层、且开关打开时按设定间隔翻页 */
+    {
+      static rt_tick_t s_auto_next = 0;
+      UiPage *top = g_ui->top();
+      bool in_reader = top && !strcmp(top->name(), "reader");
+      if (ui_settings().auto_turn && ui_state == MAIN_PAGE && in_reader)
+      {
+        rt_tick_t now = rt_tick_get_millisecond();
+        int sec = ui_settings().turn_sec;
+        if (sec < 3) sec = 3;
+        if (!s_auto_next) s_auto_next = now + (rt_tick_t)sec * 1000;
+        else if (now >= s_auto_next)
+        {
+          s_auto_next = now + (rt_tick_t)sec * 1000;
+          g_ui->handleKey(DOWN);
+          g_ui->tick();
+          last_user_interaction = rt_tick_get_millisecond();
+        }
+      }
+      else
+      {
+        s_auto_next = 0;
+      }
+    }
+
+    int current_bluetooth_connected = pan_service_is_bt_connected() ? 1 : 0;
+    if (current_bluetooth_connected != last_bluetooth_connected)
+    {
+      g_bluetooth_connected = current_bluetooth_connected;
+      g_ui->markDirty();
+      g_ui->tick();
+      last_bluetooth_connected = current_bluetooth_connected;
+    }
+
+    // 电池状态 + 刷屏：百分比变化立即刷新；充电标志在设备上会来回跳
+    // （实测 0→1→0 连续翻转），每次翻转都重画整页会带来一次多余的全屏刷新，
+    // 因此充电标志要连续 3 次采样一致才认为真的变了。
+    if (battery) {
+      int cur_percent = battery->get_percentage();
+      bool cur_charging = battery->is_charging();
+      bool changed = (cur_percent != last_battery_percent);
+      if (cur_charging != last_battery_charging)
+      {
+        if (++s_charge_flap >= 3) { s_charge_flap = 0; changed = true; }
+      }
+      else
+      {
+        s_charge_flap = 0;
+      }
+      if (changed) {
+        ulog_i("main", "Battery changed: %d%%->%d%%, charging=%d->%d",
+               last_battery_percent, cur_percent,
+               last_battery_charging, cur_charging);
+        g_ui->markDirty();
+        g_ui->tick();
+        last_battery_percent = cur_percent;
+        last_battery_charging = cur_charging;
+      }
+    }
+    if (ui_request_redraw)
+    {
+      int why = ui_request_redraw;
+      ui_request_redraw = 0;
+      /* 封面就绪(2)只影响书架/首页：阅读页或弹层打开时忽略；
+       * 且多个封面连续就绪时合并成一次重绘（至少间隔 1.5 秒），
+       * 否则每张封面都触发一次整页重画+刷屏，回到书架会连续闪好几下。 */
+      static rt_tick_t s_last_cover_redraw = 0;
+      bool cover_ok = (why != 2);
+      if (why == 2 && g_ui->depth() == 1)
+      {
+        rt_tick_t now = rt_tick_get_millisecond();
+        if (now - s_last_cover_redraw >= 1500) { s_last_cover_redraw = now; cover_ok = true; }
+        else ui_request_redraw = 2;   /* 稍后再画 */
+      }
+      if (cover_ok && (why == 1 || g_ui->depth() == 1))
+      {
+        g_ui->markDirty();
+        g_ui->tick();
+      }
+    }
+    /* 扫描忙时被推迟的刷屏在这里补交，主循环全程不被 EPD 扫描阻塞 */
+    if (renderer)
+    {
+      renderer->poll_rescan();
+    }
+    /* 界面停顿后自动清一次残影 */
+    if (g_ui)
+    {
+      g_ui->idleClean();
+      if (g_ui->isDirty()) g_ui->tick();
+    }
+    // 空闲时才长延时；有消息时仅短让出，避免积压唤醒每条空转 50ms 造成滚雪球延迟
+    rt_thread_mdelay(got_msg ? 2 : 50);
+  }
+
+  g_monitor_stop = 1;   /* 进入关机/深睡，停止心跳监控避免误复位 */
+  ulog_i("main", "Saving state");
+  renderer->dehydrate();
+  board->stop_filesystem();
+  renderer->set_margin_bottom(0);
+  draw_shutdown_page();
+  board->prepare_to_sleep();
+  ulog_i("main", "Entering deep sleep");
+  rt_thread_delay(rt_tick_from_millisecond(500));
+}
+
+extern "C"
+{
+  int main()
+  {
+    rt_pm_request(PM_SLEEP_MODE_IDLE);
+    ulog_i("main", "epub list state num_epubs=%d", epub_list_state.num_epubs);
+    ulog_i("main", "epub list state is_loaded=%d", epub_list_state.is_loaded);
+    ulog_i("main", "epub list state selected_item=%d", epub_list_state.selected_item);
+    ulog_i("main", "Memory before main task start %d", heap_free_size());
+    main_task(NULL);
+    while(1)
+    {
+      rt_thread_delay(1000);
+      ulog_i("main","__main_lopp__");
+    }
+    return 0;
+  }
+}

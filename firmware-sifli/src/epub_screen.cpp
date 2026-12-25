@@ -1,0 +1,97 @@
+/**
+ * epub_screen.cpp — 屏幕策略模块（刷新周期 / 超时关机 / 蓝牙 UI 状态）
+ *
+ * 旧 UI 的主页/设置/天气绘制与 handleXxx 状态机已删除（新 UI 见 src/ui/）。
+ * 本文件只保留仍被新 UI 与主循环使用的策略 API 与全局状态。
+ */
+#include "epub_screen.h"
+#include <string.h>
+#include <stdio.h>
+
+// 刷新策略选项：5/10/40 次清屏一次（官方默认 40；其余刷新走 GL16 灰阶差分），0=每次GC16清屏，-1=极速黑白局刷
+static const int kFullRefreshOptions[] = {5, 10, 40, 0, -1};
+static const int kFullRefreshOptionsCount = sizeof(kFullRefreshOptions) / sizeof(kFullRefreshOptions[0]);
+static int full_refresh_idx = 2; // 默认与官方一致：每 40 次局刷做一次完整清屏，其余走 GL16 差分（只驱动变化像素，保留灰阶、不整屏闪）
+
+// 获取当前全刷周期值
+int screen_get_full_refresh_period()
+{
+  return kFullRefreshOptions[full_refresh_idx];
+}
+
+// 切换全刷周期（循环）
+void screen_cycle_full_refresh_period(bool refresh)
+{
+  if(refresh)
+  {
+    full_refresh_idx = (full_refresh_idx + 1) % kFullRefreshOptionsCount;
+  }
+  else
+  {
+    full_refresh_idx = (full_refresh_idx - 1 + kFullRefreshOptionsCount) % kFullRefreshOptionsCount;
+  }
+  screen_save_full_refresh_period();
+}
+
+/* 直接设定全刷周期（新 UI 分段控件用） */
+void screen_set_full_refresh_period(int value)
+{
+  for (int i = 0; i < kFullRefreshOptionsCount; i++)
+  {
+    if (kFullRefreshOptions[i] == value) { full_refresh_idx = i; break; }
+  }
+  screen_save_full_refresh_period();
+}
+
+/* 刷新模式持久化：实现放在 reading_settings.cpp（那里已包含 dfs_posix） */
+extern "C" void app_save_refresh_period(int value);
+extern "C" int  app_load_refresh_period(int def_value);
+
+void screen_save_full_refresh_period(void)
+{
+  app_save_refresh_period(kFullRefreshOptions[full_refresh_idx]);
+}
+
+void screen_load_full_refresh_period(void)
+{
+  int v = app_load_refresh_period(0x7fffffff);
+  for (int i = 0; i < kFullRefreshOptionsCount; i++)
+  {
+    if (kFullRefreshOptions[i] == v)
+    {
+      full_refresh_idx = i;
+      return;
+    }
+  }
+}
+
+bool bluetooth_ui_enabled = false;
+bool bluetooth_pending_toggle = false;
+volatile int g_bluetooth_connected = 0;
+
+// 超时关机：5/10/30分钟、1小时、不关机(0)
+static const int kTimeoutOptions[] = {5, 10, 30, 60, 0}; // 单位：分钟，0为不关机
+static const int kTimeoutOptionsCount = sizeof(kTimeoutOptions) / sizeof(kTimeoutOptions[0]);
+static int timeout_shutdown_minutes = 30; // 默认30分钟
+static int timeout_idx = -1;
+
+static int find_timeout_idx(int minutes)
+{
+  for (int i = 0; i < kTimeoutOptionsCount; ++i)
+  {
+    if (kTimeoutOptions[i] == minutes) return i;
+  }
+  return 2; // 默认索引：30分钟
+}
+
+void screen_init(int default_timeout_minutes)
+{
+  timeout_shutdown_minutes = default_timeout_minutes;
+  timeout_idx = find_timeout_idx(timeout_shutdown_minutes);
+}
+
+int screen_get_timeout_shutdown_minutes()
+{
+  if (timeout_idx < 0) timeout_idx = find_timeout_idx(timeout_shutdown_minutes);
+  return timeout_shutdown_minutes;
+}

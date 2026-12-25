@@ -1,0 +1,18 @@
+from building import *
+
+cwd = GetCurrentDir()
+
+src = Glob('*.c')
+
+if not GetDepend('USING_BATTERY_CALCULATOR'):
+    SrcRemove(src, 'battery_table.c')
+
+path =  [os.path.join(cwd, ".")]
+sdk = os.environ.get('SIFLI_SDK', '')
+if sdk:
+    path += [os.path.join(sdk, 'customer/peripherals/display/epd_opm060da'),
+             os.path.join(sdk, 'customer/peripherals/ioexpander/aw9523')]
+
+group = DefineGroup('Drivers', src, depend = [], CPPPATH = path)
+
+Return('group')
