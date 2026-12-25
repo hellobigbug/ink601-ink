@@ -8,19 +8,44 @@
 #include "boards/battery/Battery.h"
 #include "boards/controls/Actions.h"
 #include "kk_ui.h"
+#include "ui_board.h"
 #include "ui_settings.h"
 #include "epub_mem.h"
 #include "epd_driver.h"
+#include "mem_section.h"
 
 UiControls g_ui_controls;
 
 rt_mq_t ui_touch_queue = RT_NULL;
 volatile int ui_new_input_enabled = 0;
+volatile int ui_touch_sleeping = 0;   /* 1 = 睡眠态：触摸上报全部丢弃，不唤醒主循环 */
 volatile int ui_request_sleep = 0;
 volatile int ui_request_redraw = 0;
+volatile int ui_request_white_first = 0;
+volatile int ui_skip_flush_once = 0;
 volatile int ui_request_shutdown = 0;
 volatile int ui_freeze = 0;   /* 1 = 暂停重绘（导出帧缓冲期间保证画面完整） */
+volatile int g_gray_level_floor = 0;   /* 默认 0：标定表已按官方 8 档重算，不需要再截断暗端 */
+volatile rt_tick_t ui_freeze_deadline = 0;
+
+/* 灰阶诊断图最长冻 15 分钟：拍完照忘了 uifreeze 0 也只是多等一会儿，
+ * 不会把设备变成一块不响应任何操作的砖。 */
+#define UI_FREEZE_AUTO_RELEASE_MS  (15 * 60 * 1000)
+
+void ui_freeze_release(void)
+{
+  ui_freeze_deadline = 0;
+  ui_freeze = 0;
+}
+
+static void ui_freeze_hold(void)
+{
+  ui_freeze_deadline = rt_tick_get() + rt_tick_from_millisecond(UI_FREEZE_AUTO_RELEASE_MS);
+  ui_freeze = 1;
+}
 volatile int ui_usb_mode_request = 0;
+volatile int ui_storage_pause_req = 0;
+volatile int ui_ghost_test_cycles = 0;
 volatile int g_pwr_down = 0;
 volatile rt_tick_t g_pwr_down_ms = 0;
 volatile int g_pwr_dialog_open = 0;
@@ -33,6 +58,15 @@ bool UiControls::add(int x, int y, int w, int h, int id, unsigned gestures)
 {
   if (m_count >= MAX_CONTROLS || w <= 0 || h <= 0)
   {
+    if (m_count >= MAX_CONTROLS)
+    {
+      static bool s_warned = false;
+      if (!s_warned)
+      {
+        s_warned = true;
+        rt_kprintf("[ui] controls table full (%d): id=%d dropped\n", (int)MAX_CONTROLS, id);
+      }
+    }
     return false;
   }
   Item &it = m_items[m_count++];
@@ -234,26 +268,180 @@ void ui_text_tracked(Renderer *r, int x, int y_top, const char *text,
   r->set_text_fg(0);
 }
 
+void ui_rule_bar(Renderer *r, int x, int y, int w, uint8_t color)
+{
+  if (!r || w <= 0) return;
+  ui_round_fill(r, x, y - 1, w, 4, 2, color);
+}
+
 void ui_hairline(Renderer *r, int x, int y, int w)
 {
-  r->fill_rect(x, y, w, 2, 0);   /* 发丝分隔线 2px（层次最低档） */
+  ui_rule_bar(r, x, y, w, 0);
 }
+
+/* ---- 圆角边缘的灰阶过渡 ----
+ * 墨水屏上纯黑白的圆角是逐格阶梯：拐角处的黑白像素互相“拉扯”，阶梯看起来像溢出的毛边。
+ * 这里在画完圆角矩形后，按每个像素被圆角覆盖的比例（4×4 采样，0..16）把边缘像素
+ * 调成黑白的中间灰，让弧线在屏上读起来是连续的。快速黑白局刷下不用（灰阶会被压成黑白）。 */
+namespace
+{
+inline bool ui_px_get(const uint8_t *fb, int x, int y, int &v)
+{
+  if (x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return false;
+  const uint8_t b = fb[(size_t)(EPD_HEIGHT - 1 - x) * (EPD_WIDTH / 2) + (y >> 1)];
+  v = (y & 1) ? (b >> 4) : (b & 15);
+  return true;
+}
+inline void ui_px_set(uint8_t *fb, int x, int y, int v)
+{
+  if (x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return;
+  uint8_t *p = fb + (size_t)(EPD_HEIGHT - 1 - x) * (EPD_WIDTH / 2) + (y >> 1);
+  if (y & 1) *p = (uint8_t)((*p & 0x0F) | (v << 4));
+  else *p = (uint8_t)((*p & 0xF0) | v);
+}
+/* 像素 (X,Y) 落在圆角矩形 (x,y,w,h,radius) 里的比例 */
+int ui_rr_cov(int X, int Y, int x, int y, int w, int h, int r, int sx, int sy)
+{
+  const int cx = sx < 0 ? x + r : x + w - r;
+  const int cy = sy < 0 ? y + r : y + h - r;
+  int n = 0;
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++)
+    {
+      const int dx = 8 * X + 2 * i - 3 - 8 * cx;
+      const int dy = 8 * Y + 2 * j - 3 - 8 * cy;
+      if (dx * dx + dy * dy <= 64 * r * r) n++;
+    }
+  return n;
+}
+/* 沿对角线走出图形，取第一个不是 c 的像素颜色作为“外面”的颜色 */
+int ui_px_walk(const uint8_t *fb, int X, int Y, int sx, int sy, int steps, int c, int def)
+{
+  for (int k = 1; k <= steps; k++)
+  {
+    int o;
+    if (ui_px_get(fb, X + sx * k, Y + sy * k, o) && o != c) return o;
+  }
+  return def;
+}
+}
+
+/* 把 (x,y,w,h,radius) 圆角范围之外的画面改成 bg，边缘像素按覆盖比例与 bg 过渡。
+ * 用于贴着卡片一边画的图片（首页在读卡片的封面）：图片本身是方的，裁完就和卡片圆角连成一体。 */
+void ui_round_clip(Renderer *r, int x, int y, int w, int h, int radius, uint8_t bg)
+{
+  if (!r || w <= 0 || h <= 0 || radius <= 0) return;
+  uint8_t *fb = r->raw_framebuffer();
+  if (!fb) return;
+  if (radius * 2 > h) radius = h / 2;
+  if (radius * 2 > w) radius = w / 2;
+  if (radius <= 0) return;
+  const int ox = r->get_margin_left(), oy = r->get_margin_top();
+  const int b = bg >> 4;
+  /* 与 ui_round_fill 同一套圆方程：圆弧左侧（上角）/ 右侧（下角对应）之外的部分改成 bg */
+  for (int i = 0; i < radius; i++)
+  {
+    const float dy = (float)(radius - i) - 0.5f;
+    const float hw = sqrtf((float)radius * radius - dy * dy);
+    int inset = (int)((float)radius - hw + 0.5f);
+    if (inset < 0) inset = 0;
+    if (inset > radius) inset = radius;
+    for (int k = 0; k < inset; k++)
+    {
+      const int lx = x + k + ox, rx = x + w - 1 - k + ox;
+      const int ty = y + i + oy, by = y + h - 1 - i + oy;
+      ui_px_set(fb, lx, ty, b);
+      ui_px_set(fb, rx, ty, b);
+      ui_px_set(fb, lx, by, b);
+      ui_px_set(fb, rx, by, b);
+    }
+  }
+}
+
+/* outer = 圆角矩形的轮廓颜色；inner 非 0 时表示中间挖掉一块（描边 / 环） */
+void ui_round_smooth(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color,
+                     const int *inner)
+{
+  /* 这块墨水屏上，圆角边缘的灰色过渡像素会显成一圈浅灰光晕，圆弧最上一行还会拖出小横线，
+   * 所以默认不做过渡，圆角保持纯黑白。 */
+  static const bool kRoundGrayEdge = false;
+  if (!kRoundGrayEdge) return;
+  if (!r || w <= 0 || h <= 0 || radius <= 0 || Kk::is_bw()) return;
+  uint8_t *fb = r->raw_framebuffer();
+  if (!fb) return;
+  if (radius * 2 > h) radius = h / 2;
+  if (radius * 2 > w) radius = w / 2;
+  if (radius <= 0) return;
+  const int ox = r->get_margin_left(), oy = r->get_margin_top();
+  const int c = color >> 4;
+  for (int corner = 0; corner < 4; corner++)
+  {
+    const int sx = (corner & 1) ? 1 : -1;
+    const int sy = (corner & 2) ? 1 : -1;
+    for (int j = 0; j < radius; j++)
+      for (int i = 0; i < radius; i++)
+      {
+        const int px = (sx < 0 ? x + i : x + w - 1 - i) + ox;
+        const int py = (sy < 0 ? y + j : y + h - 1 - j) + oy;
+        int v;
+        if (!ui_px_get(fb, px, py, v)) continue;
+        const int cov = ui_rr_cov(px - ox, py - oy, x, y, w, h, radius, sx, sy);
+        if (cov >= 16)
+        {
+          if (v != c) ui_px_set(fb, px, py, c);
+          continue;
+        }
+        int outside = v;
+        if (v == c) outside = ui_px_walk(fb, px, py, sx, sy, radius + 2, c, v);
+        if (cov <= 0)
+        {
+          if (v == c) ui_px_set(fb, px, py, outside);
+          continue;
+        }
+        ui_px_set(fb, px, py, (c * cov + outside * (16 - cov)) / 16);
+      }
+    /* 内侧边缘（描边环的内缘）同样做过渡 */
+    if (!inner) continue;
+    const int hx = inner[0], hy = inner[1], hw = inner[2], hh = inner[3], hr = inner[4];
+    for (int j = 0; j < hr; j++)
+      for (int i = 0; i < hr; i++)
+      {
+        const int px = (sx < 0 ? hx + i : hx + hw - 1 - i) + ox;
+        const int py = (sy < 0 ? hy + j : hy + hh - 1 - j) + oy;
+        int v;
+        if (!ui_px_get(fb, px, py, v) || v != c) continue;
+        const int cov = ui_rr_cov(px - ox, py - oy, hx, hy, hw, hh, hr, sx, sy);
+        if (cov <= 0 || cov >= 16) continue;
+        ui_px_set(fb, px, py, (v * (16 - cov) + ui_px_walk(fb, px, py, -sx, -sy, hr + 2, c, v) * cov) / 16);
+      }
+  }
+}
+
+static int ui_isqrt(int v);
+static void ui_round_span(int span_len, int scan_len, int radius, int i, int *lo, int *hi);
 
 void ui_round_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color)
 {
   if (radius * 2 > h) radius = h / 2;
   if (radius * 2 > w) radius = w / 2;
+  if (w <= 0 || h <= 0) return;
   if (radius <= 0)
   {
     r->fill_rect(x, y, w, h, color);
     return;
   }
-  r->fill_rect(x + radius, y, w - radius * 2, h, color);
+  /* 中间整段一行填满；上下各 radius 行用与描边同一套 ui_round_span 圆方程算左右
+   * 边界。填充外缘与描边外缘逐像素重合，圆角处不再露出白色细边。 */
   r->fill_rect(x, y + radius, w, h - radius * 2, color);
-  r->fill_circle(x + radius, y + radius, radius, color);
-  r->fill_circle(x + w - radius - 1, y + radius, radius, color);
-  r->fill_circle(x + radius, y + h - radius - 1, radius, color);
-  r->fill_circle(x + w - radius - 1, y + h - radius - 1, radius, color);
+  for (int i = 0; i < radius; i++)
+  {
+    int lo, hi;
+    ui_round_span(w, h, radius, i, &lo, &hi);
+    if (lo > hi) continue;
+    r->fill_rect(x + lo, y + i, hi - lo + 1, 1, color);
+    r->fill_rect(x + lo, y + h - 1 - i, hi - lo + 1, 1, color);
+  }
+  ui_round_smooth(r, x, y, w, h, radius, color, nullptr);
 }
 
 static int ui_isqrt(int v)
@@ -281,7 +469,7 @@ void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int th
 {
   /* 尊重调用方厚度，仅保留 2px 墨水屏可辨识下限。
    * 层次由调用点决定：发丝/小控件 2px、结构卡 3px、强调 4px。 */
-  if (thickness < 2) thickness = 2;
+  if (thickness < 1) thickness = 1;
   if (radius * 2 > h) radius = h / 2;
   if (radius * 2 > w) radius = w / 2;
   if (w <= 0 || h <= 0) return;
@@ -307,7 +495,9 @@ void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int th
   r->fill_rect(x + radius, y + h - thickness, w - 2 * radius, thickness, color);
   r->fill_rect(x, y + radius, thickness, h - 2 * radius, color);
   r->fill_rect(x + w - thickness, y + radius, thickness, h - 2 * radius, color);
-  r->fill_rect(x + thickness, y + thickness, w2, h2, 255);
+  /* 内孔必须按内圆角 r2 填白。旧实现用方形 fill_rect 铺满内框，会把外弧以外、
+   * 内框方角以内的像素也涂白，圆角处露出一圈白色方角（弹出框/工具栏/按钮皆然）。 */
+  ui_round_fill(r, x + thickness, y + thickness, w2, h2, r2, 255);
   /* 按列扫描：外轮廓垂直跨度填黑、内轮廓填白，环厚径向均匀（旧嵌套填充法
    * 角部环厚 1-3px 抖动 → "歪歪扭扭"）。w=1 的 fill_rect 在帧缓冲是单行
    * 连续 memset，不触发 PSRAM 跨步写。 */
@@ -327,6 +517,66 @@ void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int th
         r->fill_rect(x + c, y + thickness + t2, 1, b2 - t2 + 1, 255);
     }
   }
+  const int hole[5] = {x + thickness, y + thickness, w2, h2, r2};
+  ui_round_smooth(r, x, y, w, h, radius, color, hole);
+}
+
+void ui_round_stroke_ring(Renderer *r, int x, int y, int w, int h, int radius, int thickness,
+                          uint8_t color)
+{
+  if (!r) return;
+  if (thickness < 1) thickness = 1;
+  if (radius * 2 > h) radius = h / 2;
+  if (radius * 2 > w) radius = w / 2;
+  if (w <= 0 || h <= 0) return;
+  if (thickness * 2 >= w || thickness * 2 >= h)
+  {
+    ui_round_fill(r, x, y, w, h, radius, color);
+    return;
+  }
+  if (radius <= 0)
+  {
+    r->fill_rect(x, y, w, thickness, color);
+    r->fill_rect(x, y + h - thickness, w, thickness, color);
+    r->fill_rect(x, y + thickness, thickness, h - 2 * thickness, color);
+    r->fill_rect(x + w - thickness, y + thickness, thickness, h - 2 * thickness, color);
+    return;
+  }
+  int r2 = radius - thickness;
+  if (r2 < 0) r2 = 0;
+  int w2 = w - 2 * thickness, h2 = h - 2 * thickness;
+  /* 直边 */
+  r->fill_rect(x + radius, y, w - 2 * radius, thickness, color);
+  r->fill_rect(x + radius, y + h - thickness, w - 2 * radius, thickness, color);
+  r->fill_rect(x, y + radius, thickness, h - 2 * radius, color);
+  r->fill_rect(x + w - thickness, y + radius, thickness, h - 2 * radius, color);
+  /* 四角：只填环带（外轮廓列跨度减去内轮廓列跨度），不擦除内部已有内容 */
+  for (int c = 0; c < w; c++)
+  {
+    if (c >= radius && c < w - radius) continue;
+    int t, b;
+    ui_round_span(h, w, radius, c, &t, &b);
+    if (t > b) continue;
+    int j = c - thickness;
+    if (j < 0 || j >= w2)
+    {
+      r->fill_rect(x + c, y + t, 1, b - t + 1, color);
+      continue;
+    }
+    int t2, b2;
+    ui_round_span(h2, w2, r2, j, &t2, &b2);
+    if (t2 > b2)
+    {
+      r->fill_rect(x + c, y + t, 1, b - t + 1, color);
+      continue;
+    }
+    const int it = y + thickness + t2;
+    const int ib = y + thickness + b2;
+    if (y + t <= it - 1) r->fill_rect(x + c, y + t, 1, it - (y + t), color);
+    if (ib + 1 <= y + b) r->fill_rect(x + c, ib + 1, 1, y + b - ib, color);
+  }
+  const int hole[5] = {x + thickness, y + thickness, w2, h2, r2};
+  ui_round_smooth(r, x, y, w, h, radius, color, hole);
 }
 
 void ui_pill_fill(Renderer *r, int x, int y, int w, int h)
@@ -352,6 +602,43 @@ void ui_chevron(Renderer *r, int x, int y, int size)
 // 纯黑白网点，快速局刷可正常驱动。
 void ui_dither_mask(Renderer *r, int x, int y, int w, int h)
 {
+  /* 快速路径：竖屏帧缓冲里每个 UI 点直接改一个 4bpp nibble（清为 0）。
+   * 快捷面板/电源菜单每帧要铺约 4.5 万个网点，逐点 draw_pixel 的旋转、
+   * 边界检查与函数调用是拖动卡顿的主要来源；这里按帧缓冲行序直接写入。 */
+  uint8_t *fb = r->raw_framebuffer();
+  if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT)
+  {
+    const int stride = EPD_WIDTH / 2;
+    const int ox = x + r->get_margin_left();
+    const int oy = y + r->get_margin_top();
+    for (int yy = y; yy < y + h; yy += 3)
+    {
+      const int row = (yy - y) / 3;
+      const int xoff = (row & 1) ? 1 : 0;
+      const int sy = oy + yy;
+      if (sy < 0 || sy >= EPD_WIDTH) continue;
+      const size_t byte_col = (size_t)(sy >> 1);
+      const uint8_t keep = (sy & 1) ? 0x0Fu : 0xF0u;
+      int xx = x + xoff;
+      int ux = ox + xx;
+      if (ux < 0)
+      {
+        const int skip = (-ux + 2) / 3;
+        xx += skip * 3;
+        ux += skip * 3;
+      }
+      if (ux >= EPD_HEIGHT) continue;
+      int stop = x + w;
+      if (ox + stop > EPD_HEIGHT) stop = EPD_HEIGHT - ox;
+      uint8_t *p = fb + (size_t)(EPD_HEIGHT - 1 - ux) * stride + byte_col;
+      const int step = stride * 3;
+      for (; xx < stop; xx += 3, p -= step)
+      {
+        *p &= keep;
+      }
+    }
+    return;
+  }
   for (int yy = y; yy < y + h; yy += 3)
   {
     int row = (yy - y) / 3;
@@ -440,7 +727,7 @@ static int draw_clock(Renderer *r, int x, int y)
   int hour = -1, minute = -1;
   if (ts > 0)
   {
-    time_t local = ts + 8 * 3600; // 东八区
+    time_t local = ts + (time_t)ui_settings().tz_min * 60; // 按设置时区换算
     hour = (int)((local / 3600) % 24);
     minute = (int)((local / 60) % 60);
   }
@@ -476,8 +763,9 @@ static int draw_clock(Renderer *r, int x, int y)
 static void draw_battery(Renderer *r)
 {
   Battery *b = UiServices::battery();
-  const int w = 36;
-  const int h = 18;
+  /* 瘦身版电池：32×14，圆角 3，2px 描边（原 36×18 偏厚） */
+  const int w = 32;
+  const int h = 14;
   const int nub_w = 3;
   /* 电池右缘（含正极凸起 x+w+2+nub_w）对齐内容右边界 SCREEN_W - MARGIN */
   const int x = UiTheme::SCREEN_W - UiTheme::MARGIN - w - nub_w - 2;
@@ -488,30 +776,30 @@ static void draw_battery(Renderer *r)
   if (pct >= 0)
   {
     int p = pct > 100 ? 100 : pct;
-    int dx = x - 20;   /* 与电池图标留 20px 间隙，原 12px 会压到图标 */
-    if (p >= 100) { draw_big_digit(r, dx - 24, y + 2, 1); draw_big_digit(r, dx - 12, y + 2, 0); draw_big_digit(r, dx, y + 2, 0); }
-    else if (p >= 10) { draw_big_digit(r, dx - 12, y + 2, p / 10); draw_big_digit(r, dx, y + 2, p % 10); }
-    else { draw_big_digit(r, dx, y + 2, p); }
+    int dx = x - 20;   /* 与电池图标留 20px 间隙 */
+    if (p >= 100) { draw_big_digit(r, dx - 24, y + 1, 1); draw_big_digit(r, dx - 12, y + 1, 0); draw_big_digit(r, dx, y + 1, 0); }
+    else if (p >= 10) { draw_big_digit(r, dx - 12, y + 1, p / 10); draw_big_digit(r, dx, y + 1, p % 10); }
+    else { draw_big_digit(r, dx, y + 1, p); }
   }
 
   // 外壳：2px 圆角描边；电量从左向右填充；正极居中
-  ui_round_stroke(r, x, y, w, h, 4, 2);
+  ui_round_stroke(r, x, y, w, h, 3, 2);
   if (pct > 0)
   {
     int p = pct > 100 ? 100 : pct;
     int fill_w = (w - 6) * p / 100;
     if (fill_w > 0) r->fill_rect(x + 3, y + 3, fill_w, h - 6, 0);
   }
-  r->fill_rect(x + w + 2, y + (h - 8) / 2, nub_w, 8, 0);
+  r->fill_rect(x + w + 2, y + (h - 6) / 2, nub_w, 6, 0);
 
   if (b && b->is_charging())
   {
     int cx = x + w / 2;
     int cy = y + h / 2;
-    r->fill_triangle(cx + 3, cy - 7, cx - 1, cy + 2, cx + 5, cy + 2, 255);
-    r->fill_triangle(cx + 3, cy - 7, cx + 5, cy + 2, cx + 8, cy - 2, 255);
-    r->fill_triangle(cx - 3, cy + 7, cx + 1, cy - 2, cx - 5, cy - 2, 255);
-    r->fill_triangle(cx - 3, cy + 7, cx - 5, cy - 2, cx - 8, cy + 2, 255);
+    r->fill_triangle(cx + 2, cy - 5, cx - 1, cy + 2, cx + 5, cy + 2, 255);
+    r->fill_triangle(cx + 2, cy - 5, cx + 5, cy + 2, cx + 7, cy - 1, 255);
+    r->fill_triangle(cx - 2, cy + 5, cx + 1, cy - 2, cx - 5, cy - 2, 255);
+    r->fill_triangle(cx - 2, cy + 5, cx - 5, cy - 2, cx - 7, cy + 1, 255);
   }
   if (pct >= 0 && pct < 20)
   {
@@ -535,6 +823,24 @@ static void draw_bluetooth(Renderer *r)
   r->show_img(x, y, (int)bluetooth_icon_width, (int)bluetooth_icon_height, icon);
 }
 
+static void chrome_time(int *hh, int *mm);
+
+/* 快捷面板的大时钟与日期：与状态栏同一个 RTC 来源（东八区）。 */
+void ui_get_clock(int *hh, int *mm) { chrome_time(hh, mm); }
+void ui_get_date(int *mon, int *day, int *wday)
+{
+  *mon = 0; *day = 0; *wday = 0;
+  rt_device_t rtc = rt_device_find("rtc");
+  if (!rtc) return;
+  rt_uint32_t raw = 0;
+  if (rt_device_control(rtc, RT_DEVICE_CTRL_RTC_GET_TIME, &raw) != RT_EOK) return;
+  /* 用设置里的时区偏移，不再写死东八区 */
+  time_t local = (time_t)raw + (time_t)ui_settings().tz_min * 60;
+  struct tm *tm = gmtime(&local);
+  if (!tm) return;
+  *mon = tm->tm_mon + 1; *day = tm->tm_mday; *wday = tm->tm_wday;
+}
+
 static void chrome_time(int *hh, int *mm)
 {
   static rt_device_t rtc = RT_NULL;
@@ -544,12 +850,20 @@ static void chrome_time(int *hh, int *mm)
   if (!rtc) return;
   rt_uint32_t raw = 0;
   if (rt_device_control(rtc, RT_DEVICE_CTRL_RTC_GET_TIME, &raw) != RT_EOK) return;
-  time_t local = (time_t)raw + 8 * 3600;   // 东八区
+  time_t local = (time_t)raw + (time_t)ui_settings().tz_min * 60;   /* 时区跟着设置走 */
   *hh = (int)((local / 3600) % 24);
   *mm = (int)((local / 60) % 60);
 }
 
 /* iOS 式状态栏：左侧时间，右侧电池（可选百分比、蓝牙状态） */
+/* 闪电：两段三角形拼成，充电时画在电量数字左边 */
+static void draw_bolt(Renderer *r, int cx, int cy, int h, uint8_t color)
+{
+  const int w = h / 2;
+  r->fill_triangle(cx + w / 3, cy - h / 2, cx - w / 2, cy + h / 8, cx + w / 2, cy + h / 8, color);
+  r->fill_triangle(cx - w / 3, cy + h / 2, cx + w / 2, cy - h / 8, cx - w / 2, cy - h / 8, color);
+}
+
 void ui_draw_status_bar(Renderer *renderer)
 {
   renderer->set_margin_top(0);
@@ -557,77 +871,99 @@ void ui_draw_status_bar(Renderer *renderer)
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  renderer->fill_rect(0, 0, UiTheme::SCREEN_W, UiTheme::STATUS_H, UiTheme::WHITE);
-
+  /* 状态栏不铺白：页面底色一直延伸到屏幕最上面 */
   int hh = -1, mm = 0;
   chrome_time(&hh, &mm);
   char clock[12];
   if (hh >= 0) rt_snprintf(clock, sizeof(clock), "%d:%02d", hh, mm);
   else rt_snprintf(clock, sizeof(clock), "--:--");
-  Kk::text(renderer, UiTheme::MARGIN, (UiTheme::STATUS_H - 28) / 2, clock, 28, true, UiTheme::BLACK);
+  /* 状态栏各元素共用同一光学中心 cy，时钟/电量/百分比/蓝牙对齐（原电池/蓝牙取
+   * STATUS_H/2=22，比时钟低 3px，这里统一到时钟的 25）。 */
+  const int cy = 25;
+  Kk::text_mid(renderer, 32, cy, clock, 21, true, UiTheme::BLACK);
 
   Battery *b = UiServices::battery();
   const int pct = b ? b->get_percentage() : -1;
   const bool chg = b && b->is_charging();
-  const int cy = UiTheme::STATUS_H / 2;
   const int right = UiTheme::SCREEN_W - UiTheme::MARGIN;
-  Kk::battery_pill(renderer, right, cy, pct, chg);
-  int cursor = right - 84;
-  if (ui_settings().batt_pct && pct >= 0)
+  /* 电池：粗线圆角外壳 + 外壳里面的数字（不写百分号）。
+   * 外壳按三位数字定死宽度，数值变化时轮廓不会跟着抖；
+   * 充电时外壳里多一个闪电（外壳相应加宽）；低于 20% 外壳填黑、数字反白。 */
+  char pb[8];
+  const int p = pct > 100 ? 100 : pct;
+  if (pct >= 0) rt_snprintf(pb, sizeof(pb), "%d", p);
+  else rt_snprintf(pb, sizeof(pb), "--");
+  /* 数字用真实 19 号：界面文字有 22 号下限，走 text_raw_* 才真的按这个字号画。
+   * 数字墨迹只有 0.7 字号高，外壳留 3 像素上下、7 像素左右就够，整体偏瘦。 */
+  const int tw = Kk::text_raw_width(renderer, pb, 19, true);
+  const int tw_max = Kk::text_raw_width(renderer, "100", 19, true);
+  const int bolt_w = chg ? 13 : 0;
+  const int h = 26, sw = 3, rad = 6;
+  const int w = tw_max + 14 + bolt_w;
+  const int x = right - w - 6;   /* 右边留给正极凸起 */
+  const int y = cy - h / 2;
+  const bool low = (pct >= 0 && p < 20);
+  ui_round_stroke(renderer, x, y, w, h, rad, sw);
+  if (low) ui_round_fill(renderer, x + sw, y + sw, w - 2 * sw, h - 2 * sw, rad - sw, UiTheme::BLACK);
+  Kk::fill(renderer, x + w + 1, cy - 4, 4, 9, 2, UiTheme::BLACK);   /* 正极 */
+  int tx = x + (w - (bolt_w + tw)) / 2;
+  if (chg)
   {
-    char pb[8];
-    rt_snprintf(pb, sizeof(pb), "%d%%", pct > 100 ? 100 : pct);
-    Kk::text_r(renderer, cursor, (UiTheme::STATUS_H - 26) / 2, pb, 26, false, UiTheme::BLACK);
-    cursor -= 72;
+    draw_bolt(renderer, tx + 6, cy, 16, low ? Kk::PAPER : UiTheme::BLACK);
+    tx += bolt_w;
   }
+  if (low) Kk::text_raw_mid_c(renderer, tx + tw / 2, cy, pb, 19, true, Kk::PAPER);
+  else Kk::text_raw_mid_c(renderer, tx + tw / 2, cy, pb, 19, true, UiTheme::BLACK);
+  int cursor = x - 14;
   if (bluetooth_ui_enabled)
   {
-    Kk::icon(renderer, Kk::IC_BT, cursor - 14, cy, 26, UiTheme::BLACK);
+    Kk::icon(renderer, Kk::IC_BT, cursor - 12, cy, 18, UiTheme::BLACK);
     if (g_bluetooth_connected)
-      renderer->fill_circle(cursor - 4, cy + 11, 4, UiTheme::BLACK);
+      renderer->fill_circle(cursor - 3, cy + 8, 3, UiTheme::BLACK);
   }
+}
+
+static void ui_bottom_nav_cell(int index, int &x, int &w, int &cx)
+{
+  const int i = index < 0 ? 0 : (index >= UiTheme::TAB_COUNT ? UiTheme::TAB_COUNT - 1 : index);
+  const int bx = 99, bw = 560;   /* 导航条 560 × 72，四等分 */
+  const int x0 = bx + bw * i / UiTheme::TAB_COUNT;
+  const int x1 = bx + bw * (i + 1) / UiTheme::TAB_COUNT;
+  x = x0;
+  w = x1 - x0;
+  cx = (x0 + x1) / 2;
 }
 
 void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
 {
-  const int bx = Kk::MARGIN;
-  const int bw = Kk::W - Kk::MARGIN * 2;
-  const int slot = bw / UiTheme::TAB_COUNT;
-  x = bx + index * slot;
-  w = (index == UiTheme::TAB_COUNT - 1) ? (bx + bw - x) : slot;
-  y = Kk::TAB_Y;
-  h = Kk::TAB_H;
+  int cx = 0;
+  ui_bottom_nav_cell(index, x, w, cx);
+  y = Kk::TAB_Y - 14;
+  h = Kk::TAB_H + 28;
 }
 
-/* 浮动标签栏：白底胶囊轮廓；选中项黑色胶囊（反白图标 + 文字），未选中为黑色图标 + 文字 */
 void ui_draw_bottom_nav(Renderer *renderer, int selected)
 {
-  static const Kk::Icon kIcons[UiTheme::TAB_COUNT] = {
-      Kk::IC_SHELF, Kk::IC_FILES, Kk::IC_SETTINGS};
-  static const char *kLabels[UiTheme::TAB_COUNT] = {"书库", "文件", "设置"};
+  static const char *kLabels[UiTheme::TAB_COUNT] = {"首页", "书架", "文件", "设置"};
   renderer->set_margin_top(0);
   renderer->set_margin_left(0);
   renderer->set_margin_right(0);
   renderer->set_margin_bottom(0);
 
-  const int bx = Kk::MARGIN;
-  const int by = Kk::TAB_Y;
-  const int bw = Kk::W - Kk::MARGIN * 2;
-  const int bh = Kk::TAB_H;
-  const int slot = bw / UiTheme::TAB_COUNT;
-
-  Kk::fill(renderer, bx, by, bw, bh, bh / 2, Kk::PAPER);
-  Kk::outline(renderer, bx, by, bw, bh, bh / 2, Kk::HAIR);
-
+  /* 560 × 72 的圆角矩形，四个文字标签；当前项是黑色胶囊反白，文字 26 号常规 */
+  const int bx = 99, by = Kk::TAB_Y, bw = 560, bh = Kk::TAB_H;
+  Kk::fill(renderer, bx, by, bw, bh, 36, Kk::G_CARD);
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
-    int x, y, w, h;
-    ui_get_bottom_nav_rect(i, x, y, w, h);
-    const int cx = x + w / 2;
+    int cell_x = 0, cell_w = 0, cx = 0;
+    ui_bottom_nav_cell(i, cell_x, cell_w, cx);
     const bool sel = (i == selected);
-    if (sel) Kk::fill(renderer, x + Kk::SP_1, y + 6, w - Kk::SP_1 * 2, h - 12, (h - 12) / 2, Kk::INK);
-    Kk::icon(renderer, kIcons[i], cx, y + 27, 34, sel ? Kk::PAPER : Kk::INK);
-    Kk::text_c(renderer, cx, y + 47, kLabels[i], Kk::T_CAPTION, sel, sel ? Kk::PAPER : Kk::INK);
+    if (sel)
+      Kk::fill(renderer, cell_x + 8, by + 8, cell_w - 16, bh - 16, 28, Kk::INK);
+    if (sel)
+      Kk::text_mid_crisp_c(renderer, cx, by + bh / 2, kLabels[i], 28, false, Kk::PAPER);
+    else
+      Kk::text_mid_c(renderer, cx, by + bh / 2, kLabels[i], 28, false, Kk::INK);
   }
 }
 
@@ -635,7 +971,7 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected)
 static uint8_t *s_chrome_status = nullptr;
 static uint8_t *s_chrome_tabs = nullptr;
 static uint32_t s_chrome_key = 0xFFFFFFFFu;
-static const int CHROME_TAB_Y0 = 871;
+static const int CHROME_TAB_Y0 = Kk::TAB_Y - 20;
 
 /* 竖屏帧缓冲：屏幕的一列 x 对应一段连续字节；按列整段拷贝。
  * save：帧缓冲 → 紧凑缓存；load：紧凑缓存 → 帧缓冲 */
@@ -661,9 +997,11 @@ static void fb_region_load(uint8_t *fb, const uint8_t *src, int y0, int y1)
 
 void ui_draw_chrome(Renderer *renderer, int selected)
 {
+  /* 电池图标的底边会略微超出状态栏高度，缓存区多留几行，否则底边会随机消失 */
+  const int status_h = Kk::STATUS_H + 4;
   if (!s_chrome_status)
   {
-    s_chrome_status = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * (Kk::STATUS_H / 2));
+    s_chrome_status = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * (status_h / 2));
     s_chrome_tabs = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * ((Kk::SAFE_BOTTOM - CHROME_TAB_Y0) / 2 + 1));
   }
   int hh = -1, mm = 0;
@@ -674,10 +1012,11 @@ void ui_draw_chrome(Renderer *renderer, int selected)
   uint32_t key = ((uint32_t)(selected + 1) << 27) ^ ((uint32_t)(hh + 1) << 22) ^ ((uint32_t)mm << 16) ^
                  ((uint32_t)(pct + 1) << 8) ^ ((b && b->is_charging()) ? 0x80u : 0u) ^
                  ((bluetooth_ui_enabled ? 1u : 0u) << 6) ^ ((g_bluetooth_connected ? 1u : 0u) << 5) ^
-                 ((ui_settings().batt_pct ? 1u : 0u) << 4) ^ (Kk::is_bw() ? 1u : 0u);
+                 ((ui_settings().batt_pct ? 1u : 0u) << 4) ^ (Kk::is_bw() ? 1u : 0u) ^
+                 (Kk::themeBw() ? (1u << 3) : 0u);
   if (fb && s_chrome_status && s_chrome_tabs && key == s_chrome_key)
   {
-    fb_region_load(fb, s_chrome_status, 0, Kk::STATUS_H);
+    fb_region_load(fb, s_chrome_status, 0, status_h);
     fb_region_load(fb, s_chrome_tabs, CHROME_TAB_Y0, Kk::SAFE_BOTTOM);
     return;
   }
@@ -685,7 +1024,7 @@ void ui_draw_chrome(Renderer *renderer, int selected)
   ui_draw_bottom_nav(renderer, selected);
   if (fb && s_chrome_status && s_chrome_tabs)
   {
-    fb_region_save(s_chrome_status, fb, 0, Kk::STATUS_H);
+    fb_region_save(s_chrome_status, fb, 0, status_h);
     fb_region_save(s_chrome_tabs, fb, CHROME_TAB_Y0, Kk::SAFE_BOTTOM);
     s_chrome_key = key;
   }
@@ -717,6 +1056,7 @@ static void ui_send_touch(int x, int y, int evt)
   e.x = (uint16_t)x;
   e.y = (uint16_t)y;
   e.evt = (uint8_t)evt;
+  e.ms = (uint32_t)rt_tick_get_millisecond();
   rt_mq_send(ui_touch_queue, &e, sizeof(e));
 }
 
@@ -769,66 +1109,31 @@ static int uiswipe(int argc, char **argv)
 }
 MSH_CMD_EXPORT(uiswipe, inject a swipe);
 
-// ---------------------------------------------------------------------------
-// 墨芯分层原语：灰阶安全版
-// ---------------------------------------------------------------------------
-// 灰阶填充必须先向渲染器申报（needs_gray），否则局刷波形不会驱动这些像素，
-// 表现为「画上去但屏幕上没变」。非 16 灰模式下降级为纯白，保证可见。
-void ui_layer_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t level)
+/* 长按注入：按下后先唤醒主循环把按下吃进去（否则起止时间挨在一起，识别不出长按），
+ * 停够时长再发抬起。默认 1000ms，识别器的长按门槛是 800ms。 */
+static int uilong(int argc, char **argv)
 {
-  if (level == 0 || level == 255)
+  if (argc < 3)
   {
-    ui_round_fill(r, x, y, w, h, radius, level);
-    return;
+    rt_kprintf("usage: uilong <x> <y> [ms]\n");
+    return 0;
   }
-  /* needs_gray() 是「声明本轮含灰阶」，一旦调用本帧就会走 GC16 全刷。
-   * 所以不能用它来判断能力——那样会陷入「不调 has_gray 永远是 false」的死循环。
-   * 规则改为：**只在页面已经决定要吃灰阶时才铺灰**，由调用方用 ui_gray_begin()
-   * 显式开启；否则降级为纯白，保证内容可见（边界靠 ui_round_stroke 表达）。 */
-  if (!ui_gray_enabled())
-  {
-    ui_round_fill(r, x, y, w, h, radius, 255);
-    return;
-  }
-  r->needs_gray(level);
-  ui_round_fill(r, x, y, w, h, radius, level);
+  const int x = ui_atoi(argv[1]);
+  const int y = ui_atoi(argv[2]);
+  const int ms = argc >= 4 ? ui_atoi(argv[3]) : 1000;
+  ui_send_touch(x, y, UI_TP_DOWN);
+  ui_wake_main();
+  rt_thread_mdelay(ms);
+  ui_send_touch(x, y, UI_TP_UP);
+  ui_wake_main();
+  rt_kprintf("uilong %d,%d %dms\n", x, y, ms);
+  return 0;
 }
-
-// 承托框：浅灰底 + 无描边。用于书架面板 / 首页分区这类「大面积承托」。
-// 圆角取 R_LG（32）：主容器一级，与原型书架面板 / 阅读菜单同一档。
-void ui_frame(Renderer *r, int x, int y, int w, int h)
-{
-  ui_layer_fill(r, x, y, w, h, UiTheme::R_LG, UiTheme::G_FRAME);
-}
-
-// 卡片：纸白底 + 2px 描边。灰底上放白卡，是「嵌进去」的层级。
-// 描边从 1px 加粗到 2px：1px 在 200PPI 墨水屏上会被量化掉一半，边界读不出来。
-void ui_card(Renderer *r, int x, int y, int w, int h)
-{
-  ui_layer_fill(r, x, y, w, h, UiTheme::RADIUS, UiTheme::G_PAPER);
-  /* 描边取 G11 发丝（原型 ink4），不是纯黑：纯黑 2px 会把白卡框成「一个盒子」，
-   * 压在浅灰承托框上显得又硬又旧。 */
-  r->needs_gray(UiTheme::G_HAIR);
-  ui_round_stroke(r, x, y, w, h, UiTheme::RADIUS, 2, UiTheme::G_HAIR);
-}
-
-// 选中态：只允许在「整屏刷新」区域用实心深灰。
-// 底栏 / 状态栏紧贴屏幕边缘，必须继续用描边（见 ui_draw_bottom_nav 注释）。
-void ui_selected_fill(Renderer *r, int x, int y, int w, int h, int radius)
-{
-  if (!ui_gray_enabled())
-  {
-    /* 灰阶未开启：用描边表达选中，与底栏同一套做法 */
-    ui_round_stroke(r, x, y, w, h, radius, 3);
-    return;
-  }
-  ui_layer_fill(r, x, y, w, h, radius, UiTheme::G_ACCENT);
-}
+MSH_CMD_EXPORT(uilong, inject a long press);
 
 // ---------------------------------------------------------------------------
 // 灰阶开关：页面在 draw 开头显式声明「本页要用灰阶」，由 UiApp 每帧重置。
-// 只有开启后 ui_layer_fill 才会真正铺灰并触发 GC16 全刷。
-// 高频局刷区域（底栏 / 状态栏）永远不开，避免整屏黑闪。
+// 灰阶是否真正驱动由绘制时的 needs_gray 申报决定；此开关保留作页面级声明与开机标识。
 // ---------------------------------------------------------------------------
 static bool s_gray_enabled = false;
 static bool s_gray_announced = false;
@@ -879,3 +1184,225 @@ static int uishot(int argc, char **argv)
   return 0;
 }
 MSH_CMD_EXPORT(uishot, dump UI framebuffer as hex);
+
+/* 灰阶测试图：整屏从左到右 16 条，依次是第 0 级（黑）到第 15 级（白）。
+ * 先把屏幕刷白，再从白色刷出测试图，用来肉眼检查屏幕能不能分辨出全部 16 级灰度。 */
+static int grayramp_impl(void)
+{
+    Renderer *r = UiServices::renderer();
+    uint8_t *fb = r ? r->raw_framebuffer() : nullptr;
+    if (!fb) { rt_kprintf("grayramp: no framebuffer\n"); return 0; }
+    const int W = 758, H = 1024, stride = 512;
+    ui_freeze_hold();
+    memset(fb, 0xFF, (size_t)W * stride);
+    r->needs_gray(255);
+    ui_board_epd_request_full();
+    r->flush_display();
+    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    for (int i = 0; i < 600 && ui_board_epd_scan_busy(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    for (int x = 0; x < W; x++)
+    {
+        const int level = x * 16 / W;
+        uint8_t *row = fb + (size_t)(W - 1 - x) * stride;
+        for (int yb = 0; yb < stride; yb++) row[yb] = (uint8_t)(level * 17);
+    }
+    r->needs_gray(255);
+    ui_board_epd_request_full();
+    r->flush_display();
+    rt_kprintf("grayramp: 16 bands, black (left) to white (right)\n");
+    return 0;
+}
+
+/* 灰阶诊断图（msh graydiag）：到手标定面板灰阶响应用。
+ * 上半屏 16 条精确 nibble 色块（0=黑 在顶 → 15=白 在底），右侧白底黑字标 00..15，
+ * 便于拍照后逐级量出实际亮度，喂给 tools/gen_gray_cal.py 生成标定 LUT。
+ * 底部一条 Bayer 有序抖动的连续渐变，用来肉眼检查过渡是否柔和、有无硬色带。
+ * 色块用 fill_rect(color=n*17) 直写 nibble（epd_fill_rect 不做伽马），保证级值精确。 */
+static int graydiag_impl(void)
+{
+    Renderer *r = UiServices::renderer();
+    uint8_t *fb = r ? r->raw_framebuffer() : nullptr;
+    if (!fb) { rt_kprintf("graydiag: no framebuffer\n"); return 0; }
+    const int W = 758, H = 1024, stride = 512;
+    static const uint8_t bayer8[8][8] = {
+        {0, 32, 8, 40, 2, 34, 10, 42},
+        {48, 16, 56, 24, 50, 18, 58, 26},
+        {12, 44, 4, 36, 14, 46, 6, 38},
+        {60, 28, 52, 20, 62, 30, 54, 22},
+        {3, 35, 11, 43, 1, 33, 9, 41},
+        {51, 19, 59, 27, 49, 17, 57, 25},
+        {15, 47, 7, 39, 13, 45, 5, 37},
+        {63, 31, 55, 23, 61, 29, 53, 21}};
+    ui_freeze_hold();
+    r->clear_screen();
+    /* 先刷白，再落诊断图，灰阶才准确（与相册看照片同一套做法） */
+    r->needs_gray(255);
+    ui_board_epd_request_full();
+    r->flush_display();
+    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    for (int i = 0; i < 600 && ui_board_epd_scan_busy(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+
+    const int bandH = 56, swatchW = 560;
+    r->set_text_fg(0);
+    for (int n = 0; n < 16; n++)
+    {
+        r->fill_rect(0, n * bandH, swatchW, bandH, (uint8_t)(n * 17));
+        char lab[8];
+        rt_snprintf(lab, sizeof(lab), "%02d", n);
+        r->draw_text(swatchW + 18, n * bandH + 10, lab);
+    }
+    /* 底部连续渐变：Bayer 有序抖动，输入亮度沿 x 线性，伽马与屏幕一致(1/0.8) */
+    const int gy0 = 900;
+    for (int x = 0; x < W; x++)
+    {
+        const double f = (double)x / (double)(W - 1);
+        int corrected = (int)(255.0 * pow(f, 1.0 / 0.8) + 0.5);
+        if (corrected < 0) corrected = 0;
+        if (corrected > 255) corrected = 255;
+        const int base = corrected >> 4, frac = corrected & 15;
+        uint8_t *row = fb + (size_t)(W - 1 - x) * stride;
+        for (int yb = gy0 / 2; yb < stride; yb++)
+        {
+            const int y0 = yb * 2, y1 = y0 + 1;
+            int n0 = base + ((frac * 4 > bayer8[y0 & 7][x & 7]) ? 1 : 0);
+            int n1 = base + ((frac * 4 > bayer8[y1 & 7][x & 7]) ? 1 : 0);
+            if (n0 > 15) n0 = 15;
+            if (n1 > 15) n1 = 15;
+            row[yb] = (uint8_t)((n1 << 4) | n0);
+        }
+    }
+    r->needs_gray(128);
+    ui_board_epd_request_full();
+    r->flush_display();
+    /* 保持 ui_freeze=1，诊断图留在屏上供拍照（与 grayramp 一致）。拍完运行 uifreeze 0 恢复界面。 */
+    rt_kprintf("graydiag: 16 labeled nibble swatches (top=0 black .. bottom=15 white) + dithered gradient\n");
+    rt_kprintf("graydiag: photograph each swatch, measure brightness, feed tools/gen_gray_cal.py\n");
+    rt_kprintf("graydiag: screen held (ui_freeze=1). run  uifreeze 0  to resume UI\n");
+    return 0;
+}
+
+/* 差分路径的灰阶诊断图（msh graydiagd）。
+ *
+ * graydiag 两次都走全刷（GC16），量的是全刷路径的 16 级响应。可插图和照片走的
+ * 是 GL16 差分路径，同一个级别在两条路径上落到的亮度并不一样——这就是插图发浅
+ * 的根因：标定表是按全刷量的，拿去给差分路径选级就偏了。
+ *
+ * 这里先把屏刷成纸白，再只用一次 GL16 差分把 16 级色块推上去，量出来的才是插图
+ * 实际会呈现的亮度。色块布局和 graydiag 完全一样，同一套量法、同一份脚本。 */
+static int graydiagd_impl(void)
+{
+    Renderer *r = UiServices::renderer();
+    uint8_t *fb = r ? r->raw_framebuffer() : nullptr;
+    if (!fb) { rt_kprintf("graydiagd: no framebuffer\n"); return 0; }
+    ui_freeze_hold();
+
+    /* 第一步：整屏刷成纸白，让面板记住的旧状态是纯白。
+     * 插图在书里出现时，上一帧基本都是白底黑字，差分的起点和这里一致。 */
+    r->clear_screen();
+    ui_board_epd_request_full();
+    r->flush_display();
+    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    for (int i = 0; i < 600 && ui_board_epd_scan_busy(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+
+    /* 第二步：画 16 级色块，布局与 graydiag 相同（顶=0 黑，底=15 白，右侧标数字）。 */
+    const int bandH = 56, swatchW = 560;
+    r->set_text_fg(0);
+    for (int n = 0; n < 16; n++)
+    {
+        r->fill_rect(0, n * bandH, swatchW, bandH, (uint8_t)(n * 17));
+        char lab[8];
+        rt_snprintf(lab, sizeof(lab), "%02d", n);
+        r->draw_text(swatchW + 18, n * bandH + 10, lab);
+    }
+
+    /* 第三步：只走一次 GL16 差分，绝不再全刷。 */
+    r->needs_gray(128);
+    ui_board_epd_request_gl16();
+    r->flush_display();
+    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+
+    rt_kprintf("graydiagd: 16 swatches driven by ONE GL16 diff from paper white\n");
+    rt_kprintf("graydiagd: photograph, measure each swatch, feed tools/gen_gray_cal.py\n");
+    rt_kprintf("graydiagd: screen held (ui_freeze=1). run  uifreeze 0  to resume UI\n");
+    return 0;
+}
+
+/* 灰阶测试图渲染放独立 PSRAM 栈线程：msh 线程栈仅 4KB，直接画测试图（含字体渲染
+ * 与 EPD 刷屏）会栈溢出硬_fault_。命令只置请求标志，由工作线程执行。 */
+static volatile int s_graytest_req = 0;   /* 1=ramp 2=diag 3=diag(差分路径) */
+static rt_thread_t s_graytest_thread = RT_NULL;
+static struct rt_thread s_graytest_obj;
+L2_NON_RET_BSS_SECT_BEGIN(graytest_stack)
+L2_NON_RET_BSS_SECT(graytest_stack, ALIGN(8) static uint8_t s_graytest_stack[16384]);
+L2_NON_RET_BSS_SECT_END
+static void graytest_worker(void *param)
+{
+    (void)param;
+    for (;;)
+    {
+        int req = s_graytest_req;
+        if (req)
+        {
+            s_graytest_req = 0;
+            if (req == 1) grayramp_impl();
+            else if (req == 2) graydiag_impl();
+            else if (req == 3) graydiagd_impl();
+        }
+        rt_thread_mdelay(40);
+    }
+}
+static void graytest_request(int req)
+{
+    s_graytest_req = req;
+    if (!s_graytest_thread)
+    {
+        if (rt_thread_init(&s_graytest_obj, "grayt", graytest_worker, RT_NULL,
+                           s_graytest_stack, sizeof(s_graytest_stack), 25, 20) == RT_EOK)
+        {
+            s_graytest_thread = &s_graytest_obj;
+            rt_thread_startup(&s_graytest_obj);
+        }
+    }
+}
+static int grayramp(int argc, char **argv) { (void)argc; (void)argv; graytest_request(1); return 0; }
+static int graydiag(int argc, char **argv) { (void)argc; (void)argv; graytest_request(2); return 0; }
+static int graydiagd(int argc, char **argv) { (void)argc; (void)argv; graytest_request(3); return 0; }
+MSH_CMD_EXPORT(grayramp, show a 16-step gray ramp test pattern);
+MSH_CMD_EXPORT(graydiag, graydiag - 16 labeled gray swatches + dithered gradient for panel calibration);
+MSH_CMD_EXPORT(graydiagd, graydiagd - same swatches driven by ONE GL16 diff from white (what illustrations use));
+
+/* msh: uifreeze <0|1> — 暂停/恢复界面重绘。graydiag/grayramp 会置 1 把测试图留在屏上，
+ * 拍照完成后运行 uifreeze 0 恢复正常界面，无需重启。 */
+static int uifreeze_cmd(int argc, char **argv)
+{
+    if (argc >= 2)
+    {
+        if (argv[1][0] == '1') ui_freeze_hold();
+        else ui_freeze_release();
+    }
+    rt_kprintf("ui_freeze = %d (%s)\n", ui_freeze,
+               ui_freeze ? "UI redraw paused" : "UI redraw resumed");
+    return 0;
+}
+MSH_CMD_EXPORT(uifreeze_cmd, uifreeze 0|1 - pause/resume UI redraw (release graydiag/grayramp hold));
+MSH_CMD_EXPORT_ALIAS(uifreeze_cmd, uifreeze, pause/resume UI redraw);
+
+/* msh: grayfloor <0..15> — 抖动允许输出的最低灰阶级别。
+ * 本机面板全刷响应在第 5 级有回跳，默认只用 5~15 这 11 级。 */
+static int grayfloor_cmd(int argc, char **argv)
+{
+  if (argc < 2)
+  {
+    rt_kprintf("grayfloor=%d (0..15)\n", (int)g_gray_level_floor);
+
+    return 0;
+  }
+  int v = atoi(argv[1]);
+  if (v < 0) v = 0;
+  if (v > 15) v = 15;
+  g_gray_level_floor = v;
+  rt_kprintf("grayfloor=%d\n", v);
+  return 0;
+}
+MSH_CMD_EXPORT(grayfloor_cmd, grayfloor 0..15 - lowest gray level the dither may emit);
+MSH_CMD_EXPORT_ALIAS(grayfloor_cmd, grayfloor, lowest gray level the dither may emit);

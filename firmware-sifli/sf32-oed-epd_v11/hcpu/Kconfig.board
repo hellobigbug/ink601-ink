@@ -1,7 +1,0 @@
-config BSP_USING_BOARD_SF32_OED_EPD_V11
-    bool
-    select SOC_SF32LB52X
-    select BF0_HCPU
-    default y
-
-rsource "../../sf32-oed-epd_base/Kconfig.board"

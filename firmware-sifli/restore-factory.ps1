@@ -14,13 +14,27 @@
 # font files in root. Off by default to preserve user data.
 param(
     [Parameter(Mandatory=$true)][string]$Port,
-    [string]$FactoryDir = 'D:\code\刷机工具及固件\analysis\bc_601_v10_epd',
-    [string]$Sftool = 'D:\code\tools\sftool\sftool.exe',
+    [string]$FactoryDir,
+    [string]$Sftool,
     [int]$Attempts = 6,
     [switch]$WithResources
 )
 
 $ErrorActionPreference = 'Continue'
+
+if (-not $FactoryDir) {
+    if ($env:BC601_FACTORY_DIR) { $FactoryDir = $env:BC601_FACTORY_DIR }
+    else { $FactoryDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'official-firmware\images' }
+}
+if (-not $Sftool) { $Sftool = $env:SIFLI_SFTOOL }
+if (-not $Sftool) {
+    $found = Get-Command sftool -ErrorAction SilentlyContinue
+    if ($found) { $Sftool = $found.Source }
+}
+if (-not $Sftool) { throw "找不到 sftool：请传 -Sftool <sftool路径> 或设置环境变量 SIFLI_SFTOOL" }
+if (-not (Test-Path $FactoryDir)) {
+    throw "找不到官方固件包目录：$FactoryDir。请把你的官方固件包放到该目录，或用 -FactoryDir / 环境变量 BC601_FACTORY_DIR 指定（官方镜像不随本仓库分发）。"
+}
 
 $files = @{
     Ftab = Join-Path $FactoryDir 'ftab.bin'

@@ -37,6 +37,50 @@ rt_err_t ADCBattery::charge_event_callback(rt_device_t dev, rt_size_t size)
 #endif
     return RT_EOK;
 }
+
+/* 原厂放电曲线：101 项 {百分比, 电压 mV}，从 100% 往 0% 排（原厂表地址 0x1024f958）。
+ * 设备没有库仑计，电量完全靠“读电压 + 查这张表 + 两点之间线性插值”算出来。
+ * 顶端两项按这台机器实测的满电电压重新对齐：原表 100% 要 4190mV，可这块电池充满时
+ * ADC 只读到 4134mV 左右，照原表永远停在 98%。98% 及以下完全沿用原厂数值。 */
+static const uint16_t kDischargeCurve[101][2] = {
+    {100, 4130}, {99, 4122}, {98, 4116}, {97, 4100}, {96, 4086}, {95, 4075}, {94, 4064},
+    {93, 4055},  {92, 4046}, {91, 4038}, {90, 4030}, {89, 4024}, {88, 4017}, {87, 4012},
+    {86, 4006},  {85, 4002}, {84, 3998}, {83, 3994}, {82, 3990}, {81, 3985}, {80, 3981},
+    {79, 3977},  {78, 3973}, {77, 3968}, {76, 3964}, {75, 3959}, {74, 3953}, {73, 3949},
+    {72, 3944},  {71, 3939}, {70, 3932}, {69, 3927}, {68, 3922}, {67, 3917}, {66, 3912},
+    {65, 3906},  {64, 3900}, {63, 3895}, {62, 3890}, {61, 3884}, {60, 3879}, {59, 3874},
+    {58, 3870},  {57, 3865}, {56, 3860}, {55, 3856}, {54, 3851}, {53, 3847}, {52, 3843},
+    {51, 3839},  {50, 3839}, {49, 3835}, {48, 3831}, {47, 3826}, {46, 3822}, {45, 3817},
+    {44, 3812},  {43, 3807}, {42, 3802}, {41, 3797}, {40, 3792}, {39, 3787}, {38, 3782},
+    {37, 3777},  {36, 3772}, {35, 3767}, {34, 3762}, {33, 3757}, {32, 3752}, {31, 3747},
+    {30, 3742},  {29, 3737}, {28, 3732}, {27, 3727}, {26, 3717}, {25, 3686}, {24, 3676},
+    {23, 3667},  {22, 3667}, {21, 3657}, {20, 3657}, {19, 3648}, {18, 3638}, {17, 3628},
+    {16, 3618},  {15, 3608}, {14, 3598}, {13, 3589}, {12, 3580}, {11, 3571}, {10, 3563},
+    {9, 3555},   {8, 3546},   {7, 3538},   {6, 3530},   {5, 3522},   {4, 3514},   {3, 3506},
+    {2, 3497},   {1, 3490},   {0, 3480}};
+
+/* 电压 → 百分比：≥4190mV 记 100%，≤3480mV 记 0%，中间在相邻两点间线性插值（整数除法）。 */
+static int percent_from_curve(int mv)
+{
+    if (mv >= (int)kDischargeCurve[0][1]) return 100;
+    if (mv <= (int)kDischargeCurve[100][1]) return 0;
+    for (int i = 1; i <= 100; i++)
+    {
+        const int v_lo = (int)kDischargeCurve[i][1];
+        if (mv <= v_lo) continue;
+        const int v_hi = (int)kDischargeCurve[i - 1][1];
+        const int p_hi = (int)kDischargeCurve[i - 1][0];
+        const int p_lo = (int)kDischargeCurve[i][0];
+        if (v_hi == v_lo) return p_lo;   /* 平台上两点电压相同：直接取低的那一档 */
+        return p_lo + (mv - v_lo) * (p_hi - p_lo) / (v_hi - v_lo);
+    }
+    return 0;
+}
+
+/* 电压读数缓存：界面每帧都会问电量，原厂也是 500ms 节流一次。 */
+static float s_last_voltage = 0;
+static rt_tick_t s_last_voltage_tick = 0;
+
 ADCBattery::ADCBattery(rt_mq_t ui_queue)
 {
     this->ui_queue = ui_queue;  
@@ -108,16 +152,28 @@ float ADCBattery::get_voltage()
         rt_kprintf("[ADCBattery] get_voltage: s_adc_dev is NULL\n");
         return 0;
     }
-    rt_uint32_t value = rt_adc_read((rt_adc_device_t)s_adc_dev, channel);
-    float voltage = value / 10.0f; 
-    return voltage;
+    /* 原厂 battery_get_original_voltage：连读 3 次、每次间隔 1ms 取平均。 */
+    const rt_tick_t now = rt_tick_get();
+    if (s_last_voltage_tick && (now - s_last_voltage_tick) < rt_tick_from_millisecond(500))
+        return s_last_voltage;
+    rt_uint32_t sum = 0;
+    for (int i = 0; i < 3; i++)
+    {
+        sum += rt_adc_read((rt_adc_device_t)s_adc_dev, channel);
+        if (i < 2) rt_thread_mdelay(1);
+    }
+    s_last_voltage = (float)sum / 3.0f / 10.0f;   /* 原始值 ÷10 = mV */
+    s_last_voltage_tick = now;
+    return s_last_voltage;
 }
 
 int ADCBattery::get_percentage()
 {
-    float voltage = get_voltage();
-    uint8_t percentage = battery_calculator_get_percent(&battery_calc, (uint32_t)(voltage * 10));
-    return percentage;
+    /* 原厂 battery_get_remain_pecent：电压查 101 项放电曲线。
+     * 非充电状态下电压 ≤3479mV 时先钳到 3480mV（对应 0%）。 */
+    int mv = (int)(get_voltage() + 0.5f);
+    if (!is_charging() && mv <= 3479) mv = 3480;
+    return percent_from_curve(mv);
 }
 
 bool ADCBattery::is_charging()

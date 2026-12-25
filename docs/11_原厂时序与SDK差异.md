@@ -5,6 +5,8 @@
 > `OpenSiFli/SiFli-SDK`（官方 SDK）
 > 我方：`firmware-sifli/`，实际编译用 SDK 为 `sifli-sdk` 2.5.0 快照
 
+> **说明**：本文是 2026-12-09 的差异盘点；之后新增的功能与已移除的临时脚本未回写。其中「行长 1032 vs 1024」已按原厂补 8 个哑列修复，「调试脚手架待清理」一节为当时状态，现保留为 msh 诊断命令。
+
 这份文档回答两个问题：**我们相对官方开源改了什么**，以及**这些改动里哪些是
 非改不可的移植，哪些是应该清理的调试脚手架**。
 
@@ -27,9 +29,8 @@
 另有大量**调试脚手架**（18 条 msh 诊断命令、启动阶段码、BKP 诊断），
 占改动量比例不低，交付前应剥离或加编译开关。
 
-时序参数本身**与原厂一致**：12 个字段里 10 个完全相同，2 个不同
-（`LDL`、`FDL`）在原厂和我们的代码里都没有读者。真正剩下的几何差异是
-**行长 1032 vs 1024**（见 6.5），这是显示异常当前最可疑的一项。
+时序参数本身与原厂一致：12 个字段里 10 个完全相同，2 个不同（`LDL`、`FDL`）两边都没有读者。
+行长原厂按 1032 像素/行送数（1024 可视 + 8 哑列），已按原厂在每行 LE 前补 8 个 SDCLK 对齐（见 6.5）。
 
 ---
 
@@ -186,16 +187,8 @@ main.map: .retm_data  VMA 0x20002c00  LMA 0x10000204   ← 保留了搬运段
 
 ### 5.2 被 git 跟踪的临时文件
 
-```
-firmware-sifli/sf32-oed-epd_bc601/diag_cycle.py
-firmware-sifli/sf32-oed-epd_bc601/hcpu/board.conf.bak
-firmware-sifli/sf32-oed-epd_bc601/ptab.json.nor_disabled
-firmware-sifli/sf32-oed-epd_bc601/__pycache__/*.pyc
-firmware-sifli/sf32-oed-epd_bc601/hcpu/__pycache__/*.pyc
-firmware-sifli/sf32-oed-epd_bc601/lcpu/__pycache__/*.pyc
-```
-
-`.gitignore` 已包含 `__pycache__/`，但文件早于规则被跟踪，需要 `git rm --cached`。
+当时跟踪了 `diag_cycle.py`、`board.conf.bak`、`ptab.json.nor_disabled` 和若干 `__pycache__/*.pyc`，
+已从仓库移除，`.gitignore` 已覆盖 `__pycache__/`。
 
 ### 5.3 建议的清理顺序
 
@@ -340,7 +333,7 @@ bd000000 01000000 00000000 53000000
 4. `mixed_framebuffer` / `epic_out_buffer` 的分配大小与索引
 5. 波形 LUT 的输入位宽（4bpp 时每行 258 × 4bit）
 
-**尚未实施**：这项改动面较大，且当前设备不在线，无法验证。
+已实施：每行 LE 前补 8 个 SDCLK（对齐官方 1032=1024+8 哑列）。
 
 ### 6.6 未能确定的项
 

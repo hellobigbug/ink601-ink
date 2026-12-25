@@ -46,7 +46,9 @@ void *epub_mem_malloc(size_t size)
 
     if (!p)
     {
-        rt_kprintf("epub_mem_alloc: size %d failed!", size);
+        /* 池耗尽只记录并返回 NULL，让调用方判空降级；不在这里断言/复位。 */
+        rt_kprintf("epub_mem_alloc: size %d failed, pool free=%d\n",
+                   (int)size, (int)epub_psram_memheap.available_size);
         return 0;
     }
 
@@ -55,23 +57,52 @@ void *epub_mem_malloc(size_t size)
 
 void epub_mem_free(void *p)
 {
+    if (!p) return;
+    /* 只释放本池指针：外部传进来的非本池指针直接记日志并丢弃，
+     * 免得 rt_memheap_free 按本池头部去合并而破坏堆结构。 */
+    if (!is_memheap_addr((uint8_t *)p))
+    {
+        rt_kprintf("epub_mem_free: %p not in epub pool, ignored\n", p);
+        return;
+    }
     rt_memheap_free(p);
 }
 
 void *epub_mem_realloc(void *rmem, size_t newsize)
 {
-    return rt_memheap_realloc(&epub_psram_memheap, rmem, newsize);
+    void *p = rt_memheap_realloc(&epub_psram_memheap, rmem, newsize);
+    if (!p && newsize != 0)
+    {
+        rt_kprintf("epub_mem_realloc: size %d failed, pool free=%d\n",
+                   (int)newsize, (int)epub_psram_memheap.available_size);
+    }
+    return p;
 }
 
 
 void *epub_mem_calloc(size_t nelem, size_t elsize)
 {
-    return rt_memheap_calloc(&epub_psram_memheap, nelem, elsize);
+    void *p = rt_memheap_calloc(&epub_psram_memheap, nelem, elsize);
+    if (!p)
+    {
+        rt_kprintf("epub_mem_calloc: %d x %d failed, pool free=%d\n",
+                   (int)nelem, (int)elsize, (int)epub_psram_memheap.available_size);
+    }
+    return p;
 }
 
 void *cxx_mem_allocate(size_t size)
 {
-    return epub_mem_malloc(size);
+    /* C++ 的 operator new 走这里（SDK cxx_crt.cpp）。分配失败必须返回 NULL，
+     * 由业务侧判空走降级路径；注意 libstdc++/tinyxml2 里未判空的 new 仍会崩，
+     * 所以调用方要自己判空。 */
+    void *p = epub_mem_malloc(size);
+    if (!p)
+    {
+        rt_kprintf("[cxx] operator new(%d) failed, pool free=%d\n",
+                   (int)size, (int)epub_psram_memheap.available_size);
+    }
+    return p;
 }
 
 void cxx_mem_free(void *ptr)

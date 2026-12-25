@@ -75,3 +75,30 @@ partitions:
   offset: '0x00EC0000'
   size: '0x00020000'
   aliases: [CUSTOM_EPD_WAVE_TABLE]
+
+# ---- NAND 空闲区利用（2026-12-21）----
+# 现有分区到 0xEE0000 为止，后面到 128MB 末尾都空闲。
+# assets / pagecache 走 elm+dhara，注册成 flash1 / flash2，挂 /assets /cache。
+# 代码区与现有分区一律不动，波形表与内部文件系统原地保留。
+- name: pagecache
+  type: data
+  subtype: raw
+  region: mpi2
+  offset: '0x02000000'
+  size: '0x02000000'
+# 字体暂存区（raw）：生产时把黑体 TTF 二进制刷到这里，首次启动拷入 /assets。
+# dhara 卷不能直接刷 FAT 镜像，故用 raw 暂存 + 运行时拷贝。
+- name: fontstage
+  type: data
+  subtype: raw
+  region: mpi2
+  offset: '0x04000000'
+  size: '0x00400000'
+# OTA B 槽（raw，6MB）：为无线 OTA 的切槽/回滚预留的可启动镜像区。
+# 当前固件先暂存到 /cache/ota.bin 并校验，切槽机制待上机 bring-up。
+- name: ota_b
+  type: data
+  subtype: raw
+  region: mpi2
+  offset: '0x04400000'
+  size: '0x00600000'

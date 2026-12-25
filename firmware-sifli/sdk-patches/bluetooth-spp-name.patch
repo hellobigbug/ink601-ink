@@ -1,0 +1,13 @@
+diff --git a/service/bt/bt_finsh/bts2_app_spp.c b/service/bt/bt_finsh/bts2_app_spp.c
+index 927d737..4ce3385 100644
+--- a/service/bt/bt_finsh/bts2_app_spp.c
++++ b/service/bt/bt_finsh/bts2_app_spp.c
+@@ -19,7 +19,7 @@
+ #ifdef CFG_SPP_SRV
+ 
+ 
+-#define SPP_DEFAULT_NAME    "SPP_TEST"
++#define SPP_DEFAULT_NAME    "INK601-File"
+ 
+ //!Just for the use of spp test, setting this variable will write the received data to the file system
+ static U8 write_into_file = 0;

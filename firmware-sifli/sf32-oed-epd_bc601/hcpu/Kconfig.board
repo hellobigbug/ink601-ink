@@ -8,4 +8,20 @@ config TOUCH_IRQ_PIN
     int
     default 26
 
+config KIIKO_FONT_EXTERNAL
+    bool "Externalize sans font to NAND assets (serif stays embedded as fallback)"
+    default n
+    help
+      When enabled, the embedded SourceHanSans array is removed from the code
+      region and the sans face loads from /assets/sans.ttf (staged in raw NAND
+      and copied on first boot). Serif remains embedded so text always renders.
+
+config KIIKO_PAGE_CACHE_NAND
+    bool "Persist rendered pages to NAND cache (LZ4) for fast turns and cold open"
+    default n
+    help
+      Caches rendered 4bpp pages under /cache/pg keyed by book hash, a full
+      settings fingerprint, black/white mode and page index. Hits decompress
+      straight into the frame buffer, skipping re-typesetting.
+
 rsource "../../sf32-oed-epd_base/Kconfig.board"

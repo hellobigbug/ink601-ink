@@ -11,7 +11,7 @@ device, so replicate the 32-frame table across all buckets. Output:
 """
 import os, sys
 
-BASE = r"D:\code\刷机工具及固件\analysis\dynamic_root\epdui\epdui_config\waveform"
+BASE = os.environ.get("EPD_WAVE_CSV_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "waveform_csv"))
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    "..", "src", "boards", "display_dbi", "epd_wave_tables_32.h")
 

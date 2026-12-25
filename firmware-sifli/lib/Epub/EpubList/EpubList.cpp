@@ -1,5 +1,6 @@
 #include "EpubList.h"
 #include <string.h>
+#include <strings.h>
 
 
 #ifndef UNIT_TEST
@@ -11,6 +12,8 @@
   #define LOG_D(args...)
 #endif
 #include "epub_mem.h"
+extern "C" int book_epub_metadata_cached(const char *path, char *title, size_t title_cap,
+                                         char *author, size_t author_cap);
 static const char *TAG = "PUBLIST";
 
 #define PADDING 20
@@ -74,7 +77,12 @@ void EpubList::scan_dir(const std::string &base, int depth)
       continue;
     }
     int name_length = strlen(ent->d_name);
-    if (name_length < 5 || strcmp(ent->d_name + name_length - 5, ".epub") != 0)
+    int stem_length = 0;
+    if (name_length > 5 && strcasecmp(ent->d_name + name_length - 5, ".epub") == 0)
+      stem_length = name_length - 5;
+    else if (name_length > 4 && strcasecmp(ent->d_name + name_length - 4, ".txt") == 0)
+      stem_length = name_length - 4;
+    else
       continue;
     if (state.num_epubs >= MAX_EPUB_LIST_SIZE)
     {
@@ -97,13 +105,28 @@ void EpubList::scan_dir(const std::string &base, int depth)
       if (!dup)
       {
         EpubListItem &slot = state.epub_list[state.num_epubs];
+        /* 扫描结果会整块覆盖书架状态，这里必须清零：否则新发现的书会继承
+         * 上一次扫描遗留的进度与百分比。 */
+        memset(&slot, 0, sizeof(slot));
         std::string full = prefix + ent->d_name;
         strncpy(slot.path, full.c_str(), MAX_PATH_SIZE - 1);
         slot.path[MAX_PATH_SIZE - 1] = '\0';
         std::string base = ent->d_name;
-        if (base.size() > 5) base.resize(base.size() - 5);   /* 去掉 .epub */
+        if (stem_length > 0 && (int)base.size() > stem_length) base.resize((size_t)stem_length);
         strncpy(slot.title, base.c_str(), MAX_TITLE_SIZE - 1);
         slot.title[MAX_TITLE_SIZE - 1] = '\0';
+        /* EPUB 内嵌书名优先于文件名（只查已缓存元数据，扫描阶段不解包）。 */
+        if (stem_length > 0 && strcasecmp(ent->d_name + name_length - 5, ".epub") == 0)
+        {
+          char meta_title[MAX_TITLE_SIZE] = {0};
+          char author[64];
+          if (book_epub_metadata_cached(slot.path, meta_title, sizeof(meta_title),
+                                        author, sizeof(author)) == 0 && meta_title[0])
+          {
+            strncpy(slot.title, meta_title, MAX_TITLE_SIZE - 1);
+            slot.title[MAX_TITLE_SIZE - 1] = '\0';
+          }
+        }
         state.num_epubs++;
       }
     }
@@ -126,6 +149,9 @@ bool EpubList::load(const char *path)
       state.epub_list[i].current_section = 0;
       state.epub_list[i].current_page = 0;
       state.epub_list[i].pages_in_current_section = 0;
+      state.epub_list[i].current_offset = 0;
+      state.epub_list[i].progress_permille = 0;
+      state.epub_list[i].total_sections = 0;
     }
   }
   if (state.num_epubs < MAX_EPUB_LIST_SIZE)

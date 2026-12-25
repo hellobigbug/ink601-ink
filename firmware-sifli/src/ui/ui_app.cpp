@@ -1,18 +1,23 @@
 #include "ui_app.h"
 
 #include <rtthread.h>
+#include <string.h>
 
 #include "Renderer/Renderer.h"
 #include "boards/controls/TouchControls.h"
+#include "epd_driver.h"
+#include "epub_mem.h"
 #include "ui_board.h"
 #include "font_ft.h"
 #include "kk_ui.h"
 #include "ui_settings.h"
+#include "image_nand_cache.h"
+#include <finsh.h>
 
 UiApp::UiApp(Renderer *renderer)
     : m_renderer(renderer), m_touch_controls(nullptr), m_depth(0),
-      m_pending_pops(0), m_dirty(false), m_full_once(false),
-      m_drag_id(-1), m_fast_count(0)
+      m_pending_pops(0), m_dirty(false), m_drag_id(-1)
+
 {
   for (int i = 0; i < MAX_PAGE_DEPTH; i++)
   {
@@ -22,6 +27,11 @@ UiApp::UiApp(Renderer *renderer)
 
 UiApp::~UiApp()
 {
+  if (m_lower_cache)
+  {
+    epub_mem_free(m_lower_cache);
+    m_lower_cache = nullptr;
+  }
   while (m_depth > 0)
   {
     m_depth--;
@@ -33,6 +43,13 @@ UiApp::~UiApp()
       delete page;
     }
   }
+}
+
+
+void UiApp::requestPageSwitch(int direction)
+{
+  /* 决策全部在 ui_refresh 里：这里只把方向和设置传过去。 */
+  ui_refresh_page_switch(direction, ui_settings().exp_ripple_wipe ? 1 : 0);
 }
 
 bool UiApp::push(UiPage *page)
@@ -47,8 +64,22 @@ bool UiApp::push(UiPage *page)
     delete page;
     return false;
   }
+
+
   m_stack[m_depth++] = page;
   page->enter(*this);
+  if (page->opaque()) m_input_guard_until = rt_tick_get() + rt_tick_from_millisecond(600);
+  invalidateLowerCache();
+  /* Transition policy lives here, after enter(), so page-specific requests cannot
+   * override it. Opaque pages use one page transition. Overlays always land from a
+   * white field so gray panels never transition directly into gray artwork.
+   * 阅读页（"reader"）：打开书籍首帧由 PageReader 自己要求白场全刷，这里不再排队
+   * 错相揭示，避免先入栈时就把水波纹揭示压到白场全刷之后又多刷一遍。 */
+  if (page->opaque())
+  {
+    if (strcmp(page->name(), "reader") != 0) requestPageSwitch(1);
+  }
+  else ui_refresh_request(UI_REFRESH_WHITE_FULL);
   m_dirty = true;
   return true;
 }
@@ -60,9 +91,14 @@ bool UiApp::pop()
     rt_kprintf("[ui] refuse to pop root page\n");
     return false;
   }
+
+
   m_depth--;
   UiPage *page = m_stack[m_depth];
   m_stack[m_depth] = nullptr;
+  /* 关掉的页面是否是整页界面，要在删除它之前问清楚：删除之后再访问就是读已释放的内存 */
+  const bool page_was_opaque = page && page->opaque();
+  if (page_was_opaque) m_input_guard_until = rt_tick_get() + rt_tick_from_millisecond(600);
   if (page)
   {
     page->leave(*this);
@@ -72,6 +108,11 @@ bool UiApp::pop()
   {
     top()->resume(*this);
   }
+  invalidateLowerCache();
+  /* Apply the transition after leave()/resume(), making the stack transition authoritative.
+   * Closing an overlay uses the same white-field policy as opening it. */
+  if (page_was_opaque && top() && top()->opaque()) requestPageSwitch(-1);
+  else if (!page_was_opaque) ui_refresh_request(UI_REFRESH_WHITE_FULL);
   m_dirty = true;
   return true;
 }
@@ -91,15 +132,35 @@ void UiApp::requestPop(int levels)
     m_pending_pops += levels;
   }
 }
+/* 弹到指定页面成为栈顶。目录是从阅读工具栏推上去的，跳章时只弹一层会停在工具栏上，
+ * 界面上就变成“点章节却跳出了阅读设置”。 */
+void UiApp::popToPage(UiPage *page)
+{
+  if (!page) return;
+  int idx = -1;
+  for (int i = 0; i < m_depth; i++)
+    if (m_stack[i] == page) { idx = i; break; }
+  if (idx < 0 || idx >= m_depth - 1) return;
+  m_pending_pops += m_depth - 1 - idx;
+}
+
 
 void UiApp::grayPolish()
 {
-  if (!m_gray_pending)
-    return;
-  m_gray_pending = false;
-  ui_board_epd_request_gl16();
-  m_renderer->flush_display();
+  ui_refresh_polish(m_renderer);
 }
+
+void UiApp::polishGl16()
+{
+  ui_refresh_polish(m_renderer);
+}
+
+
+
+
+
+
+
 
 void UiApp::applyPendingPops()
 {
@@ -126,7 +187,11 @@ bool UiApp::handleInput(const UiInput &input)
   {
     return false;
   }
+  /* A tap that started while the previous page was still opening must not be delivered to
+   * the new page (it used to open the reading menu right after a book was opened). */
+  if ((int32_t)(m_input_guard_until - rt_tick_get()) > 0) return false;
 
+  ui_refresh_cancel_wipe();
   UiPage *page = top();
   UiEventResult result = UiEventResult::IGNORED;
 
@@ -168,23 +233,52 @@ bool UiApp::handleInput(const UiInput &input)
   {
     return false;
   }
+  /* 浮层自己变了（切标签、调字号）时，下面压着的那一页并没有变：继续用缓存的那张图，
+   * 不必每次都把正文重画一遍（重画正文要 70 ~ 650 毫秒）。
+   * 下面那一页真的变了的情况，页面会自己调用 markDirty()，那里会作废缓存。 */
+  if (!(top() && !top()->opaque())) invalidateLowerCache();
   m_dirty = true;
   return true;
 }
 
 void UiApp::handleKey(UIAction key)
 {
+
   if (m_depth > 0 && m_stack[m_depth - 1]->onKey(*this, key) == UiEventResult::HANDLED)
   {
+    if (!(top() && !top()->opaque())) invalidateLowerCache();
     m_dirty = true;
   }
+}
+
+void UiApp::invalidateLowerCache()
+{
+  m_lower_cache_valid = false;
 }
 
 void UiApp::tick(bool flush)
 {
   applyPendingPops();
 
-  if (ui_freeze) return;   /* 导出帧缓冲期间不重绘，保留脏标记 */
+  static bool s_was_frozen = false;
+  if (ui_freeze)
+  {
+    s_was_frozen = true;
+    /* 诊断图把界面冻住供拍照：期限到了自动解冻，屏幕不会永远停在旧画面上。 */
+    if (ui_freeze_deadline && (rt_int32_t)(rt_tick_get() - ui_freeze_deadline) >= 0)
+    {
+      ui_freeze_release();
+      rt_kprintf("[ui] freeze auto-released\n");
+    }
+    else
+      return;   /* 导出帧缓冲期间不重绘，保留脏标记 */
+  }
+  else if (s_was_frozen)
+  {
+    /* 诊断图是直接画帧缓冲的：解冻后浮层缓存里那张旧底层不能再用。 */
+    s_was_frozen = false;
+    invalidateLowerCache();
+  }
   if (!m_dirty || !m_renderer)
   {
     return;
@@ -201,75 +295,90 @@ void UiApp::tick(bool flush)
     }
   }
   const rt_tick_t t_draw0 = rt_tick_get();
-  /* 快速局刷只驱动纯黑白：快速页一律用纯黑白绘制（灰字/灰图标在局刷下不会更新）。
-   * 用户在“个性化 → 界面灰阶抗锯齿”里开启后，改走 GL16 保留灰阶，但每次刷新慢一倍以上。 */
+  /* 快速局刷只驱动纯黑白：快速页一律用纯黑白绘制（灰字 / 灰图标在局刷下不会更新）。
+   * 界面灰度抗锯齿固定开启，不再提供关闭。 */
   const bool fast_top = top() && top()->fastRefresh();
-  const bool ui_aa = ui_settings().ui_gray_aa != 0;
-  Kk::set_bw(fast_top && !ui_aa);
-  /* 字号/字重按栈顶页面切换（仅在变化时清字形缓存）：UI 固定 28，阅读页随用户设置。
-   * 这修复了全局单例字号被阅读设置污染、返回书架后标题仍是大字号的问题。 */
-  epd_font_ft_set_size(top() ? top()->uiFontSize() : 28);
+  /* UI text is always drawn pure black/white. With gray anti-aliasing the strokes only
+   * looked solid on refreshes that quantize to black/white first. On pages with an
+   * illustration or a cover (gray refresh) the light gray strokes showed as-is and the
+   * text looked thin and blurry. Only the glyphs change here. The UI palette (the light
+   * gray fills from fill_gray) keeps its existing look. */
+  (void)fast_top;
+  Kk::set_bw(false);
+  /* Pure black/white UI text looked smeared on the device. Anti-aliased text with lifted
+   * coverage (font_ft.c) matches the reader body text, which reads crisp. */
+  epd_font_ft_set_bw(0);
+  /* 字号 / 字重按栈顶页面切换（仅在变化时清字形缓存）：UI 固定 28，阅读页随用户设置。 */
+  epd_font_ft_set_size(top() ? top()->uiFontSize() : 22);
   epd_font_ft_set_line_spacing(top() ? top()->uiLineSpacing() : 1.0f);
   epd_font_ft_set_bold(top() ? top()->fontBold() : 2);
   epd_font_ft_fg_drawing(1);
-  for (int i = start; i < m_depth; i++)
+
+  /* 单层非不透明浮层叠在不透明页面上时，缓存浮层下方已经画好的整屏像素。 */
+  uint8_t *fb = m_renderer->raw_framebuffer();
+  const size_t fb_bytes = (size_t)EPD_WIDTH * EPD_HEIGHT / 2;
+
+  /* 开机第一帧，以及页面明确要求的两步刷新（照片）：先整屏刷白再落位。
+   * 决策与执行都在 ui_refresh 里。 */
+  if (flush) ui_refresh_white_first(m_renderer);
+  const bool single_overlay = m_depth >= 2 && top() && !top()->opaque() &&
+                              start == m_depth - 2 && fb != nullptr;
+  if (single_overlay && !m_lower_cache)
+    m_lower_cache = (uint8_t *)epub_mem_malloc(fb_bytes);
+  bool restored_lower = false;
+  if (single_overlay && m_lower_cache && m_lower_cache_valid &&
+      m_cache_depth == m_depth && m_cache_start == start && m_cache_top == top() &&
+      m_cache_below == m_stack[start])
   {
-    m_stack[i]->draw(*this, m_renderer);
+    memcpy(fb, m_lower_cache, fb_bytes);
+    restored_lower = true;
+  }
+  if (restored_lower)
+  {
+    top()->draw(*this, m_renderer);
+  }
+  else
+  {
+    if (!m_stack[start]->paperPage()) Kk::page_background(m_renderer);
+    for (int i = start; i < m_depth; i++)
+    {
+      m_stack[i]->draw(*this, m_renderer);
+      if (single_overlay && m_lower_cache && i == m_depth - 2)
+      {
+        memcpy(m_lower_cache, fb, fb_bytes);
+        m_cache_top = top();
+        m_cache_below = m_stack[start];
+        m_cache_depth = m_depth;
+        m_cache_start = start;
+        m_lower_cache_valid = true;
+      }
+    }
   }
   epd_font_ft_fg_drawing(0);
   const rt_tick_t t_draw1 = rt_tick_get();
 
   m_dirty = false;
 
-  if (!flush)
+  if (!flush) return;
+
+  /* 阅读页在换章 / 换书时首屏还没排出来：本帧帧缓冲未变，直接跳过 EPD 刷新，
+   * 等排版线程完成后的重绘一次刷出来，避免“空白页 / 半页”闪一下。 */
+  if (ui_skip_flush_once)
   {
+    ui_skip_flush_once = 0;
     return;
   }
 
-  if (m_full_once)
-  {
-    m_full_once = false;
-    m_gl16_once = false;
-    m_gray_pending = false;
-    ui_board_epd_request_full();
-    m_fast_count = 0;
-  }
-  else if (m_gl16_once)
-  {
-    m_gl16_once = false;
-    m_gray_pending = false;
-    ui_board_epd_request_gl16();
-  }
-  else if (m_reinforce_once)
-  {
-    m_reinforce_once = false;
-    m_gray_pending = false;
-    ui_board_epd_request_reinforce();
-    m_fast_count = 0;
-  }
-  else if (fast_top && ui_aa)
-  {
-    m_gray_pending = false;
-    ui_board_epd_request_gl16();
-  }
-  else if (fast_top)
-  {
-    // 纯黑白 UI 走 12 帧快速局刷（约 2x 速度）；每 8 次插一次 GC16 清残影
-    if (++m_fast_count >= 16)
-    {
-      m_fast_count = 0;
-      m_gray_pending = false;
-      ui_board_epd_request_reinforce();   /* 隐形全刷：清残影但不黑屏 */
-    }
-    else
-    {
-      ui_board_epd_request_partial();
-      m_gray_pending = false;
-    }
-  }
+  /* 决策全部在 ui_refresh 里：这里只描述这一帧长什么样。 */
+  UiFrame frame;
+  frame.gray = m_renderer->has_gray() ? 1 : 0;
+  frame.fast_page = fast_top ? 1 : 0;
+  frame.gray_exact = (top() && top()->grayContent()) ? 1 : 0;
+  frame.wipe_dir = 0;
+  ui_refresh_frame(m_renderer, &frame);
   m_renderer->flush_display();
   ui_backlight_reassert();
-  m_last_tick = rt_tick_get();
+  ui_refresh_note_flush();
   const rt_tick_t t_end = rt_tick_get();
   if (t_draw1 - t_draw0 > 40 || t_end - t_draw1 > 40)
   {
@@ -282,10 +391,14 @@ void UiApp::tick(bool flush)
 /* 局刷会累积残影：界面停顿 6 秒且期间做过 6 次以上刷新时，自动做一次隐形全刷 */
 void UiApp::idleClean()
 {
-  if (m_dirty || m_fast_count < 6) return;
-  if (rt_tick_get() - m_last_tick < rt_tick_from_millisecond(6000)) return;
-  m_reinforce_once = true;
-  m_dirty = true;
+  /* 插图位图缓存的压缩和写盘放在这里：渲染路径上只留一次 memcpy。 */
+  inc_flush_pending();
+  if (top()) top()->onIdle(*this);
+  /* 停顿补刷 / 清残影 / 抗衰减的判断全部在 ui_refresh 里，这里只执行结果。 */
+  UiPage *t = top();
+  const int top_is_reader = (t && !strcmp(t->name(), "reader")) ? 1 : 0;
+  const int act = ui_refresh_idle(m_renderer, m_dirty ? 1 : 0, top_is_reader);
+  if (act == UI_IDLE_REDRAW) m_dirty = true;
 }
 
 bool UiApp::beginDrag(int x, int y)
@@ -301,6 +414,7 @@ bool UiApp::beginDrag(int x, int y)
   }
   m_drag_id = id;
   top()->onDragStart(*this, id, x, y);
+  invalidateLowerCache();
   m_dirty = true;
   return true;
 }
@@ -310,7 +424,7 @@ void UiApp::dragMove(int x, int y)
   if (m_drag_id >= 0 && m_depth > 0)
   {
     top()->onDragMove(*this, m_drag_id, x, y);
-    m_dirty = true;
+    if (top()->redrawOnDrag()) m_dirty = true;
   }
 }
 
@@ -319,6 +433,7 @@ void UiApp::endDrag(int x, int y)
   if (m_drag_id >= 0 && m_depth > 0)
   {
     top()->onDragEnd(*this, m_drag_id, x, y);
+    invalidateLowerCache();
     m_dirty = true;
   }
   m_drag_id = -1;

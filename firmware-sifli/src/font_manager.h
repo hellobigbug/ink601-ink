@@ -31,6 +31,11 @@ int font_manager_get_count(void);
 const char *font_manager_get_name(int index);
 
 /**
+ * 获取第 i 个字体的文件路径。index=0 返回空串表示内置字体。
+ */
+const char *font_manager_get_path(int index);
+
+/**
  * 切换到第 i 个字体。
  * index=0 切回内置字体，index>0 从 TF 卡加载。
  * @param index 字体索引

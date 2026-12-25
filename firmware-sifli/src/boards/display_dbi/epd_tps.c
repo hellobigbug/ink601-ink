@@ -184,4 +184,12 @@ void oedtps_source_gate_disable(void)
     TPS_PWRUP_L_hs();
 }
 
+/* v12 板没有 AW9523B 可回读：统一接口留个空实现。 */
+int bc601_epd_rails_readback(int *vcom_on, int *source_gate_on)
+{
+    (void)vcom_on;
+    (void)source_gate_on;
+    return -1;
+}
+
 #endif /* BSP_USING_BOARD_SF32_OED_EPD_BC601 */

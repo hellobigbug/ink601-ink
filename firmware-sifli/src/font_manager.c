@@ -79,11 +79,15 @@ static void scan_font_dir(const char *font_dir)
 
 int font_manager_init(const char *font_dir)
 {
-    strcpy(g_font_list[0].name, "Default");
+    /* 0 = 书籍原版（思源黑体，保留书籍自带样式），1 = 系统默认（思源宋体裁剪版）。 */
+    strcpy(g_font_list[0].name, "书籍原版");
     g_font_list[0].path[0] = '\0';
     g_font_list[0].is_builtin = 1;
-    g_font_count = 1;
-    g_current_font = 0;
+    strcpy(g_font_list[1].name, "思源宋体(系统默认)");
+    strcpy(g_font_list[1].path, "builtin-serif");
+    g_font_list[1].is_builtin = 2;
+    g_font_count = 2;
+    g_current_font = 1;
 
     /* 用户字体实际放在 TF 卡 /sdcard/fonts（/fonts 是内部盘旧位置）。
      * 两处都扫，先内后外；目录不存在直接跳过。 */
@@ -104,6 +108,12 @@ const char *font_manager_get_name(int index)
     return g_font_list[index].name;
 }
 
+const char *font_manager_get_path(int index)
+{
+    if (index <= 0 || index >= g_font_count) return "";
+    return g_font_list[index].path;
+}
+
 int font_manager_get_current(void) { return g_current_font; }
 
 int font_manager_select(int index, int pixel_size)
@@ -116,8 +126,9 @@ int font_manager_select(int index, int pixel_size)
     /* 两个字体常驻：这里只切换“当前字体”，不清字形缓存（见 font_ft.c） */
 
     if (g_font_list[index].is_builtin) {
-        /* 内置字体：Flash XIP，通过 FT_New_Memory_Face */
-        int ret = epd_font_ft_init_builtin(pixel_size);
+        /* 内置字体：Flash XIP，通过 FT_New_Memory_Face（1 = 书籍原版，2 = 系统默认） */
+        int ret = g_font_list[index].is_builtin == 1 ? epd_font_ft_init_builtin_sans(pixel_size)
+                                                     : epd_font_ft_init_builtin(pixel_size);
         if (ret != 0) {
             rt_kprintf("[font_mgr] ERROR: init builtin failed: %d\n", ret);
             return -2;
@@ -128,9 +139,9 @@ int font_manager_select(int index, int pixel_size)
         if (ret != 0) {
             rt_kprintf("[font_mgr] ERROR: init from file failed: %s\n",
                        g_font_list[index].path);
-            /* 回退到内置字体 */
+            /* 回退到系统默认字体 */
             epd_font_ft_init_builtin(pixel_size);
-            g_current_font = 0;
+            g_current_font = 1;
             return -4;
         }
     }

@@ -1,8 +1,9 @@
-# 编译产物：用 README 里的 zig 命令自行生成，不入库
-firmware/build/
+# 编译产物
 *.o
 *.obj
 *.exe
+# 官方固件恢复包自带的烧录工具需要随仓库保留
+!official-firmware/restore/ImgDownUart.exe
 *.pdb
 *.map
 *.elf
@@ -15,9 +16,16 @@ firmware/build/
 .DS_Store
 Thumbs.db
 
-# 本地临时
+# 本地临时与设计稿（设计源文件不入库）
 *.log
 tmp/
+/design/
+outputs/
+/AGENTS.md
+/skills-lock.json
+.claude/
+.agents/
+.winc/
 
 # SDK 构建中间产物
 firmware-sifli/project/build_*/
@@ -27,3 +35,6 @@ __pycache__/
 
 # 生成的字体头（由 scripts/generate_fonts.sh 产出）
 firmware-sifli/scripts/regular_font.h
+
+# 调试/构建中间过程文件
+.tmp-*

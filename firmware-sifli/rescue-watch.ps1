@@ -3,15 +3,25 @@
 #
 # NOTE (2026-12-11): this script uses sftool's own stub and relies on the app
 # being able to answer "reboot".  If the core is stuck in a fault loop, use the
-# UART-DAP recovery path instead: docs/救砖恢复流程_20261211.md
+# UART-DAP recovery path instead: firmware-sifli/docs/archive/救砖恢复流程_20261211.md
 #
-# Usage: .\rescue-watch.ps1 -Port COM8 [-Minutes 120]
+# Usage: .\rescue-watch.ps1 -Port COM8 [-Minutes 120] [-FactoryDir <dir>] [-Sftool <path>]
 param(
     [string]$Port = 'COM8',
     [int]$Minutes = 120,
-    [string]$FactoryDir = 'D:\code\刷机工具及固件\analysis\bc_601_v10_epd',
-    [string]$Sftool = 'D:\code\tools\sftool\sftool.exe'
+    [string]$FactoryDir,
+    [string]$Sftool
 )
+if (-not $FactoryDir) {
+    if ($env:BC601_FACTORY_DIR) { $FactoryDir = $env:BC601_FACTORY_DIR }
+    else { $FactoryDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'official-firmware\images' }
+}
+if (-not $Sftool) { $Sftool = $env:SIFLI_SFTOOL }
+if (-not $Sftool) {
+    $found = Get-Command sftool -ErrorAction SilentlyContinue
+    if ($found) { $Sftool = $found.Source }
+}
+if (-not $Sftool) { throw "找不到 sftool：请传 -Sftool <sftool路径> 或设置环境变量 SIFLI_SFTOOL" }
 $end = (Get-Date).AddMinutes($Minutes)
 $probe = Join-Path $env:TEMP 'bc_rescue_probe.bin'
 $n = 0

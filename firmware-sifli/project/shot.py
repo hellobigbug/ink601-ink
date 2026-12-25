@@ -9,7 +9,8 @@ import time
 import serial
 from PIL import Image
 
-PORT = 'COM4'
+import os
+PORT = os.environ.get('BC601_PORT', 'COM3')
 EPD_W, EPD_H = 1024, 758   # 帧缓冲：每行 1024 像素（屏幕竖向），共 758 行（屏幕横向）
 
 

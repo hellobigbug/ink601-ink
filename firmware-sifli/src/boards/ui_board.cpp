@@ -13,10 +13,24 @@ extern "C"
   /* src/boards/display_dbi/epd_display.c */
   void epd_display_request_full(void);
   void epd_display_request_gl16(void);
+  void epd_display_request_gl16_clean(void);
   void epd_display_request_partial(void);
+  void epd_display_request_fast_bw(void);
+  int epd_display_fast_mode_active(void);
   void epd_display_request_reinforce(void);
+  void epd_display_request_white_full(void);
+void epd_display_request_all_rows(void);
+void epd_display_request_gray_reland(void);
+void epd_display_request_reland_black(void);
   void epd_display_power_down(void);
+  int epd_display_scan_busy(void);
   void set_part_disp_times(int val);
+  void epd_display_set_official_only(int on);
+  void epd_display_set_power_hold(int on);
+  int epd_display_get_power_hold(void);
+  void epd_display_set_ripple_wipe(int on);
+  void epd_display_set_ripple_steps(int steps);
+  void epd_wave_set_white_boost(int n);
 }
 
 #if defined(BSP_USING_BOARD_SF32_OED_EPD_BC601)
@@ -57,15 +71,34 @@ extern "C"
   }
 
   void ui_board_epd_request_full(void)    { epd_display_request_full(); }
+  void ui_board_epd_request_white_full(void) { epd_display_request_white_full(); }
   void ui_board_epd_request_gl16(void)    { epd_display_request_gl16(); }
+  void ui_board_epd_request_gl16_clean(void) { epd_display_request_gl16_clean(); }
   void ui_board_epd_request_partial(void) { epd_display_request_partial(); }
+  void ui_board_epd_request_fast_bw(void) { epd_display_request_fast_bw(); }
+  bool ui_board_epd_fast_mode_active(void) { return epd_display_fast_mode_active() != 0; }
   void ui_board_epd_request_reinforce(void) { epd_display_request_reinforce(); }
+void ui_board_epd_request_all_rows(void) { epd_display_request_all_rows(); }
+void ui_board_epd_request_gray_reland(void) { epd_display_request_gray_reland(); }
+void ui_board_epd_request_reland_black(void) { epd_display_request_reland_black(); }
   void ui_board_epd_power_down(void)      { epd_display_power_down(); }
+  bool ui_board_epd_scan_busy(void)       { return epd_display_scan_busy() != 0; }
 
   void ui_board_epd_set_full_refresh_period(int period)
   {
     set_part_disp_times(period);
   }
+
+  void ui_board_epd_set_official_only(int on)
+  {
+    epd_display_set_official_only(on);
+  }
+
+  void ui_board_epd_set_power_hold(int on) { epd_display_set_power_hold(on); }
+  int ui_board_epd_get_power_hold(void) { return epd_display_get_power_hold(); }
+  void ui_board_epd_set_ripple_wipe(int on) { epd_display_set_ripple_wipe(on); }
+  void ui_board_epd_set_ripple_steps(int steps) { epd_display_set_ripple_steps(steps); }
+  void ui_board_epd_set_white_boost(int n) { epd_wave_set_white_boost(n); }
 
   int ui_board_panel_temperature(void)
   {

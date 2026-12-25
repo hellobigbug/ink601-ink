@@ -18,6 +18,7 @@ private:
   int m_layout_batch_size = 1;
   int m_busy_shown = 0;   /* 忙碌标记每章只画一次，避免重复刷屏 */
   int m_busy_on_screen = 0;   /* 沙漏已画进帧缓冲：下次画正文前要先清屏 */
+  int m_waiting_page = 0;     /* 当前页还没排出来（换章占位/忙碌中），排出来需要重绘 */
   volatile int m_pending_turn = 0;   /* 目标页还没排出来：排出来后自动翻过去 */
   int m_layout_done_reported = 0;    /* 排版完成只通知一次重绘 */
 
@@ -47,6 +48,8 @@ private:
 public:
   void        show_busy_once();
   bool        current_page_has_image();
+  bool        pages_known() { return parser && parser->is_layout_done(); }
+  int         total_pages() { return (int)state.pages_in_current_section; }
 private:
 
   // 阅读页半屏覆盖操作层状态

@@ -14,6 +14,14 @@ bool book_image_grayscale(const uint8_t *data, size_t size, bool png,
                           unsigned out_width, unsigned out_height, uint8_t *out);
 bool book_image_dimensions(const uint8_t *data, size_t size, bool png,
                            unsigned *width, unsigned *height);
+bool book_jpeg_frame(const uint8_t *data, size_t size, uint8_t *sof,
+                     unsigned *width, unsigned *height);
+bool book_webp_is(const uint8_t *data, size_t size);
+bool book_webp_frame(const uint8_t *data, size_t size,
+                     unsigned *width, unsigned *height);
+bool book_gif_is(const uint8_t *data, size_t size);
+bool book_gif_frame(const uint8_t *data, size_t size,
+                    unsigned *width, unsigned *height);
 
 /// 源图取样窗口，按「填满目标再居中裁剪」计算。
 /// 长宽比不同时按长边铺满、裁掉多余的一边，绝不拉伸。
@@ -36,8 +44,6 @@ bool book_cover_load_gray(const char *path, const char *title, const char *autho
 #define BOOK_IMAGE_FILE_MAX (50u * 1024u * 1024u)
 bool book_image_file_dimensions(const char *path, bool png, unsigned *width, unsigned *height);
 bool book_image_file_grayscale(const char *path, bool png, unsigned width, unsigned height, uint8_t *out);
-
-bool book_jpeg_frame(const uint8_t *data, size_t size, uint8_t *sof, unsigned *width, unsigned *height);
 
 /// 列表封面缓存保留完整原比例；输出不超过176×240，宽高返回有效像素区。/ Cache uncropped list covers, bounded to 176x240, returning the valid pixel dimensions.
 bool book_cover_load_list_gray(const char *path, const char *title, const char *author,

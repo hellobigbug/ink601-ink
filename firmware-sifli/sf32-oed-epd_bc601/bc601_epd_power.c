@@ -14,6 +14,7 @@
 #include <rtdevice.h>
 #include <board.h>
 #include <bf0_hal.h>
+#include <stdlib.h>
 
 /* 官方 AW9523B_I2C_Init 用 HAL_I2C（7-bit 地址）写 0x59，对应板上 AD1=GND/AD0=VBAT */
 #define AW9523B_ADDR        0x59
@@ -230,6 +231,23 @@ static void aw9523b_write_pin(uint8_t pin, uint8_t level)
     i2c3_lock_give();
 }
 
+/* 诊断：回读 AW9523B 的 P0 输出寄存器，给出 VCOM(PMIC_EN) 与源栅轨(EN_ST) 的实际电平。
+ * 写寄存器失败时 aw9523b_write_pin 是静默返回的，没有这个回读就看不出电源轨到底断没断。
+ * 返回 0 = 读成功，-1 = AW 未就绪或读失败。 */
+int bc601_epd_rails_readback(int *vcom_on, int *source_gate_on)
+{
+    uint8_t p0 = 0;
+    int r;
+    if (!aw_ready) return -1;
+    i2c3_lock_take();
+    r = mm_rd(hwp_i2c3, AW9523B_ADDR, AW9523B_REG_P0_OUT, &p0);
+    i2c3_lock_give();
+    if (r) return -1;
+    if (vcom_on) *vcom_on = (p0 >> AW_PIN_PMIC_EN) & 1;
+    if (source_gate_on) *source_gate_on = (p0 >> AW_PIN_EN_ST) & 1;
+    return 0;
+}
+
 /* PA02 是 AW9523B 的使能/复位脚：官方 AW9523B_I2C_Init 在 mux PA38/PA20 之后
  * 调用 BSP_GPIO_Set(2,1,1) 拉高，否则 AW 完全不响应 I2C。 */
 static void bc_aw_power_enable(void)
@@ -328,6 +346,27 @@ static void fp9931_vcom_set(uint16_t vcom_mv)
     rt_kprintf("FP9931 VCOM set: %dmV -> 0x%02X\n", vcom_mv, dat);
 }
 
+/* msh: vcom <mV> —— 运行期改面板 VCOM（0..5000，官方 bc601 默认 1050）。
+ * 黑位发灰、白位不干净都可以用它现场试：改完下一次刷新就生效，重启回到默认。
+ * VCOM 偏高黑位更实但白位容易发脏，偏低则黑位发灰，按灰阶诊断图对比着调。 */
+static uint16_t s_vcom_mv = 1050;
+static int vcom_cmd(int argc, char **argv)
+{
+    if (argc < 2)
+    {
+        rt_kprintf("[vcom] current=%dmV (usage: vcom <0..5000>)\n", s_vcom_mv);
+        return 0;
+    }
+    int mv = atoi(argv[1]);
+    if (mv < 0) mv = 0;
+    if (mv > 5000) mv = 5000;
+    s_vcom_mv = (uint16_t)mv;
+    fp9931_vcom_set((uint16_t)mv);
+    rt_kprintf("[vcom] applied %dmV, takes effect on next refresh\n", mv);
+    return 0;
+}
+MSH_CMD_EXPORT(vcom_cmd, vcom <mV> - set panel VCOM at runtime (default 1050));
+
 /* ===== 前光 LM3630A（I2C3 共享，7-bit 0x36，PA33=HWEN） ===== */
 #define LM3630A_ADDR 0x36
 static int bl_enabled;
@@ -395,11 +434,20 @@ static void bl_ch_set(int warm, int pct)
             bc601_frontlight_init();
         else
             bl_gpio_drive(1);   /* 别处可能把 PA33 改回输入，这里每次重申输出使能 */
-        /* 这块前光在寄存器约 130 以上就到亮度上限，线性映射到 255 会让滑条上半段全在饱和区。
-         * 用 b = p*(256-p)/100：100% 对应 156，滑条全程都有可见变化。 */
-        level = (uint8_t)((v * (256 - v)) / 100);
-        if ((level & 0xFC) == 0)
-            level = 4;
+        if (warm)
+        {
+            /* 暖光沿用原曲线：100% 对应 156，滑条全程都有可见变化。 */
+            level = (uint8_t)((v * (256 - v)) / 100);
+            if ((level & 0xFC) == 0)
+                level = 4;
+        }
+        else
+        {
+            /* 背光强度：冷光通道实测到寄存器约 103（旧曲线滑条 50% 处）就到亮度上限，
+             * 旧曲线把 50%~100% 映射到 103~156，上半段滑条调不亮。
+             * 改成线性映射 1% = 4、100% = 103，滑条每一段都有可见变化。 */
+            level = (uint8_t)(4 + (v * 99) / 100);
+        }
         i2c3_lock_take();
         bl_ctrl_bits = (uint8_t)((bl_ctrl_bits & 0x7F) | bit);
         mm_wr(hwp_i2c3, LM3630A_ADDR, 0x00, bl_ctrl_bits);
@@ -432,6 +480,8 @@ void bc601_frontlight_apply(int cold_pct, int warm_pct)
     if (cold_pct > 100) cold_pct = 100;
     if (warm_pct < 0) warm_pct = 0;
     if (warm_pct > 100) warm_pct = 100;
+    /* cold_pct 现在表示“背光强度”：最低 0 = 整块前光关闭，暖光不能单独点亮。 */
+    if (cold_pct == 0) warm_pct = 0;
 
     fl_cur_cold = cold_pct;
     fl_cur_warm = warm_pct;
@@ -489,6 +539,7 @@ void oedtps_vposvneg_set(void)
 
 void oedtps_vcom_set(uint16_t vcom)
 {
+    s_vcom_mv = vcom;
     fp9931_vcom_set(vcom);
 }
 
@@ -1442,7 +1493,7 @@ static int light(int argc, char **argv)
     r0 = mm_rd(hwp_i2c3, LM3630A_ADDR, 0x00, &v0);
     r3 = mm_rd(hwp_i2c3, LM3630A_ADDR, 0x03, &v3);
     r4 = mm_rd(hwp_i2c3, LM3630A_ADDR, 0x04, &v4);
-    rt_kprintf("frontlight cold=%d warm=%d\n", cold, warm);
+    rt_kprintf("frontlight brightness=%d warm=%d\n", cold, warm);
     rt_kprintf("bl r=%d,%d,%d reg0=%02X reg3=%02X reg4=%02X\n", r0, r3, r4, v0, v3, v4);
     return 0;
 }

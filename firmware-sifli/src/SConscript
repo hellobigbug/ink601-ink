@@ -5,7 +5,12 @@ import rtconfig
 
 cwd = GetCurrentDir()
 
-src = ['main.cpp','epub_screen.cpp','epub_mem.c','epub_fonts.c','font_manager.c','ft_dfs_bridge.c','reading_settings.cpp','pan.c','wheather.c','book_progress.c']
+src = ['main.cpp','epub_screen.cpp','epub_mem.c','epub_fonts.c','font_manager.c','ft_dfs_bridge.c','reading_settings.cpp','pan.c','book_progress.c','time_sync.cpp','bt_file.cpp','web_upload.cpp','web_upload_net.c','fs_job.cpp','nand_extra.c','blackbox.c','cache_root.c','ota_stage.c','fs_guard.c']
+src = src + ['ble_notify.c']
+src = src + ['bt_lcpu_config.c']
+src = src + ['lcpu_img_official.c']
+src = src + ['bt_history.c']
+src = src + ['reading_stats.c']
 
 src = src + Glob('./assets/*.c') 
 CPPPATH = [cwd]

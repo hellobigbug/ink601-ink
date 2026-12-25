@@ -1,7 +1,8 @@
 """串口日志抓取: python serlog.py out.log 秒数 ["@秒:命令" ...]"""
 import sys, time, serial
 
-PORT = 'COM4'
+import os
+PORT = os.environ.get('BC601_PORT', 'COM3')
 out, secs = sys.argv[1], float(sys.argv[2])
 actions = []
 for a in sys.argv[3:]:

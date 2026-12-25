@@ -3,14 +3,22 @@ import os
 
 font_objs = []
 cwd = GetCurrentDir()
-font_file = os.path.join(cwd, 'DroidSansFallback.ttf')
+# 系统默认字体：思源宋体常用字裁剪版（界面与阅读正文共用）。
+serif_file = os.path.join(cwd, 'SourceHanSerifCN-Regular.subset.ttf')
+# 书籍原版字体：思源黑体（阅读引擎缺字时的兜底轮廓也取自它）。
+sans_file = os.path.join(cwd, 'SourceHanSansCN-Regular.ttf')
 
-if not os.path.exists(font_file):
-    print("Warning: Font file not found: " + font_file)
-    font_objs = []
-else:
+# 字体外置开启时，黑体不再内嵌（改从 NAND assets 加载），宋体仍内嵌兜底。
+fonts = [(serif_file, 'epub_serif_ttf_data')]
+if not GetDepend('KIIKO_FONT_EXTERNAL'):
+    fonts.append((sans_file, 'epub_ttf_data'))
+
+for font_file, symbol in fonts:
+    if not os.path.exists(font_file):
+        print("Warning: Font file not found: " + font_file)
+        continue
     print("Font file path: " + font_file)
-    font_objs = Env.ConvertFont(font_file, 'epub_ttf_data')
-    font_objs = DefineGroup('font_resource', font_objs, depend = [])
+    font_objs.extend(Env.ConvertFont(font_file, symbol))
+font_objs = DefineGroup('font_resource', font_objs, depend = [])
 
 Return('font_objs')

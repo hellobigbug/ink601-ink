@@ -113,10 +113,12 @@ struct dfs_fd* ft_fopen(const char* name, const char* mode)
     f->buf_lo_valid = read(fd, f->buf_lo, lo_to_read);
     if (f->buf_lo_valid < 0) f->buf_lo_valid = 0;
 
-    /* 解析 sfnt 表目录，把 loca / hmtx / cmap 整表读入 PSRAM（合计上限 2MB） */
+    /* 解析 sfnt 表目录，把 loca / hmtx / cmap 整表读入 PSRAM（合计上限 1MB）。
+     * 预算不够整表镜像时该表退回 LRU 槽读取（每 miss 读 512B），功能不变只是慢一点，
+     * 换来的是 PSRAM 池不被大字体一次吃满。 */
     {
         static const char want[3][4] = {{'l','o','c','a'}, {'h','m','t','x'}, {'c','m','a','p'}};
-        long budget = 2L * 1024 * 1024;
+        long budget = 1L * 1024 * 1024;
         for (int t = 0; t < 3; t++) { f->shadow[t].start = -1; f->shadow[t].len = 0; f->shadow[t].buf = NULL; }
         if (f->buf_lo_valid >= 12)
         {

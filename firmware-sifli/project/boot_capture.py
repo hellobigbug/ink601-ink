@@ -3,10 +3,11 @@
 import sys, time
 import serial
 
-PORT = sys.argv[1] if len(sys.argv) > 1 else 'COM8'
+PORT = sys.argv[1] if len(sys.argv) > 1 else __import__('os').environ.get('BC601_PORT', 'COM3')
 WAIT_S = int(sys.argv[2]) if len(sys.argv) > 2 else 120
 CAP_S = int(sys.argv[3]) if len(sys.argv) > 3 else 45
-OUT = r'D:\code\EPD_Reader\epdiy-epub\project\boot_capture.log'
+import os
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'boot_capture.log')
 
 s = None
 t0 = time.time()

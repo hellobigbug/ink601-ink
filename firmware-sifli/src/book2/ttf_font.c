@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * 可变 TTF：卡上按需读扇区，glyf/gvar 能装下就整表进 PSRAM；字形按
- * codepoint/字号/字重缓存。内置字体为目标仓库的 DroidSansFallback（epub_ttf_data）。
+ * codepoint/字号/字重缓存。内置字体是 Noto Sans SC Medium 子集。
  *
  * Variable TTF: sector I/O from the card; glyf/gvar map into PSRAM when
  * they fit. Glyphs are cached by codepoint, size and weight. The built-in
@@ -12,14 +12,26 @@
  * preserving advances and proportions; normal is unchanged, with one bounded glyph scratch buffer.
  * 用户修订：标题复用当前字体的轮廓与缓存；覆盖检查只读现有 cmap，不切字体或另加载字库。
  * User revision: titles reuse the active outlines/cache; coverage checks read the existing cmap without switching or loading another face.
+ * 用户修订：正文缺字按需复用内建轮廓与现有补字，原字体优先；字宽和绘制采用相同回退度量。
+ * User revision: missing body glyphs reuse embedded outlines/supplements on demand; native glyphs take priority and layout shares raster advances.
+ * 用户修订：S31补字对齐Pico的16级覆盖率、源字宽与逐字墨量校正，保留其独立装载和缓存策略。
+ * User revision: S31 supplements match Pico coverage, advances and ink calibration, retaining detached loading and cache policy.
  */
 
 #include "ttf_font.h"
+#include "text_glue.h"
+#include "../kiiko_board_config.h"
 #include "ttf_stroke_filter.h"
+#include "ui_hanzi_aa_scale.h"
 
-/* RT-Thread DFS：opendir/readdir/DIR 来自 dfs_posix.h（newlib 的 dirent.h 会与 dfs.h 的
- * struct dirent 冲突，不能用）。open/read/lseek/close 同样走 DFS。 */
 #include <dfs_posix.h>
+#include <sys/stat.h>
+#if KIIKO_BOARD_METALIO47
+#include <errno.h>
+#include "online_font_names.h"
+#include "font_filename.h"
+#else
+#endif
 #include <fcntl.h>
 #include <math.h>
 #include <stdint.h>
@@ -28,11 +40,14 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
-
 #include "settings.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#if KIIKO_BOARD_METALIO47
+#include "metalio_memory.h"
+#else
+#endif
 
 static void* ttf_malloc(size_t size, void* userdata) {
     (void)userdata;
@@ -56,6 +71,14 @@ static void ttf_free(void* ptr, void* userdata) {
 
 /* ---- 调参 / Tunables ---- */
 // 光栅化位图 LRU 上限，PSRAM。/ Raster bitmap LRU cap, PSRAM.
+#if KIIKO_BOARD_METALIO47
+// 多字体共享S31预算：有余量时1MiB/768KiB，压力时回到320KiB。
+// S31 faces share an adaptive 1MiB/768KiB budget, falling back to320KiB under pressure.
+// 扩容保留插图连续空间；淘汰全局最旧字形，不清空仍在用的字体槽。
+// Growth reserves contiguous image memory; evict global LRU glyphs, preserving face slots.
+#define TTF_CACHE_LIMIT (KIIKO_BOARD_TTF_CACHE_LIMIT_KB * 1024u)
+#define TTF_CACHE_PRESSURE_LIMIT (KIIKO_BOARD_TTF_CACHE_PRESSURE_KB * 1024u)
+#else
 // 字形缓存的总预算。TTF_CACHE_LIMIT 原来是每槽的，多槽之后那是 4 × 512 KB，而字体字节、
 // loca 和字形表本身已经吃掉好几 MB；抽干 PSRAM 的症状不是文字出问题，而是插图解码拿不到
 // 连续内存——翻几页之后图片就没了（诊断实测：图要 384 KB，只剩 269 KB）。
@@ -65,7 +88,8 @@ static void ttf_free(void* ptr, void* userdata) {
 // show up as broken text but as illustration decoding that cannot get a contiguous block: images
 // vanish after a few page turns (measured: an image wanted 384 KB with 269 KB left).
 // 320 KB still re-rasterizes a page of body text; the cost is a few extra glyphs per turn.
-#define TTF_CACHE_LIMIT (320 * 1024)
+#define TTF_CACHE_LIMIT (KIIKO_BOARD_TTF_CACHE_LIMIT_KB * 1024u)
+#endif
 // 哈希桶数。/ Hash buckets.
 #define TTF_CACHE_BUCKETS 256
 // 两档字号的像素高，对齐 ui_kit 正文/标题。/ Small/large px, matches ui_kit body/title.
@@ -96,6 +120,8 @@ static void ttf_free(void* ptr, void* userdata) {
 #define TTF_MAP_MAX (5u * 1024u * 1024u)
 
 static const char* TAG = "ttf_font";
+// 界面与正文预读各用独立、有界的解压工作区。/ UI and reader prefetch use independent bounded decode workspaces.
+static ui_hanzi_cache_t s_reader_hanzi;
 
 static const char* const k_font_dirs[] = {
     "/fonts",
@@ -114,6 +140,10 @@ typedef struct glyph_entry {
     int16_t advance_x;
     uint8_t* bitmap;
     size_t bitmap_bytes;
+#if KIIKO_BOARD_METALIO47
+    uint64_t cache_tick;
+#else
+#endif
     struct glyph_entry* hash_next;
     struct glyph_entry* lru_prev;
     struct glyph_entry* lru_next;
@@ -140,10 +170,23 @@ typedef struct {
 // several milliseconds. 32×4KB PSRAM slots keep recent sectors. Before a
 // line is drawn, needed blocks are sorted and merged. If glyf/gvar fit,
 // they are streamed into PSRAM at open so a cold start does not touch the card.
-/* 内建字体：目标仓库用 ConvertFont 把 DroidSansFallback.ttf 编成 epub_ttf_data（Flash XIP），
- * 替代参考工程 ESP-IDF 的 _binary_builtin_ttf_start/end 嵌入符号。 */
+#include <rtconfig.h>
+extern const uint8_t epub_serif_ttf_data[];
+extern const int epub_serif_ttf_data_size;
+#define serif_ttf_start (epub_serif_ttf_data)
+#define serif_ttf_end (epub_serif_ttf_data + epub_serif_ttf_data_size)
+#if KIIKO_FONT_EXTERNAL
+/* 外置模式：黑体数组不再内嵌，残留的“内建黑体”引用一律回退宋体。 */
+#define builtin_ttf_start (epub_serif_ttf_data)
+#define builtin_ttf_end (epub_serif_ttf_data + epub_serif_ttf_data_size)
+#else
 extern const uint8_t epub_ttf_data[];
 extern const int epub_ttf_data_size;
+#define builtin_ttf_start (epub_ttf_data)
+#define builtin_ttf_end (epub_ttf_data + epub_ttf_data_size)
+#endif
+/* open_builtin_here() 本次装的是哪一套内置字体（false = 书籍原版 / true = 系统默认）。 */
+static bool s_builtin_serif = false;
 typedef struct {
     uint8_t slice[TTF_GVAR_SLICE_MAX];
     int16_t x[TTF_MAX_PTS];
@@ -170,6 +213,13 @@ typedef struct {
 // `s->name` accesses and inside this struct body.
 typedef struct {
     int f_fd;
+#if KIIKO_BOARD_METALIO47
+    bool f_io_suspended;
+    bool f_io_ready;
+    off_t f_io_position;
+    struct stat f_io_stat;
+#else
+#endif
     const uint8_t* f_mem;
     uint32_t f_mem_len;
     bool f_mem_owned;      ///< f_mem 在堆上、关闭槽位时释放 / f_mem is heap, freed on close
@@ -227,11 +277,34 @@ typedef struct {
     glyph_entry_t* f_lru_head;
     glyph_entry_t* f_lru_tail;
     size_t f_cache_bytes;
+    bool f_preview;        ///< 临时字体不映射整份轮廓 / transient faces do not map full outlines
     bool f_used;           ///< 槽位已被占用 / the slot is in use
 } ttf_slot_t;
 
-static ttf_slot_t s_slots[TTF_FONT_SLOTS];
+// 用户2026-11-11：字体槽元数据（约9KB）挪到外置PSRAM，把稀缺的内部RAM留给WiFi/BLE射频
+// 路径；同时保持固件内所有既有槽位、缓存与线程游标语义不变。
+// User2026-11-11: move the font-slot metadata (~9 KB) to external PSRAM so the scarce internal
+// RAM stays available for the WiFi/BLE radio paths; slot/cursor/cache semantics are unchanged.
+#if defined(ESP_PLATFORM)
+#define TTF_SLOTS_ATTR __attribute__((section(".ext_ram.bss")))
+#else
+#define TTF_SLOTS_ATTR
+#endif
+static ttf_slot_t s_slots[TTF_FONT_SLOTS] TTF_SLOTS_ATTR;
+#if KIIKO_BOARD_METALIO47
+// 只有独立装载游标按线程保存；现有渲染游标和绘制锁契约不变。
+// Only the detached loader cursor is thread-local; retain the existing render cursor/lock contract.
+static ttf_slot_t *s_main_cur = &s_slots[TTF_FONT_SLOT_SYSTEM];
+static _Thread_local ttf_slot_t *s_loading;
+static _Thread_local const atomic_bool *s_load_cancel;
+static inline ttf_slot_t **font_cursor(void) { return s_loading ? &s_loading : &s_main_cur; }
+#define s_cur (*font_cursor())
+#define TTF_BENCH_ACTIVE (!s_loading && bench_on)
+static bool font_load_cancelled(void) { return s_load_cancel && atomic_load(s_load_cancel); }
+#else
 static ttf_slot_t* s_cur = &s_slots[TTF_FONT_SLOT_SYSTEM];
+#define TTF_BENCH_ACTIVE bench_on
+#endif
 static int s_cur_index = TTF_FONT_SLOT_SYSTEM;
 
 // 下面这组宏让 2000 多行现有函数体一行不改地作用在“当前槽”上。新增代码请直接写
@@ -323,13 +396,16 @@ static void put_be32(uint8_t* p, uint32_t v) {
 }
 
 static bool io_read_raw(uint32_t offset, void* dst, size_t n) {
+#if KIIKO_BOARD_METALIO47
+    if (font_load_cancelled()) return false;
+#endif
     if (font_mem != NULL) {
         if ((uint64_t)offset + n > font_mem_len) return false;
         memcpy(dst, font_mem + offset, n);
         return true;
     }
     if (font_fd < 0) return false;
-    int64_t t0 = bench_on ? esp_timer_get_time() : 0;
+    int64_t t0 = TTF_BENCH_ACTIVE ? esp_timer_get_time() : 0;
     bool ok = false;
     do {
         if (font_file_pos != offset) {
@@ -342,6 +418,9 @@ static bool io_read_raw(uint32_t offset, void* dst, size_t n) {
         uint8_t* out = dst;
         size_t done = 0;
         while (done < n) {
+#if KIIKO_BOARD_METALIO47
+            if (font_load_cancelled()) break;
+#endif
             size_t chunk = n - done;
             if (chunk > 16384) chunk = 16384;
             ssize_t got = read(font_fd, out + done, chunk);
@@ -354,7 +433,7 @@ static bool io_read_raw(uint32_t offset, void* dst, size_t n) {
         }
         ok = done == n;
     } while (0);
-    if (bench_on) bench.read_us += esp_timer_get_time() - t0;
+    if (TTF_BENCH_ACTIVE) bench.read_us += esp_timer_get_time() - t0;
     return ok;
 }
 
@@ -448,18 +527,21 @@ static int io_victim(void) {
 }
 
 static bool io_load_block(uint32_t base) {
+#if KIIKO_BOARD_METALIO47
+    if (font_load_cancelled()) return false;
+#endif
     if (io_find(base) >= 0) return true;
     if (io_data == NULL && !io_ensure()) return false;
     int slot = io_victim();
     uint8_t* dst = io_data + (size_t)slot * TTF_IO_BLOCK;
-    int64_t t0 = bench_on ? esp_timer_get_time() : 0;
+    int64_t t0 = TTF_BENCH_ACTIVE ? esp_timer_get_time() : 0;
     if (lseek(font_fd, (off_t)base, SEEK_SET) < 0) {
         font_file_pos = UINT32_MAX;
-        if (bench_on) bench.read_us += esp_timer_get_time() - t0;
+        if (TTF_BENCH_ACTIVE) bench.read_us += esp_timer_get_time() - t0;
         return false;
     }
     ssize_t got = read(font_fd, dst, TTF_IO_BLOCK);
-    if (bench_on) bench.read_us += esp_timer_get_time() - t0;
+    if (TTF_BENCH_ACTIVE) bench.read_us += esp_timer_get_time() - t0;
     if (got <= 0) {
         font_file_pos = UINT32_MAX;
         return false;
@@ -472,6 +554,9 @@ static bool io_load_block(uint32_t base) {
 }
 
 static bool file_read_at(uint32_t offset, void* dst, size_t n) {
+#if KIIKO_BOARD_METALIO47
+    if (font_load_cancelled()) return false;
+#endif
     if (n == 0) return true;
     if (font_mem != NULL) {
         if (io_from_map(offset, n, dst)) return true;
@@ -611,16 +696,28 @@ static const char* font_basename(const char* path) {
 
 // Finder 拷到 FAT 会留下 ._xxx.ttf（AppleDouble）和 .DS_Store，不是真字体。
 static bool is_junk_name(const char* name) {
+#if KIIKO_BOARD_METALIO47
+    return !strcmp(name,".") || !strcmp(name,"..");
+#else
     return name[0] == '.' || strncmp(name, "._", 2) == 0;
+#endif
 }
 
 static bool is_ttf_name(const char* name) {
+#if KIIKO_BOARD_METALIO47
+    return !is_junk_name(name) && font_filename_supported(name);
+#else
     if (is_junk_name(name)) return false;
     size_t len = strlen(name);
     return len >= 4 && strcasecmp(name + len - 4, ".ttf") == 0;
+#endif
 }
 
 static void font_stem(const char* path, char* out, size_t n) {
+#if KIIKO_BOARD_METALIO47
+    const char *name=font_basename(path);
+    if(!font_filename_make(name,out,n,false))snprintf(out,n,"Font-%08x",(unsigned)font_filename_hash(name));
+#else
     const char* slash = strrchr(path, '/');
     const char* name = slash != NULL ? slash + 1 : path;
     strlcpy(out, name, n);
@@ -628,6 +725,7 @@ static void font_stem(const char* path, char* out, size_t n) {
     if (len >= 4 && strcasecmp(out + len - 4, ".ttf") == 0) {
         out[len - 4] = '\0';
     }
+#endif
 }
 
 static int font_item_cmp(const void* a, const void* b) {
@@ -640,7 +738,11 @@ static bool catalog_has_name(
     const ttf_font_item_t* items, int n, const char* name
 ) {
     for (int i = 0; i < n; i++) {
+#if KIIKO_BOARD_METALIO47
+        if (strcasecmp(items[i].path, name) == 0) return true;
+#else
         if (strcasecmp(items[i].name, name) == 0) return true;
+#endif
     }
     return false;
 }
@@ -666,6 +768,44 @@ int ttf_font_scan(void) {
         if (dir == NULL) continue;
         struct dirent* ent;
         while ((ent = readdir(dir)) != NULL && s_catalog_n < TTF_FONT_MAX) {
+#if KIIKO_BOARD_METALIO47
+            if(!is_ttf_name(ent->d_name))continue;
+            char path[512];
+            if(snprintf(path,sizeof(path),"%s/%s",font_dir,ent->d_name)>=(int)sizeof(path))continue;
+            struct stat st;
+            if(stat(path,&st)||!S_ISREG(st.st_mode))continue;
+            if(!strncmp(ent->d_name,"._",2)) {
+                unsigned char magic[4]={0};FILE *sidecar=fopen(path,"rb");
+                if(sidecar){size_t got=fread(magic,1,4,sidecar);fclose(sidecar);
+                    if(got==4&&!memcmp(magic,"\0\5\26\7",4))continue;}
+            }
+            // 仅原本无法保存的超长路径规范化文件名；不改字节、不覆盖任何现有文件。
+            // Normalize only paths that cannot be persisted; preserve font bytes and never overwrite existing files.
+            if(strlen(path)>=TTF_FONT_PATH_MAX) {
+                size_t prefix=strlen(font_dir)+1;
+                char alias[TTF_FONT_PATH_MAX],target[TTF_FONT_PATH_MAX];
+                if(prefix+25>=TTF_FONT_PATH_MAX ||
+                   !font_filename_make(ent->d_name,alias,TTF_FONT_PATH_MAX-prefix-5,true))continue;
+                bool moved=false;
+                for(unsigned attempt=0;attempt<128;++attempt) {
+                    size_t stem=strlen(alias)-4;
+                    int length=attempt?snprintf(target,sizeof(target),"%s/%.*s-%03x%s",font_dir,(int)stem,alias,attempt,alias+stem):
+                        snprintf(target,sizeof(target),"%s/%s",font_dir,alias);
+                    if(length>=(int)sizeof(target))break;
+                    struct stat existing;
+                    if(!stat(target,&existing))continue;
+                    if(errno!=ENOENT)break;
+                    moved=!rename(path,target);break;
+                }
+                if(!moved)continue;
+                snprintf(path,sizeof(path),"%s",target);
+                rewinddir(dir);
+            }
+            if(catalog_has_name(s_catalog,s_catalog_n,path))continue;
+            font_stem(path,s_catalog[s_catalog_n].name,sizeof(s_catalog[0].name));
+            snprintf(s_catalog[s_catalog_n].path,sizeof(s_catalog[0].path),"%s",path);
+            ++s_catalog_n;
+#else
             if (ent->d_name[0] == '.') continue; // Ignore macOS ._ font sidecars.
             if (!is_ttf_name(ent->d_name)) continue;
             char name[TTF_FONT_NAME_MAX];
@@ -679,9 +819,17 @@ int ttf_font_scan(void) {
             );
             strlcpy(s_catalog[s_catalog_n].name, name, sizeof(s_catalog[0].name));
             s_catalog_n++;
+#endif
         }
         closedir(dir);
     }
+#if KIIKO_BOARD_METALIO47
+    bool duplicate[TTF_FONT_MAX]={0};
+    for(int i=0;i<s_catalog_n;++i)for(int j=0;j<i;++j)
+        if(!strcasecmp(s_catalog[i].name,s_catalog[j].name))duplicate[i]=duplicate[j]=true;
+    for(int i=0;i<s_catalog_n;++i)if(duplicate[i])
+        font_filename_distinguish(s_catalog[i].name,sizeof(s_catalog[i].name),s_catalog[i].path);
+#endif
     if (s_catalog_n > 1) {
         qsort(s_catalog, (size_t)s_catalog_n, sizeof(s_catalog[0]), font_item_cmp);
     }
@@ -722,7 +870,8 @@ const char* ttf_font_path(void) {
 }
 
 bool ttf_font_path_is_builtin(const char* path) {
-    return path == NULL || path[0] == '\0' || strcmp(path, TTF_FONT_BUILTIN) == 0;
+    return path == NULL || path[0] == '\0' || strcmp(path, TTF_FONT_BUILTIN) == 0 ||
+           strcmp(path, TTF_FONT_BUILTIN_SERIF) == 0;
 }
 
 bool ttf_font_is_builtin(void) {
@@ -733,7 +882,8 @@ bool ttf_font_is_builtin(void) {
 const char* ttf_font_display_name(void) {
     static char name[TTF_FONT_NAME_MAX];
     const char* path = s_slots[TTF_FONT_SLOT_SYSTEM].f_path;
-    if (ttf_font_is_builtin() || ttf_font_path_is_builtin(path)) return "DroidSans（内建）";
+    if (path && strcmp(path, TTF_FONT_BUILTIN_SERIF) == 0) return "思源宋体（内建）";
+    if (ttf_font_is_builtin() || ttf_font_path_is_builtin(path)) return "思源黑体（内建）";
     if (path[0] == '\0') return "";
     font_stem(path, name, sizeof(name));
     return ttf_font_localized_name(name);
@@ -741,6 +891,10 @@ const char* ttf_font_display_name(void) {
 
 const char* ttf_font_localized_name(const char* stem) {
     if (!stem) return "";
+#if KIIKO_BOARD_METALIO47
+    const char *online=online_font_catalog_name(stem);
+    if(online)return online;
+#endif
     if (!strcasecmp(stem, "Song")) return "思源宋体";
     if (!strcasecmp(stem, "Hei")) return "思源黑体";
     if (!strcasecmp(stem, "Kai")) return "思源楷体";
@@ -832,7 +986,10 @@ static bool enqueue_composite_children(
 }
 
 /* ---- gvar 变体 / gvar variation ---- */
-static int s_stroke_adjust;
+/* 默认加粗一档（16 = 1/16 像素）。描边滤波按覆盖率把轮廓向外推，
+ * 笔画更实，且不会像模糊那样多出一层灰边。
+ * 之前默认是 0，笔画边缘只有线性混合的浅灰，在灰阶波形下显得发虚。 */
+static int s_stroke_adjust = 16;
 
 static int clamp_weight(int wght) {
     if (wght < wght_min) return wght_min;
@@ -1756,7 +1913,15 @@ static void lru_detach(glyph_entry_t* entry) {
     entry->lru_next = NULL;
 }
 
+#if KIIKO_BOARD_METALIO47
+static uint64_t s_cache_tick;
+#else
+#endif
 static void lru_touch(glyph_entry_t* entry) {
+#if KIIKO_BOARD_METALIO47
+    entry->cache_tick=++s_cache_tick;
+#else
+#endif
     if (lru_head == entry) return;
     lru_detach(entry);
     entry->lru_next = lru_head;
@@ -1789,7 +1954,11 @@ static void cache_reset(void) {
     }
     lru_head = NULL;
     lru_tail = NULL;
+#if KIIKO_BOARD_METALIO47
+    if (cache_bytes) s_cache_total -= cache_bytes;
+#else
     s_cache_total -= cache_bytes;
+#endif
     cache_bytes = 0;
     if (n > 0) {
         ESP_LOGI(TAG, "glyph cache dropped %u entries", (unsigned)n);
@@ -1833,11 +2002,37 @@ static void cache_evict_one(void) {
     heap_caps_free(victim);
 }
 
+#if KIIKO_BOARD_METALIO47
+static bool cache_reserve(size_t extra) {
+    // 各字体槽按实际使用时间统一淘汰，避免一个槽超预算就清空全部字形。
+    // Evict by global slot recency instead of flushing every face when one slot exceeds its budget.
+    size_t available=heap_caps_get_free_size(METALIO_PSRAM)+s_cache_total;
+    size_t cap=available>=6u*1024u*1024u?TTF_CACHE_LIMIT:
+        available>=4u*1024u*1024u?KIIKO_BOARD_TTF_CACHE_MID_KB*1024u:TTF_CACHE_PRESSURE_LIMIT;
+    const bool grow=metalio_cache_can_grow(extra);
+    if(!grow)cap=TTF_CACHE_PRESSURE_LIMIT;
+    while(s_cache_total && s_cache_total+extra>cap) {
+        int victim=-1;uint64_t oldest=UINT64_MAX;
+        for(int i=0;i<TTF_FONT_SLOTS;++i) {
+            glyph_entry_t *tail=s_slots[i].f_lru_tail;
+            if(tail&&tail->cache_tick<oldest){oldest=tail->cache_tick;victim=i;}
+        }
+        if(victim<0)break;
+        int keep=s_cur_index;s_cur_index=victim;s_cur=&s_slots[victim];cache_evict_one();
+        s_cur_index=keep;s_cur=&s_slots[keep];
+#else
 static void cache_reserve(size_t extra) {
     while (lru_tail != NULL && s_cache_total + extra > TTF_CACHE_LIMIT) {
         cache_evict_one();
+#endif
     }
+#if KIIKO_BOARD_METALIO47
+    // 基础 320KiB 不受可选缓存的预留门禁阻断，低内存仍按原路径尝试画字。
+    // Keep essential baseline glyph allocation available even when optional cache growth is denied.
+    return s_cache_total+extra<=cap;
+#else
     if (s_cache_total + extra > TTF_CACHE_LIMIT) cache_clear_all();
+#endif
 }
 
 static glyph_entry_t* cache_lookup(uint32_t codepoint, int size) {
@@ -1852,13 +2047,88 @@ static glyph_entry_t* cache_lookup(uint32_t codepoint, int size) {
     return NULL;
 }
 
+// 原生覆盖查询不变，标题保留既有回退；正文仅在缺字时借用内建轮廓或补字。
+// Preserve native coverage queries/title policy; only missing body glyphs borrow embedded outlines/supplements.
+static const stbtt_fontinfo *reader_builtin_fallback(void) {
+    static stbtt_fontinfo info;
+    static bool attempted,ready;
+    if (!attempted) {
+        attempted=true;
+        int offset=stbtt_GetFontOffsetForIndex(builtin_ttf_start,0);
+        ready=offset>=0 && stbtt_InitFont(&info,builtin_ttf_start,offset);
+    }
+    return ready?&info:NULL;
+}
+static int reader_missing_advance(uint32_t cp,int px) {
+    const stbtt_fontinfo *builtin=reader_builtin_fallback();
+    int gid=builtin?stbtt_FindGlyphIndex(builtin,(int)cp):0;
+    if (gid) {
+        int advance,lsb;stbtt_GetGlyphHMetrics(builtin,gid,&advance,&lsb);
+        return (int)lroundf(advance*stbtt_ScaleForPixelHeight(builtin,(float)px));
+    }
+    if(ui_hanzi_has(cp)&&builtin){
+        int han=stbtt_FindGlyphIndex(builtin,0x4e00),advance,lsb;
+        if(han){stbtt_GetGlyphHMetrics(builtin,han,&advance,&lsb);return (int)lroundf(advance*stbtt_ScaleForPixelHeight(builtin,(float)px));}
+    }
+    return -1;
+}
+
+/* 调试：某个码点在当前字体下的覆盖来源。
+ * bit0 原生字形，bit1 内建回退字形，bit2 补字记录，bit3 已在字形缓存里。 */
+int ttf_glyph_source(uint32_t cp,int px) {
+    if(!font_ready) return 0;
+    int bits=0;
+    if(stbtt_FindGlyphIndex(&font_info,(int)cp)) bits|=1;
+    const stbtt_fontinfo *builtin=reader_builtin_fallback();
+    if(builtin&&stbtt_FindGlyphIndex(builtin,(int)cp)) bits|=2;
+    if(ui_hanzi_has(cp)) bits|=4;
+    if(cache_lookup(cp,clamp_px(px))) bits|=8;
+    return bits;
+}
+static uint8_t s_cover[256];
+static float s_cover_gamma = TTF_COVER_GAMMA;
+static bool s_cover_ready;
+/* 纯黑白落字（极速模式）的覆盖率阈值，作用在抬升后的覆盖率上。
+ * 128 = “覆盖率过半即落墨”：与灰阶抗锯齿共用同一条 gamma 曲线，两种模式字重一致；
+ * 调大更细，调小更粗。 */
+static uint8_t s_bw_threshold = 128;
+static void ttf_cover_lut_init(void);
+static void ttf_cover_lut_rebuild(void);
+#if KIIKO_BOARD_METALIO47
+// 用户2026-11-12：调试页实机标定后的默认值；改动需重新实测并更新这里与调试页读数。
+// User2026-11-12: defaults tuned on hardware via the debug page; re-measure before changing.
+int g_hanzi_aa_edge_bias = TTF_AA_SUPPLEMENT_EDGE_BIAS;
+int g_hanzi_aa_ink_percent = TTF_AA_SUPPLEMENT_INK_PERCENT;
+#endif
 static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
     int gid = stbtt_FindGlyphIndex(&font_info, (int)codepoint);
-    if (!pack_glyph_tree(gid)) return NULL;
+    const stbtt_fontinfo *raster_font=&font_info;
+    bool borrowed=false,supplemental=false;
+    uint8_t extra[UI_HANZI_AA_RECORD];
+    if (!gid) {
+        const stbtt_fontinfo *builtin=reader_builtin_fallback();
+        int fallback=builtin?stbtt_FindGlyphIndex(builtin,(int)codepoint):0;
+        if (fallback) { raster_font=builtin;gid=fallback;borrowed=true; }
+        else if (ui_hanzi_has(codepoint)) {
+            // 内存不足时下次重试，不把方块缓存成该字。/ Retry after memory pressure; never cache .notdef for this character.
+            if (!ui_hanzi_get_aa_cached(&s_reader_hanzi,codepoint,extra)) return NULL;
+            supplemental=true;
+        }
+    }
+    if (!borrowed && !supplemental && !pack_glyph_tree(gid)) {
+        /* 本字体里这个字形打包失败（glyf 工作区放不下）：改用内建回退字形，
+         * 宁可字形不一致，也不要在页面上留一个空白。 */
+        const stbtt_fontinfo *builtin=reader_builtin_fallback();
+        int fallback=builtin?stbtt_FindGlyphIndex(builtin,(int)codepoint):0;
+        if(!fallback) return NULL;
+        raster_font=builtin;gid=fallback;borrowed=true;
+    }
 
-    float scale = stbtt_ScaleForPixelHeight(&font_info, (float)pixel_height);
+    float scale = stbtt_ScaleForPixelHeight(raster_font, (float)pixel_height);
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    stbtt_GetGlyphBitmapBox(&font_info, gid, scale, scale, &x0, &y0, &x1, &y1);
+    if (supplemental) {
+        ui_hanzi_aa_bounds(extra,pixel_height,&x0,&y0,&x1,&y1);
+    } else stbtt_GetGlyphBitmapBox(raster_font, gid, scale, scale, &x0, &y0, &x1, &y1);
 
     int width = x1 - x0;
     int height = y1 - y0;
@@ -1867,7 +2137,11 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
 
     if (width > 1024 || height > 1024 || (size_t)width * height > TTF_CACHE_LIMIT / 2) return NULL;
     size_t bitmap_bytes = (size_t)width * (size_t)height;
+#if KIIKO_BOARD_METALIO47
+    if(!cache_reserve(bitmap_bytes + sizeof(glyph_entry_t)))return NULL;
+#else
     cache_reserve(bitmap_bytes + sizeof(glyph_entry_t));
+#endif
 
     glyph_entry_t* entry = heap_caps_calloc(
         1, sizeof(*entry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
@@ -1882,8 +2156,11 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
             heap_caps_free(entry);
             return NULL;
         }
-        stbtt_MakeGlyphBitmap(
-            &font_info, entry->bitmap, width, height, width, scale, scale, gid
+        if (supplemental) {
+            ttf_cover_lut_init();
+            ui_hanzi_aa_raster(extra,pixel_height,x0,y0,width,height,entry->bitmap,s_cover);
+        } else stbtt_MakeGlyphBitmap(
+            raster_font, entry->bitmap, width, height, width, scale, scale, gid
         );
     }
 
@@ -1901,11 +2178,17 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
         entry->bitmap = adjusted;
         width += 2*pad; height += 2*pad; x0 -= pad; y0 -= pad;
         bitmap_bytes = adjusted_bytes;
+#if KIIKO_BOARD_METALIO47
+        if(!cache_reserve(bitmap_bytes + sizeof(*entry))){
+            heap_caps_free(entry->bitmap);heap_caps_free(entry);return NULL;
+        }
+#else
         cache_reserve(bitmap_bytes + sizeof(*entry));
+#endif
     }
     int advance = 0;
     int lsb = 0;
-    stbtt_GetGlyphHMetrics(&font_info, gid, &advance, &lsb);
+    if (!supplemental) stbtt_GetGlyphHMetrics(raster_font, gid, &advance, &lsb);
 
     entry->codepoint = codepoint;
     entry->size = (uint8_t)pixel_height;
@@ -1915,7 +2198,7 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
     entry->height = (int16_t)height;
     entry->left = (int16_t)x0;
     entry->top = (int16_t)(-y0);
-    entry->advance_x = (int16_t)lroundf(advance * scale);
+    entry->advance_x = supplemental ? (int16_t)reader_missing_advance(codepoint,pixel_height) : (int16_t)lroundf(advance * scale);
     entry->bitmap_bytes = bitmap_bytes;
 
     unsigned bucket = cache_bucket(codepoint, pixel_height);
@@ -1930,16 +2213,28 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
 static const glyph_entry_t* get_glyph(uint32_t codepoint, int pixel_height) {
     if (!font_ready) return NULL;
     pixel_height = clamp_px(pixel_height);
-    if (bench_on) bench.glyphs++;
+    if (TTF_BENCH_ACTIVE) bench.glyphs++;
     glyph_entry_t* entry = cache_lookup(codepoint, pixel_height);
     if (entry != NULL) {
-        if (bench_on) bench.hits++;
+        if (TTF_BENCH_ACTIVE) bench.hits++;
         return entry;
     }
-    if (bench_on) bench.misses++;
-    int64_t t0 = bench_on ? esp_timer_get_time() : 0;
+    if (TTF_BENCH_ACTIVE) bench.misses++;
+    int64_t t0 = TTF_BENCH_ACTIVE ? esp_timer_get_time() : 0;
     entry = rasterize_glyph(codepoint, pixel_height);
-    if (bench_on) bench.raster_us += esp_timer_get_time() - t0;
+    if (entry == NULL) {
+        /* 第一次失败多半是缓存被别的字形占满或内存吃紧：整份清掉再试一次，
+         * 避免页面上直接留下一个空白字。 */
+        static uint32_t s_dropped = 0;
+        if (++s_dropped <= 5 || (s_dropped % 64) == 0)
+            ESP_LOGW(TAG, "glyph retry after cache flush cp=U+%04X px=%d (n=%u)",
+                     (unsigned)codepoint, pixel_height, (unsigned)s_dropped);
+        cache_clear_all();
+        entry = rasterize_glyph(codepoint, pixel_height);
+        if (entry == NULL && (s_dropped <= 5 || (s_dropped % 64) == 0))
+            ESP_LOGE(TAG, "glyph dropped cp=U+%04X px=%d", (unsigned)codepoint, pixel_height);
+    }
+    if (TTF_BENCH_ACTIVE) bench.raster_us += esp_timer_get_time() - t0;
     return entry;
 }
 
@@ -2034,6 +2329,7 @@ static void warm_text_io(int pixel_height, const char* text, const char* end) {
         cps[seen++] = cp;
         if (cache_lookup(cp, pixel_height) != NULL) continue;
         int gid = stbtt_FindGlyphIndex(&font_info, (int)cp);
+        if (!gid && reader_missing_advance(cp,pixel_height)>=0) continue;
         if (gid < 0 || gid >= num_glyphs) continue;
         io_touch(file_glyf_off + file_glyph_off(gid), file_glyph_len(gid));
         if (gvar_ready && current_weight != wght_def && gvar_glyph_off != NULL) {
@@ -2061,8 +2357,10 @@ static int measure_width(int pixel_height, const char* text) {
             // 排版只需字宽；实际绘制时才读取轮廓并生成位图。/ Layout needs advances only; drawing loads outlines and rasterizes.
             int advance = 0, lsb = 0;
             int gid = stbtt_FindGlyphIndex(&font_info, (int)cp);
-            stbtt_GetGlyphHMetrics(&font_info, gid, &advance, &lsb);
-            width += (int)lroundf(advance * scale);
+            int missing=gid?-1:reader_missing_advance(cp,pixel_height);
+            if (missing>=0) width+=missing;
+            else { stbtt_GetGlyphHMetrics(&font_info, gid, &advance, &lsb);
+                   width += (int)lroundf(advance * scale); }
         }
     }
     return width;
@@ -2138,11 +2436,85 @@ int ttf_em_height_px(int em_size) {
 }
 
 void ttf_font_cache_clear(void) {
+    (void)ui_hanzi_cache_release(&s_reader_hanzi);
     cache_reset();
     packed_root = -1;
     packed_weight = -1;
     io_reset();
 }
+
+/* ---- 抗锯齿调试微调 / AA debug tuning ---- */
+
+void ttf_aa_tune_set_cover_gamma(float gamma) {
+    if (gamma < 0.20f) gamma = 0.20f;
+    if (gamma > 1.60f) gamma = 1.60f;
+    s_cover_gamma = gamma;
+    // 覆盖率 LUT 在绘制期应用，字形位图不变，无需清缓存。
+    // The coverage LUT is applied at draw time; glyph bitmaps stay valid, so no cache clear.
+    ttf_cover_lut_rebuild();
+    ESP_LOGI("ttf_aa", "cover_gamma=%.3f", (double)s_cover_gamma);
+}
+
+float ttf_aa_tune_get_cover_gamma(void) { return s_cover_gamma; }
+
+void ttf_set_bw_threshold(int threshold) {
+    if (threshold < 1) threshold = 1;
+    if (threshold > 255) threshold = 255;
+    s_bw_threshold = (uint8_t)threshold;
+}
+int ttf_get_bw_threshold(void) { return s_bw_threshold; }
+
+#if KIIKO_BOARD_METALIO47
+void ttf_aa_tune_set_edge_bias(int bias) {
+    if (bias < -4096) bias = -4096;
+    if (bias > 4096) bias = 4096;
+    g_hanzi_aa_edge_bias = bias;
+    // 补字在栅格化时应用灰边映射，必须重新生成字形位图。
+    // Supplements bake the edge mapping at raster time, so rebuild their bitmaps.
+    ttf_font_cache_clear();
+    ESP_LOGI("ttf_aa", "edge_bias=%d", g_hanzi_aa_edge_bias);
+}
+
+int ttf_aa_tune_get_edge_bias(void) { return g_hanzi_aa_edge_bias; }
+
+void ttf_aa_tune_set_ink_percent(int percent) {
+    if (percent < 60) percent = 60;
+    if (percent > 140) percent = 140;
+    g_hanzi_aa_ink_percent = percent;
+    ttf_font_cache_clear();
+    ESP_LOGI("ttf_aa", "ink_percent=%d", g_hanzi_aa_ink_percent);
+}
+
+int ttf_aa_tune_get_ink_percent(void) { return g_hanzi_aa_ink_percent; }
+
+void ttf_aa_tune_reset(void) {
+    s_cover_gamma = TTF_COVER_GAMMA;
+    g_hanzi_aa_edge_bias = TTF_AA_SUPPLEMENT_EDGE_BIAS;
+    g_hanzi_aa_ink_percent = TTF_AA_SUPPLEMENT_INK_PERCENT;
+    ttf_cover_lut_rebuild();
+    ttf_font_cache_clear();
+    ESP_LOGI("ttf_aa", "reset gamma=%.3f bias=%d ink=%d", (double)s_cover_gamma,
+             g_hanzi_aa_edge_bias, g_hanzi_aa_ink_percent);
+}
+#endif
+
+/* msh: aagamma [0.2-1.6] —— 阅读字形覆盖率 gamma（灰阶抗锯齿与纯黑白阈值共用） */
+static int ttf_aagamma_cmd(int argc, char **argv)
+{
+    if (argc >= 2) ttf_aa_tune_set_cover_gamma((float)atof(argv[1]));
+    rt_kprintf("aagamma = %.3f\n", (double)ttf_aa_tune_get_cover_gamma());
+    return 0;
+}
+MSH_CMD_EXPORT(ttf_aagamma_cmd, aagamma [0.2-1.6]: reader glyph coverage gamma);
+
+/* msh: bwth [1-255] —— 极速模式纯黑白落字的覆盖率阈值（128 = 抬升后过半落墨） */
+static int ttf_bwth_cmd(int argc, char **argv)
+{
+    if (argc >= 2) ttf_set_bw_threshold(atoi(argv[1]));
+    rt_kprintf("bwth = %d\n", ttf_get_bw_threshold());
+    return 0;
+}
+MSH_CMD_EXPORT(ttf_bwth_cmd, bwth [1-255]: 1-bit coverage threshold for fast mode);
 
 void ttf_bench_begin(void) {
     memset(&bench, 0, sizeof(bench));
@@ -2175,6 +2547,10 @@ static void abandon_font_source(void) {
 // Clears the current slot only. The public ttf_font_unload() always acts on slot 0; see
 // the font-slot section further down.
 static void unload_here(void) {
+#if KIIKO_BOARD_METALIO47
+    s_cur->f_io_suspended = false;
+#else
+#endif
     font_ready = false;
     cache_reset();
     io_unmap();
@@ -2226,14 +2602,14 @@ static esp_err_t load_opened_font(void) {
 
     // CFF 没有 glyf 表，长度为零，不必去映射。
     // A CFF face has no glyf table; its length is zero and there is nothing to map.
-    if (file_glyf_len) {
+    if (file_glyf_len && !s_cur->f_preview) {
         try_map_table(
             file_glyf_off, file_glyf_len, &glyf_ram, &glyf_ram_off, &glyf_ram_len, "glyf"
         );
     }
 
     load_variation(header, sizeof(header));
-    if (gvar_ready && file_gvar_len > 0) {
+    if (gvar_ready && file_gvar_len > 0 && !s_cur->f_preview) {
         try_map_table(
             file_gvar_off, file_gvar_len,
             &gvar_ram, &gvar_ram_off, &gvar_ram_len, "gvar"
@@ -2351,6 +2727,7 @@ bool ttf_font_slot_has_text(int slot, const char* text) {
 // The public entry always drops the system face: the loop and the card page mean the
 // active face, and must not hit a book face just because the cursor sits there.
 void ttf_font_unload(void) {
+    (void)ui_hanzi_cache_release(&s_reader_hanzi);
     ttf_font_slots_init();
     int keep = slot_lend(TTF_FONT_SLOT_SYSTEM);
     unload_here();
@@ -2368,7 +2745,7 @@ void ttf_font_unload(void) {
 size_t ttf_font_cache_clear_all(void) {
     ttf_font_slots_init();
     int keep = s_cur_index;
-    size_t freed = 0;
+    size_t freed = ui_hanzi_cache_release(&s_reader_hanzi);
     for (int i = 0; i < TTF_FONT_SLOTS; i++) {
         if (!s_slots[i].f_ready) continue;
         s_cur_index = i;
@@ -2452,20 +2829,52 @@ static esp_err_t open_builtin_here(void) {
     unload_here();
     if (!ensure_work()) return ESP_ERR_NO_MEM;
 
-    font_mem = epub_ttf_data;
-    font_mem_len = (uint32_t)epub_ttf_data_size;
+    bool use_serif = s_builtin_serif;
+#if KIIKO_FONT_EXTERNAL
+    if (!use_serif) {
+        /* 外置黑体：从 NAND assets 文件加载，缺失/损坏则回退内嵌宋体。 */
+        font_fd = open_font_file(KIIKO_SANS_ASSET_PATH);
+        if (font_fd >= 0) {
+            font_mem = NULL;
+            font_mem_len = 0;
+            font_mem_owned = false;
+            strlcpy(font_path, KIIKO_SANS_ASSET_PATH, sizeof(font_path));
+            if (load_opened_font() == ESP_OK) return ESP_OK;
+            unload_here();
+            if (!ensure_work()) return ESP_ERR_NO_MEM;
+        }
+        use_serif = true;
+    }
+#endif
+    if (use_serif) {
+        font_mem = serif_ttf_start;
+        font_mem_len = (uint32_t)(serif_ttf_end - serif_ttf_start);
+        strlcpy(font_path, TTF_FONT_BUILTIN_SERIF, sizeof(font_path));
+    } else {
+        font_mem = builtin_ttf_start;
+        font_mem_len = (uint32_t)(builtin_ttf_end - builtin_ttf_start);
+        strlcpy(font_path, TTF_FONT_BUILTIN, sizeof(font_path));
+    }
     font_mem_owned = false;
     font_fd = -1;
-    strlcpy(font_path, TTF_FONT_BUILTIN, sizeof(font_path));
-    ESP_LOGI(TAG, "using builtin (%u KB)", (unsigned)(font_mem_len / 1024));
+    ESP_LOGI(TAG, "using builtin%s (%u KB)", use_serif ? " serif" : "", (unsigned)(font_mem_len / 1024));
     return load_opened_font();
 }
 
 static esp_err_t open_path_here(const char* path) {
+    if (path && strcmp(path, TTF_FONT_BUILTIN_SERIF) == 0) {
+        return ttf_font_open_builtin_serif();
+    }
     if (ttf_font_path_is_builtin(path)) {
         return ttf_font_open_builtin();
     }
 
+#if KIIKO_BOARD_METALIO47
+    // 当前字库已就绪时复用缓存；浅睡暂停的句柄必须走恢复/重新加载。
+    // Reuse a ready face and its glyphs; suspended file handles must be resumed/reloaded.
+    if (font_ready && !s_cur->f_io_suspended && !strcmp(path, font_path)) return ESP_OK;
+#else
+#endif
     char prev[TTF_FONT_PATH_MAX];
     strlcpy(prev, font_path, sizeof(prev));
     bool had = font_ready;
@@ -2476,12 +2885,30 @@ static esp_err_t open_path_here(const char* path) {
 
     font_fd = open_font_file(path);
     if (font_fd < 0) {
+#if KIIKO_BOARD_METALIO47
+        int cause = errno;
+        esp_err_t failure = cause == ENOENT || cause == ENOTDIR ? ESP_ERR_NOT_FOUND :
+                            cause == ENOMEM ? ESP_ERR_NO_MEM : ESP_FAIL;
+        ESP_LOGW(TAG, "TTF open failed: %s errno=%d", path, cause);
+#else
         ESP_LOGW(TAG, "TTF missing: %s", path);
+#endif
         if (prev_file) {
             font_fd = try_open_path(prev);
+#if KIIKO_BOARD_METALIO47
+            if (font_fd >= 0 && load_opened_font() == ESP_OK) return failure;
+#else
             if (font_fd >= 0) return load_opened_font();
+#endif
         }
+#if KIIKO_BOARD_METALIO47
+        // 恢复旧字库不等于新选择成功；始终向调用者保留失败结果。
+        // Restoring the previous face is not a successful new selection; preserve the original error.
+        (void)ttf_font_open_builtin();
+        return failure;
+#else
         return ttf_font_open_builtin() == ESP_OK ? ESP_ERR_NOT_FOUND : ESP_FAIL;
+#endif
     }
 
     esp_err_t err = load_opened_font();
@@ -2505,6 +2932,13 @@ esp_err_t ttf_font_open_builtin(void) {
     return err;
 }
 
+esp_err_t ttf_font_open_builtin_serif(void) {
+    s_builtin_serif = true;
+    esp_err_t err = ttf_font_open_builtin();
+    s_builtin_serif = false;
+    return err;
+}
+
 esp_err_t ttf_font_open(const char* path) {
     ttf_font_slots_init();
     int keep = slot_lend(TTF_FONT_SLOT_SYSTEM);
@@ -2513,6 +2947,140 @@ esp_err_t ttf_font_open(const char* path) {
     s_cur = &s_slots[keep];
     return err;
 }
+
+#if KIIKO_BOARD_METALIO47
+struct ttf_font_prepared { ttf_slot_t face, scratch; };
+static void unload_prepared_here(void) {
+    unload_here();
+    // 普通槽保留IO缓存供复用；独立对象销毁时必须连同归还。
+    // Resident slots retain IO caches; detached-object destruction must release those too.
+    heap_caps_free(s_cur->f_io_data); s_cur->f_io_data = NULL;
+    heap_caps_free(s_cur->f_io_run_buf); s_cur->f_io_run_buf = NULL;
+}
+
+
+ttf_font_prepared_t *ttf_font_prepare(const char *path, const atomic_bool *cancel, esp_err_t *error) {
+    *error = ESP_ERR_NO_MEM;
+    ttf_font_prepared_t *prepared = heap_caps_calloc(1, sizeof(*prepared), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!prepared) return NULL;
+    slot_init(&prepared->face);
+    s_loading = &prepared->face;
+    s_load_cancel = cancel;
+    // 装载时不抢占旧字库的整表映射空间，发布后沿已有分块缓存读取。
+    // Avoid duplicating live whole-table maps; after publication use the existing block cache.
+    s_loading->f_preview = true;
+    struct stat before = {0}, after = {0};
+    bool builtin = ttf_font_path_is_builtin(path);
+    if (font_load_cancelled()) *error = ESP_ERR_INVALID_STATE;
+    else if (builtin) {
+        s_loading->f_mem = builtin_ttf_start;
+        s_loading->f_mem_len = (uint32_t)(builtin_ttf_end - builtin_ttf_start);
+        strlcpy(s_loading->f_path, TTF_FONT_BUILTIN, sizeof(s_loading->f_path));
+        *error = load_opened_font();
+    } else if (stat(path, &before) || !S_ISREG(before.st_mode) || before.st_size <= 0) *error = ESP_ERR_NOT_FOUND;
+    else {
+        s_loading->f_fd = open_font_file(path);
+        *error = s_loading->f_fd < 0 ? ESP_ERR_NOT_FOUND : load_opened_font();
+        if (*error == ESP_OK && (stat(path, &after) || before.st_size != after.st_size ||
+                before.st_mtime != after.st_mtime)) *error = ESP_ERR_INVALID_STATE;
+    }
+    if (font_load_cancelled()) *error = ESP_ERR_INVALID_STATE;
+    s_loading->f_preview = false;
+    s_load_cancel = NULL;
+    if (*error != ESP_OK) {
+        unload_prepared_here();
+        s_loading = NULL;
+        heap_caps_free(prepared);
+        return NULL;
+    }
+    s_loading = NULL;
+    return prepared;
+}
+
+void ttf_font_publish(ttf_font_prepared_t *prepared) {
+    // 直接交换已分配的结构，不在提交点分配或释放字体。/ Swap allocated state without allocation or retirement at publication.
+    memcpy(&prepared->scratch, &s_slots[TTF_FONT_SLOT_SYSTEM], sizeof(ttf_slot_t));
+    memcpy(&s_slots[TTF_FONT_SLOT_SYSTEM], &prepared->face, sizeof(ttf_slot_t));
+    memcpy(&prepared->face, &prepared->scratch, sizeof(ttf_slot_t));
+}
+void ttf_font_prepared_free(ttf_font_prepared_t *prepared) {
+    if (!prepared) return;
+    ttf_slot_t *keep = s_loading;
+    s_loading = &prepared->face;
+    unload_prepared_here();
+    s_loading = keep;
+    heap_caps_free(prepared);
+}
+
+#endif
+
+// 只在当前绘制期间借空槽，保留活动字体和书内字体的游标。/ Borrow an empty slot for the draw and restore the previous face and runs.
+bool ttf_font_draw_with_path(const char *path, ttf_face_draw_fn draw, void *context) {
+    if (!path || !draw) return false;
+    ttf_font_slots_init();
+    int slot = TTF_FONT_SLOT_SYSTEM;
+    const bool borrowed = !ttf_font_ready() || strcmp(path, ttf_font_path());
+    if (borrowed) {
+        for (slot = TTF_FONT_SLOT_SYSTEM + 1; slot < TTF_FONT_SLOTS; ++slot)
+            if (!s_slots[slot].f_used) break;
+        if (slot == TTF_FONT_SLOTS) return false;
+    }
+    const int saved_weight = s_slots[slot].f_weight;
+    const int keep = slot_lend(slot);
+    const ttf_run_t *saved_runs = s_draw_runs;
+    const size_t saved_run_count = s_draw_run_count;
+    s_draw_runs = NULL;
+    s_draw_run_count = 0;
+    bool ok = true;
+    if (borrowed) {
+        unload_here();
+        s_cur->f_used = true;
+        s_cur->f_preview = true;
+        s_cur->f_weight = s_slots[TTF_FONT_SLOT_SYSTEM].f_weight;
+        font_fd = open_font_file(path);
+        ok = font_fd >= 0 && ensure_work() && load_opened_font() == ESP_OK;
+    }
+    if (ok) ok = draw(context);
+    if (borrowed) {
+        slot_lend(slot);
+        unload_here();
+        heap_caps_free(s_cur->f_io_data);
+        heap_caps_free(s_cur->f_io_run_buf);
+        slot_init(s_cur);
+        s_cur->f_weight = saved_weight;
+    }
+    s_draw_runs = saved_runs;
+    s_draw_run_count = saved_run_count;
+    slot_restore(keep);
+    return ok;
+}
+
+#if KIIKO_BOARD_METALIO47
+typedef struct {
+    uint8_t *fb;
+    int x, y, px, width;
+    const char *text;
+} font_preview_t;
+
+static bool draw_preview(void *context) {
+    const font_preview_t *preview = context;
+    if (!ttf_font_slot_has_text(ttf_font_selected(), preview->text)) return false;
+    int px = preview->px;
+    while (px > 12 && ttf_text_width_px(px, preview->text) > preview->width) --px;
+    int above = 0, below = 0;
+    ttf_measure_line_px(px, preview->text, &above, &below);
+    ttf_draw_text_px(preview->fb, preview->x, preview->y + (above - below) / 2, px,
+                     preview->text, EPD_DRAW_ALIGN_CENTER, 0, 15);
+    return true;
+}
+
+bool ttf_font_draw_preview(const char *path, uint8_t *fb, int x, int y, int px,
+                           const char *text, int width) {
+    if (!fb || !text || !*text || width <= 0) return false;
+    font_preview_t preview = {fb, x, y, px, width, text};
+    return ttf_font_draw_with_path(path, draw_preview, &preview);
+}
+#endif
 
 esp_err_t ttf_font_init(void) {
     ttf_font_slots_init();
@@ -2567,33 +3135,189 @@ int ttf_text_left_bearing_px(int pixel_height, const char* text) {
     if (glyph) return glyph->left;
     int advance, lsb;
     int gid = stbtt_FindGlyphIndex(&font_info, (int)cp);
+    if (!gid && reader_missing_advance(cp,pixel_height)>=0) {
+        const stbtt_fontinfo *builtin=reader_builtin_fallback();
+        int fallback=builtin?stbtt_FindGlyphIndex(builtin,(int)cp):0;
+        int x0=0;
+        if (fallback) {
+            int y0,x1,y1;float scale=stbtt_ScaleForPixelHeight(builtin,(float)pixel_height);
+            stbtt_GetGlyphBitmapBox(builtin,fallback,scale,scale,&x0,&y0,&x1,&y1);
+        } else {
+            uint8_t record[UI_HANZI_AA_RECORD];int y0,x1,y1;
+            if (!ui_hanzi_get_aa_cached(&s_reader_hanzi,cp,record)) return 0;
+            ui_hanzi_aa_bounds(record,pixel_height,&x0,&y0,&x1,&y1);
+        }
+        int stroke=s_stroke_adjust<0?-s_stroke_adjust:s_stroke_adjust;
+        return x0-(stroke+15)/16;
+    }
     stbtt_GetGlyphHMetrics(&font_info, gid, &advance, &lsb);
     return (int)floorf(lsb * stbtt_ScaleForPixelHeight(&font_info, (float)pixel_height));
 }
 
 // 线性抗锯齿的中间灰在这块屏上偏亮。按 TTF_COVER_GAMMA 抬覆盖率，半透明边缘更深。
-static uint8_t s_cover[256];
+// 用户2026-11-12：gamma 改为运行时可调，调试页实时对比；默认仍是 TTF_COVER_GAMMA。
+// Linear AA mid-grays look bright on this panel, so coverage is raised by TTF_COVER_GAMMA.
+// User2026-11-12: gamma is runtime-tunable for live debug comparison; default stays TTF_COVER_GAMMA.
 static bool s_antialias = true;
-void ttf_set_antialias(bool enabled) { s_antialias = enabled; }
+void ttf_set_antialias(bool enabled) { ttf_cover_lut_init(); s_antialias = enabled; }
 bool ttf_get_antialias(void) { return s_antialias; }
 
+#if 1   /* 原来限定 METALIO47+ESP_PLATFORM，本机启用正文灰阶抗锯齿 */
+/* On by default. Reader body text uses 2x2 dispersed gray anti-aliasing. Pure black/white
+ * text makes the strokes fat and ragged at reading sizes and was reported as blurry.
+ * Blurry text on full-refresh pages was a waveform issue (no hold frames), fixed in the EPD
+ * waveform table, not a rendering issue. */
+static bool s_reader_body_aa = true;
+static uint8_t s_reader_gray[4][256];
+
+void ttf_set_reader_body_aa(bool enabled) { s_reader_body_aa = enabled; }
+
+static void reader_gray_rebuild(void) {
+    // Distribute rounding across a 2x2 cell, preserving solid ink and paper.
+    static const uint8_t thresholds[4] = {31, 159, 223, 95};
+    for (unsigned i = 0; i < 4; ++i)
+        for (unsigned alpha = 0; alpha < 256; ++alpha) {
+            unsigned lv = 15 - (s_cover[alpha] * 15u + thresholds[i]) / 255u;
+            /* Levels 1..4 (the darkest grays) develop too light on this panel: an anti-aliased
+             * stroke edge that should be nearly black is drawn as pale gray, which thins the
+             * strokes. Anything that dark is drawn solid black instead. */
+            /* Snapping the darkest edge grays to black is disabled for now: it thickens the strokes. */
+            s_reader_gray[i][alpha] = (uint8_t)lv;
+        }
+}
+
+static inline uint8_t reader_gray_at(uint8_t alpha, int x, int y) {
+    return s_reader_gray[((y & 1) << 1) | (x & 1)][alpha];
+}
+
+// Clip and rotate a glyph once. Each logical column is a contiguous physical row.
+static void blit_reader_portrait(uint8_t *fb, int left, int top, const glyph_entry_t *glyph) {
+    /* 本机没有 epd_width()/epd_height()，帧缓冲尺寸用 EPD_WIDTH/EPD_HEIGHT。
+     * 竖屏旋转下：行号 = EPD_HEIGHT-1-x，步长 = EPD_WIDTH/2，与 blit_glyph_portrait 一致。 */
+    const int width = EPD_WIDTH, height = EPD_HEIGHT;
+    const int x0 = left < 0 ? 0 : left;
+    const int x1 = left + glyph->width < height ? left + glyph->width : height;
+    const int y0 = top < 0 ? 0 : top;
+    const int y1 = top + glyph->height < width ? top + glyph->height : width;
+    if (x0 >= x1 || y0 >= y1) return;
+    const int stride = width / 2;
+    for (int x = x0; x < x1; ++x) {
+        uint8_t *row = fb + (size_t)(height - 1 - x) * stride;
+        int source = (y0 - top) * glyph->width + x - left;
+        for (int y = y0; y < y1; ++y, source += glyph->width) {
+            uint8_t gray = reader_gray_at(glyph->bitmap[source], x, y);
+            if (gray == 15) continue;
+            uint8_t *pixel = row + y / 2;
+            if (y & 1) *pixel = (*pixel & 0x0f) | (gray << 4);
+            else *pixel = (*pixel & 0xf0) | gray;
+        }
+    }
+}
+#endif
+
 /* ---- 绘制 / Draw ---- */
-static void ttf_cover_lut_init(void) {
-    static bool ready;
-    if (ready) return;
+static void ttf_cover_lut_rebuild(void) {
     for (int i = 0; i < 256; i++) {
         float t = (float)i / 255.f;
-        int v = (int)(255.f * powf(t, TTF_COVER_GAMMA) + 0.5f);
+        int v = (int)(255.f * powf(t, s_cover_gamma) + 0.5f);
         if (v < 0) v = 0;
         if (v > 255) v = 255;
         s_cover[i] = (uint8_t)v;
     }
-    ready = true;
+#if 1   /* 原来限定 METALIO47+ESP_PLATFORM，本机启用正文灰阶抗锯齿 */
+    reader_gray_rebuild();
+#endif
+    s_cover_ready = true;
+}
+
+static void ttf_cover_lut_init(void) {
+    if (s_cover_ready) return;
+    ttf_cover_lut_rebuild();
+}
+
+static inline uint8_t mix_ink_aa(uint8_t alpha, uint8_t fg, uint8_t bg, bool antialias) {
+    /* 纯黑白：按抬升后的覆盖率取阈值。直接用原始 alpha 会比灰阶模式细一圈
+     * （这块屏上线性中间灰偏亮，灰阶模式靠 gamma 补回来），黑白模式也要补。 */
+    /* fg==0/bg==15: reader body AA off -> pure black/white, same gate as the fast page-turn quantizer. */
+    if (!antialias || (fg == 0 && bg == 15 && !s_reader_body_aa))
+        return s_cover[alpha] >= s_bw_threshold ? fg : bg;
+    return (uint8_t)(bg + s_cover[alpha] * ((int)fg - (int)bg) / 255);
 }
 
 static uint8_t mix_ink(uint8_t alpha, uint8_t fg, uint8_t bg) {
-    if (!s_antialias) return alpha >= 128 ? fg : bg;
-    return (uint8_t)(bg + s_cover[alpha] * ((int)fg - (int)bg) / 255);
+    return mix_ink_aa(alpha, fg, bg, s_antialias);
+}
+
+/*
+ * 竖屏旋转下 UI 的一列 x 在帧缓冲里是一段连续字节（行 = EPD_HEIGHT-1-x，
+ * 列 = UI 的 y）。字形按列整字节写入，取代逐像素的旋转分支 + 边界检查 +
+ * 读改写：一屏正文约 130 万次 epd_draw_pixel 调用，每次都是一次函数调用。
+ * 相邻两行都落墨时整字节直写，再省一半读改写。
+ */
+static void blit_glyph_portrait(uint8_t* framebuffer, int x0, int y0,
+                                const glyph_entry_t* glyph, uint8_t fg, uint8_t bg,
+                                bool antialias) {
+    const uint8_t* bitmap = glyph->bitmap;
+    const int width = glyph->width, height = glyph->height;
+    const int stride = EPD_WIDTH / 2;
+    for (int gx = 0; gx < width; gx++) {
+        const int ux = x0 + gx;
+        if (ux < 0 || ux >= EPD_HEIGHT) continue;
+        uint8_t* row = framebuffer + (size_t)(EPD_HEIGHT - 1 - ux) * stride;
+        int gy = 0, uy = y0;
+        if (uy < 0) { gy = -uy; uy = 0; }
+        for (; gy < height && uy < EPD_WIDTH; gy++, uy++) {
+            const uint8_t alpha = bitmap[gy * width + gx];
+            if (alpha == 0) continue;
+            const uint8_t ink = mix_ink_aa(alpha, fg, bg, antialias);
+            /* 字节对齐且下一行也落墨：整字节直写，跳过读改写。 */
+            if (!(uy & 1) && uy + 1 < EPD_WIDTH && gy + 1 < height) {
+                const uint8_t next_alpha = bitmap[(gy + 1) * width + gx];
+                if (next_alpha) {
+                    row[uy >> 1] = (uint8_t)(ink | (mix_ink_aa(next_alpha, fg, bg, antialias) << 4));
+                    gy++; uy++;
+                    continue;
+                }
+            }
+            uint8_t* p = &row[uy >> 1];
+            *p = (uy & 1) ? (uint8_t)((*p & 0x0F) | (ink << 4)) : (uint8_t)((*p & 0xF0) | ink);
+        }
+    }
+}
+
+// 正立落字形：pen_x 是字身框左边缘，baseline 是框内基线。
+// Blit an upright glyph: pen_x is the em box's left edge and baseline its baseline inside it.
+static void blit_upright(uint8_t* framebuffer, int pen_x, int baseline,
+                         const glyph_entry_t* glyph, uint8_t fg, uint8_t bg, bool antialias) {
+    if (glyph->bitmap == NULL) return;
+#if 1   /* 原来限定 METALIO47+ESP_PLATFORM，本机启用正文灰阶抗锯齿 */
+    const bool reader_gray = s_reader_body_aa && antialias && fg == 0 && bg == 15;
+    if (reader_gray && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT) {
+        blit_reader_portrait(framebuffer, pen_x + glyph->left, baseline - glyph->top, glyph);
+        return;
+    }
+#endif
+    if (epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT) {
+        blit_glyph_portrait(framebuffer, pen_x + glyph->left, baseline - glyph->top, glyph,
+                            fg, bg, antialias);
+        return;
+    }
+    for (int gy = 0; gy < glyph->height; gy++) {
+        int yy = baseline - glyph->top + gy;
+        for (int gx = 0; gx < glyph->width; gx++) {
+            uint8_t alpha = glyph->bitmap[gy * glyph->width + gx];
+            if (alpha == 0) continue;
+#if 1   /* 原来限定 METALIO47+ESP_PLATFORM，本机启用正文灰阶抗锯齿 */
+            if (reader_gray) {
+                int xx = pen_x + glyph->left + gx;
+                uint8_t gray = reader_gray_at(alpha, xx, yy);
+                if (gray != 15) epd_draw_pixel(xx, yy, gray << 4, framebuffer);
+                continue;
+            }
+#endif
+            epd_draw_pixel(pen_x + glyph->left + gx, yy, mix_ink_aa(alpha, fg, bg, antialias) << 4, framebuffer);
+        }
+    }
 }
 
 void ttf_draw_text(
@@ -2626,21 +3350,12 @@ void ttf_draw_text_px(
         const glyph_entry_t* glyph = get_glyph(cp, pixel_height);
         if (glyph == NULL) continue;
 
-        if (glyph->bitmap != NULL) {
-            for (int gy = 0; gy < glyph->height; gy++) {
-                int yy = y - glyph->top + gy;
-                for (int gx = 0; gx < glyph->width; gx++) {
-                    uint8_t alpha = glyph->bitmap[gy * glyph->width + gx];
-                    if (alpha == 0) continue;
-                    epd_draw_pixel(
-                        cursor_x + glyph->left + gx, yy, mix_ink(alpha, fg, bg) << 4, framebuffer
-                    );
-                }
-            }
-        }
+        blit_upright(framebuffer, cursor_x, y, glyph, fg, bg, s_antialias);
         cursor_x += glyph->advance_x;
     }
 }
+
+#include "ttf_font_status.inc"
 
 bool ttf_text_mask_px(uint8_t *mask, unsigned width, unsigned height, int x,
                       int baseline, int pixel_height, const char *text) {
@@ -2688,17 +3403,7 @@ void ttf_draw_text_px_spaced(
         uint32_t cp = decode_utf8(&cursor);
         const glyph_entry_t* glyph = get_glyph(cp, pixel_height);
         if (glyph == NULL) continue;
-        if (glyph->bitmap != NULL) {
-            for (int gy = 0; gy < glyph->height; gy++) {
-                int yy = y - glyph->top + gy;
-                for (int gx = 0; gx < glyph->width; gx++) {
-                    uint8_t alpha = glyph->bitmap[gy * glyph->width + gx];
-                    if (alpha == 0) continue;
-                    epd_draw_pixel(cursor_x + glyph->left + gx, yy,
-                                   mix_ink(alpha, fg, bg) << 4, framebuffer);
-                }
-            }
-        }
+        blit_upright(framebuffer, cursor_x, y, glyph, fg, bg, s_antialias);
         cursor_x += glyph->advance_x;
         if (*cursor) cursor_x += tracking_px;
     }
@@ -2823,21 +3528,6 @@ static const glyph_entry_t* vertical_glyph_for(uint32_t cp, int pixel_height, ui
     return glyph;
 }
 
-// 正立落字形：pen_x 是字身框左边缘，baseline 是框内基线。
-// Blit an upright glyph: pen_x is the em box's left edge and baseline its baseline inside it.
-static void blit_upright(uint8_t* framebuffer, int pen_x, int baseline,
-                         const glyph_entry_t* glyph, uint8_t fg, uint8_t bg) {
-    if (glyph->bitmap == NULL) return;
-    for (int gy = 0; gy < glyph->height; gy++) {
-        int yy = baseline - glyph->top + gy;
-        for (int gx = 0; gx < glyph->width; gx++) {
-            uint8_t alpha = glyph->bitmap[gy * glyph->width + gx];
-            if (alpha == 0) continue;
-            epd_draw_pixel(pen_x + glyph->left + gx, yy, mix_ink(alpha, fg, bg) << 4, framebuffer);
-        }
-    }
-}
-
 // 旋转落字形：先在字身框里按横排基线落位，再把整个方框顺时针转 90°：(u, v) -> (px-1-v, u)。
 // 字的顶端因此朝右，和 OpenType 竖排对拉丁文的默认旋转一致。
 // Blit a rotated glyph: lay it on the horizontal baseline inside the em box, then turn the box
@@ -2855,7 +3545,15 @@ static void blit_rotated(uint8_t* framebuffer, int x, int y, int cell, int pixel
             if (alpha == 0) continue;
             int u = glyph->left + gx;
             if (u < 0 || u >= pixel_height) continue;
-            epd_draw_pixel(x + rx, y + cell + u, mix_ink(alpha, fg, bg) << 4, framebuffer);
+            int xx = x + rx, yy = y + cell + u;
+#if 1   /* 原来限定 METALIO47+ESP_PLATFORM，本机启用正文灰阶抗锯齿 */
+            if (s_reader_body_aa && s_antialias && fg == 0 && bg == 15) {
+                uint8_t gray = reader_gray_at(alpha, xx, yy);
+                if (gray != 15) epd_draw_pixel(xx, yy, gray << 4, framebuffer);
+                continue;
+            }
+#endif
+            epd_draw_pixel(xx, yy, mix_ink(alpha, fg, bg) << 4, framebuffer);
         }
     }
 }
@@ -2954,7 +3652,7 @@ int ttf_draw_text_px_vertical(
                 int dx = 0, dy = 0;
                 if (vertical_corner_cp(cp)) { dx = cell_px / 2; dy = -cell_px / 2; }
                 else if (centered) dx = run_dx;
-                blit_upright(framebuffer, x + dx, y + cell + baseline + dy, glyph, fg, bg);
+                blit_upright(framebuffer, x + dx, y + cell + baseline + dy, glyph, fg, bg, s_antialias);
             }
         }
         cell += glyph->advance_x;
@@ -2992,12 +3690,21 @@ void ttf_draw_text_px_fitted(
     ttf_cover_lut_init();
     pixel_height = clamp_px(pixel_height);
     warm_runs(pixel_height, text);
-    int glyph_count = 0, cjk_gaps = 0;
+    int glyph_count = 0, cjk_gaps = 0, space_stretch = 0, space_shrink = 0;
+    bool cjk_text = false;
     const char* cursor = text;
     uint32_t previous = 0;
     while (*cursor) {
+        run_apply((size_t)(cursor - text));
         uint32_t cp = decode_utf8(&cursor);
+        if (cp >= 0x2e80 && cp <= 0xffef) cjk_text = true;
         if (glyph_count && (cjk_spacing_point(previous) || cjk_spacing_point(cp))) ++cjk_gaps;
+        if (cp == ' ' || cp == '\t') {
+            const glyph_entry_t *space = get_glyph(cp, pixel_height);
+            int advance = space ? space->advance_x : 0;
+            space_stretch += text_space_stretch(advance);
+            space_shrink += text_space_shrink(advance);
+        }
         previous = cp;
         ++glyph_count;
     }
@@ -3005,36 +3712,41 @@ void ttf_draw_text_px_fitted(
     int natural = measure_width(pixel_height, text) + tracking_px * gaps;
     int delta = target_width - natural;
     bool compress = delta < 0;
+    // 西文只调整空格；按真实空格宽度分配伸缩，字母和用户字距保持不变。
+    // For Western text, distribute glue by actual space advances without changing letters or user tracking.
+    bool word_justify = !cjk_text;
+    int budget = compress ? space_shrink : space_stretch;
     int adjustable = compress ? gaps : cjk_gaps;
-    if (adjustable < 2 || (compress && -delta > adjustable * 3) ||
-        (!compress && delta > adjustable * 12)) {
+    if ((word_justify && (budget <= 0 || (compress ? -delta > budget : delta > budget * 3))) ||
+        (!word_justify && (adjustable < 2 || (compress ? -delta > adjustable * 3 : delta > adjustable * 12)))) {
         ttf_draw_text_px_spaced(framebuffer, x, y, pixel_height, text, tracking_px, fg, bg);
         return;
     }
-    int quotient = delta / adjustable;
-    int remainder = delta % adjustable;
+    int quotient = word_justify ? 0 : delta / adjustable;
+    int remainder = word_justify ? 0 : delta % adjustable;
+    int64_t used_budget = 0;
+    int distributed = 0;
     int adjusted = 0, cursor_x = x;
     cursor = text;
     while (*cursor) {
         run_apply((size_t)(cursor - text));
         uint32_t cp = decode_utf8(&cursor);
         const glyph_entry_t* glyph = get_glyph(cp, pixel_height);
-        if (glyph && glyph->bitmap) {
-            for (int gy = 0; gy < glyph->height; ++gy) {
-                int yy = y - glyph->top + gy;
-                for (int gx = 0; gx < glyph->width; ++gx) {
-                    uint8_t alpha = glyph->bitmap[gy * glyph->width + gx];
-                    if (alpha) epd_draw_pixel(cursor_x + glyph->left + gx, yy,
-                                              mix_ink(alpha, fg, bg) << 4, framebuffer);
-                }
-            }
-        }
+        if (glyph) blit_upright(framebuffer, cursor_x, y, glyph, fg, bg, s_antialias);
         if (glyph) cursor_x += glyph->advance_x;
         if (*cursor) {
             const char* peek = cursor;
             uint32_t next = decode_utf8(&peek);
             cursor_x += tracking_px;
-            if (compress || cjk_spacing_point(cp) || cjk_spacing_point(next)) {
+            if (word_justify) {
+                if (cp == ' ' || cp == '\t') {
+                    int advance = glyph ? glyph->advance_x : 0;
+                    used_budget += compress ? text_space_shrink(advance) : text_space_stretch(advance);
+                    int total = (int)((int64_t)delta * used_budget / budget);
+                    cursor_x += total - distributed;
+                    distributed = total;
+                }
+            } else if (compress || cjk_spacing_point(cp) || cjk_spacing_point(next)) {
                 int step = quotient;
                 if (remainder > 0 && adjusted < remainder) ++step;
                 if (remainder < 0 && adjusted < -remainder) --step;
@@ -3081,3 +3793,48 @@ void ttf_draw_text_px_bw(
         cursor_x += glyph->advance_x;
     }
 }
+#if KIIKO_BOARD_METALIO47
+
+// 中文：浅睡恢复同一个槽和文件；不调用字体选择/设置保存，避免临时异常覆盖阅读字体。
+// English: Reopen the same face without font selection/settings writes, preserving reader intent.
+esp_err_t ttf_font_suspend_io(void) {
+    ttf_font_slots_init();
+    for (int i=0; i<TTF_FONT_SLOTS; ++i) {
+        ttf_slot_t *face = &s_slots[i];
+        if (face->f_fd < 0 || face->f_io_suspended) continue;
+        face->f_io_position = lseek(face->f_fd, 0, SEEK_CUR);
+        face->f_io_ready = face->f_ready;
+        if (face->f_io_position < 0 || fstat(face->f_fd, &face->f_io_stat)) return ESP_FAIL;
+        int result = close(face->f_fd);
+        face->f_fd = -1; face->f_io_suspended = true;
+        if (result) return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+esp_err_t ttf_font_resume_io(void) {
+    esp_err_t result = ESP_OK;
+    // 当前槽先占文件名额；闲置槽失败不能阻塞书架和当前字体恢复。
+    // Open the active slot first; an idle slot must not block current-face/media recovery.
+    for (int step=0; step<TTF_FONT_SLOTS; ++step) {
+        int i=(s_cur_index+step)%TTF_FONT_SLOTS;
+        ttf_slot_t *face = &s_slots[i];
+        if (!face->f_io_suspended) continue;
+        int fd = open(face->f_path, O_RDONLY);
+        struct stat now;
+        if (fd < 0 || fstat(fd, &now) || now.st_size != face->f_io_stat.st_size ||
+            now.st_mtime != face->f_io_stat.st_mtime || lseek(fd, face->f_io_position, SEEK_SET) < 0) {
+            if (fd >= 0) close(fd);
+            face->f_ready = false;
+            if (i == s_cur_index) result = ESP_FAIL;
+            continue;
+        }
+        face->f_fd = fd; face->f_io_suspended = false; face->f_ready = face->f_io_ready;
+    }
+    return result;
+}
+bool ttf_font_io_pending(void) {
+    for (int i=0; i<TTF_FONT_SLOTS; ++i) if (s_slots[i].f_io_suspended) return true;
+    return false;
+}
+#else
+#endif

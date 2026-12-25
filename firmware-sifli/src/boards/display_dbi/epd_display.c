@@ -50,8 +50,10 @@
 #include "board.h"
 #include "drv_lcd.h"
 #include "drv_epic.h"
+#include "ui/ui_power.h"
 #include "epd_pin_defs.h"
 #include "epd_configs.h"
+#include "epd_wipe.h"
 #include "epd_tps.h"
 #include "mem_section.h"
 
@@ -61,12 +63,22 @@
 #define LOG_TAG                "epd_display"
 #include "log.h"
 
+/* 蹇欑瓑瓒呮椂淇濇姢锛歀CDC 纭欢寮傚父鏃惰烦鍑烘寰幆骞舵姤鍛婁竴娆★紝閬垮厤鏁存満鍗℃銆?*/
+static void epd_busy_timeout_report(void)
+{
+    static int s_reported = 0;
+    if (!s_reported) { s_reported = 1; rt_kprintf("[epd] busy-wait timeout, LCDC may be stalled\n"); }
+}
+
 #define LCD_ID                  0x85
 
 
-#define DISPLAY_LINE_CLOCKS   (LCD_HOR_RES_MAX/4)     //每列刷新所需次数，362*4像素
+/* 面板源极共 1032 列（1024 可视 + 8 哑列）。原厂每行送 1032 个像素码 =
+ * 258 字节（4 像素/字节），LCDC 层宽也是 258。可视 1024 像素占前 256 字节，
+ * 末尾 8 个哑像素补 2 字节 0。 */
+#define DISPLAY_LINE_CLOCKS   ((LCD_HOR_RES_MAX + 8) / 4)   /* 258 字节/行 */
 #define DISPLAY_ROWS   LCD_VER_RES_MAX
-#define DISPLAY_LINE_CLOCKS_ALIGNED  ((DISPLAY_LINE_CLOCKS + 7) & ~0x07) // align to 8 bytes, because converted double 32bit data each time in funcion epic_buf_to_wave_form_buffer
+#define DISPLAY_LINE_CLOCKS_ALIGNED  ((DISPLAY_LINE_CLOCKS + 7) & ~0x07) // 264：兼容 32bit 双写
 
 
 static LCDC_InitTypeDef lcdc_int_cfg =
@@ -99,8 +111,31 @@ static inline int nib_has_gray(uint32_t x)
     uint32_t e = ((m >> 1) | (m >> 2) | (m >> 3)) & 0x07777777u;
     return ((x ^ e) & 0x07777777u) != 0;
 }
-extern void epd_wave_set_bw_only(int on);
 extern int epd_wave_first_frame;
+extern int epd_wave_last_frame;
+extern void epd_wave_set_transitions(const uint32_t *mask);
+
+/* 本轮出现的「旧灰度→新灰度」过渡（256 bit，bit = old*16+new），供波形层裁掉零驱动帧 */
+static uint32_t s_wave_trans[8];
+static uint32_t s_wave_trans_last_group;
+static int s_wave_trans_have_last;
+/* 把一组 4 像素（每字节 = 旧<<4 | 新）登记进过渡集合；与上一组完全相同时跳过 */
+static inline void wave_trans_add_group(uint32_t combined)
+{
+    if (s_wave_trans_have_last && combined == s_wave_trans_last_group) return;
+    s_wave_trans_have_last = 1;
+    s_wave_trans_last_group = combined;
+    for (int k = 0; k < 4; k++)
+    {
+        uint32_t idx = (combined >> (k * 8)) & 0xFFu;
+        s_wave_trans[idx >> 5] |= 1u << (idx & 31);
+    }
+}
+static inline void wave_trans_reset(void)
+{
+    memset(s_wave_trans, 0, sizeof(s_wave_trans));
+    s_wave_trans_have_last = 0;
+}
 
 static uint16_t epic_out_buffer_idx = 0;
 static uint16_t epic_out_buffer[2][LCD_HOR_RES_MAX];
@@ -109,6 +144,26 @@ static uint32_t lut_copy_ticks;
 static int g_part_disp_times = 40;      // 官方默认 FULL_REFRESH_PAGE_COUNT=40
 static int reflesh_times = 0;   // Total number of refreshes performed
 static int g_fast_mode;         /* 1: 极速黑白局刷（12 帧） */
+/* 错相揭示实验（msh turnbands）：1=关闭（原版单 LUT 全行扫描）。
+ * >1 时整屏分 bands 条带，相邻条带错开 stagger 帧启动，揭示从一侧渐进展开。
+ * 每像素仍跑完整波形，驱动总量与残影不变；总帧数增加 (bands-1)*stagger。 */
+static int g_turn_bands = 1;
+static int g_turn_stagger = 1;
+/* 水波纹全刷的条带数：越多波纹越细，但条带边界越多、边界残影越明显。运行期可调。 */
+static int g_ripple_bands = 32;   /* 32 narrow stripes sweeping from one side to the other */
+/* 水波纹拆成几步（1-32，默认 8）：步数越大每步越窄、波纹越细越慢。运行期可用 msh ripplewave 调。 */
+static int g_ripple_steps = 8;
+static int g_ripple_stagger = 1;   /* 相邻步错开帧数 */
+void epd_display_set_ripple_steps(int steps)
+{
+    if (steps < 1) steps = 1;
+    if (steps > 32) steps = 32;
+    g_ripple_steps = steps;
+}
+/* 水波纹全刷错相揭示开关（实验，msh ripplewipe / 设置开关）：0=关（整屏同闪，原版）。
+ * 1=周期性清屏白闪沿翻页方向分 8 带错相扫过（借鉴 kiikoread 水波纹）。每像素驱动不变。 */
+static int g_ripple_wipe;
+void epd_display_set_ripple_wipe(int on) { g_ripple_wipe = on ? 1 : 0; }
 extern int epd_panel_temperature;   /* 由 bc601_epd_power.c 在 FP9931 初始化时读取，默认 26℃ */
 /*
 Define a mixed grey framebuffer on PSRAM
@@ -141,9 +196,14 @@ void epd_display_request_full(void)
 
 /* 一次性 GL16 灰阶差分（不闪、清灰阶残影）：tab 切换等大面积内容变化用 */
 static int force_gl16_next;
+static int force_gl16_clean_next;
 void epd_display_request_gl16(void)
 {
     force_gl16_next = 1;
+}
+void epd_display_request_gl16_clean(void)
+{
+    force_gl16_clean_next = 1;
 }
 
 /* 覆盖层等交互界面请求下一次刷新走局刷（快，灰阶换速度） */
@@ -153,37 +213,255 @@ void epd_display_request_partial(void)
     force_partial_next = 1;
 }
 
+/* 阅读翻页整页全行刷新：不跳过“干净行”，让页边/空白行与正文行受同一波形，
+ * 消除长期局部刷新在文本左右边界累积的竖向侧痕。 */
+static int force_all_rows_next;
+void epd_display_request_all_rows(void)
+{
+    force_all_rows_next = 1;
+}
+
+/* Idle polish for pages with gray content: the diagonal of the differential table has no
+ * maintenance for gray pixels, so a dithered illustration fades between refreshes.
+ * Re-land every gray pixel as if it came from white (official white->gray sequence),
+ * leaving solid black text and solid white paper on their maintenance pulses only. */
+static int force_gray_reland_next;
+void epd_display_request_gray_reland(void)
+{
+    force_gray_reland_next = 1;
+}
+/* Same for solid black: re-drive text with the white->black sequence. Used after an
+ * erase-first full refresh (GC16 / white full), which leaves thin strokes smeared. */
+static int force_black_reland_next;
+void epd_display_request_reland_black(void)
+{
+    force_black_reland_next = 1;
+}
+
+/* 抗锯齿页面快速翻页：把新帧量化成纯黑白，走 10 帧 bwq 快表，
+ * 停顿后由界面再请求一次 GL16 把灰阶字缘补回来（先快后清晰）。 */
+static int force_fast_bw_next;
+void epd_display_request_fast_bw(void)
+{
+    force_fast_bw_next = 1;
+}
+
 /* 隐形全刷：刷新时把每个像素的“旧状态”伪造成目标的反色，再走官方局刷波形。
  * 官方表会把每个像素当作一次完整的黑<->白过渡来驱动，于是所有像素（包括没变化的）
  * 都被重新推到目标状态、残影被清除，但像素直接奔向目标，不会先整屏变黑。 */
 static int force_reinforce_next;
+/* 动效方向只在扫描缓冲已独占、提交目标帧之前写入。 */
+static int force_wipe_next;
+/* 白场全刷：整屏先推白再落位，白底/浅灰界面不黑闪。 */
+static int force_white_full_next;
+static volatile uint32_t g_wipe_completed;
+uint32_t epd_display_wipe_completed(void) { return g_wipe_completed; }
+/* 快照提交时刻（tick 即毫秒），用于统计“提交→扫描开始”的排队延迟 */
+static volatile uint32_t g_submit_tick;
+void epd_display_note_submit(void) { g_submit_tick = (uint32_t)rt_tick_get(); }
+static volatile int g_epd_scan_active;
+static volatile int g_epd_power_off_pending;
+int epd_display_scan_busy(void) { return g_epd_scan_active; }
+/* 上一帧是不是“清屏式”整屏刷新（GC16）。是的话，同一幅画面再刷一次不会有任何变化，
+ * 界面层用 epd_display_same_clean_frame() 把这种重复刷新省掉。 */
+static int g_last_scan_clean;
+int epd_display_same_clean_frame(const uint8_t *a, const uint8_t *b, uint32_t bytes)
+{
+    if (force_full_next || force_partial_next || force_gl16_next || force_gl16_clean_next ||
+        force_reinforce_next || force_fast_bw_next || force_wipe_next || force_white_full_next)
+        return 0;   /* 明确要求的刷新（清残影、补灰阶等）照常执行 */
+    if (g_epd_scan_active || !g_last_scan_clean) return 0;
+    return memcmp(a, b, bytes) == 0;
+}
+void epd_display_request_wipe(int direction) { force_wipe_next = direction; }
+void epd_display_cancel_wipe(void) { force_wipe_next = 0; }
 void epd_display_request_reinforce(void)
 {
     force_reinforce_next = 1;
 }
 
-/* 电源常驻标志：上电后置 1，下电清 0 */
+void epd_display_request_white_full(void)
+{
+    force_white_full_next = 1;
+}
+
+/* 「全局官方刷新」：打开后禁用自造快速表，界面与阅读一律走官方波形 */
+static int g_official_only;
+int epd_display_fast_bw_pending(void)
+{
+    return force_fast_bw_next != 0;
+}
+/* 极速模式下连续未清残影的刷新次数；超过上限由驱动兜底做一次隐形全刷 */
+static int g_fast_streak;
+#define FAST_CLEAN_LIMIT 32
+/* 上一帧按驱动记录的新像素里是否含灰阶（决定本帧能否走纯黑白快速表） */
+static int s_prev_frame_gray;
+
+extern void epd_wave_set_fast(int on);
+void epd_display_set_official_only(int on)
+{
+    g_official_only = on ? 1 : 0;
+    epd_wave_set_fast(g_fast_mode && !g_official_only);
+}
+int epd_display_fast_mode_active(void)
+{
+    return g_fast_mode && !g_official_only;
+}
+
+/* 电源轨状态：0=全断，1=VCOM+源栅轨全带电（扫描中），2=只留源栅轨、VCOM 已撤（刷新后的保持态）。
+ * 保持态绝对不能留着 VCOM：公共电极带偏置而像素电极悬空时，墨水微胶囊会被慢慢推离，
+ * 表现就是屏幕静置一分钟左右逐渐发灰。 */
+#define EPD_PWR_OFF     0
+#define EPD_PWR_FULL    1
+#define EPD_PWR_PARKED  2
 static int g_epd_power_on;
 static int g_epd_power_hold;          /* 1: 连续刷新之间不上下电 */
 static rt_tick_t g_epd_last_refresh;  /* 最近一次刷新结束时刻 */
 
-static void epd_power_force_down(void)
+/* 连续翻页窗口：距上次刷新结束不足 3 秒视为“还在连刷”，期间源栅轨保持带电，
+ * 下一次刷新只补 VCOM，省掉约 60ms 的上下电时序。
+ * 窗口故意收得很短：源栅轨带电时像素电极被驱动芯片钳住，公共电极却是悬空的，
+ * 静置几十秒画面就会慢慢漂灰（实测 60 秒窗口下任意静态页面都会发灰）。
+ * 想要更长的窗口可以 msh epdkeep <ms> 现场调，但必须真机确认不发灰。 */
+/* 0: cut the rails as soon as a refresh ends. While the source/gate rails stayed powered
+ * with the common electrode floating, freshly driven paper drifted grey within seconds. */
+#define EPD_POWER_KEEP_WINDOW_MS  0
+/* 保持态下热启动只补 VCOM：源栅轨一直在带电，省掉原来 50ms 的建立时间。
+ * FP9931 内部上电时序约 12ms，留 20ms 余量；运行期可用 msh epdkeep 调。 */
+#define EPD_VCOM_WARMUP_MS       20
+
+static int g_epd_keep_window_ms = EPD_POWER_KEEP_WINDOW_MS;
+static int g_epd_vcom_warmup_ms = EPD_VCOM_WARMUP_MS;
+
+/* 窗口到期断电看门狗：只有电源轨被“保持”时才需要它。线程平时阻塞在信号量上，
+ * 每次刷新结束发一次通知；窗口内没有新通知就断电，连续翻页时通知不断，它一直不动作。 */
+static struct rt_thread g_epd_pwr_thread;
+ALIGN(4) static rt_uint8_t g_epd_pwr_stack[1536];   /* 断电要走 AW9523B 的 I2C 写，留足栈 */
+static struct rt_semaphore g_epd_pwr_sem;
+static int g_epd_pwr_started;
+/* 电源轨时序互斥：上电与断电都先占住这个标志。扫描线程、看门狗线程和 UI 线程
+ * 可能同时到期，谁先占住谁先做，另一方等它做完再检查状态。 */
+static volatile int g_epd_power_busy;
+
+/* 现在该不该继续给电源轨带电：只在连续翻页窗口内。
+ * 实验开关“电源常驻”不再延长带电时间：实测静态画面在电源轨带电时几十秒内就会漂灰，
+ * 这个开关保留下来只是为了让设置项不失效，行为与关闭时一致。 */
+static int epd_power_keep_wanted(void)
+{
+    const rt_tick_t idle = rt_tick_get() - g_epd_last_refresh;
+    if (idle < rt_tick_from_millisecond(g_epd_keep_window_ms)) return 1;
+    return 0;
+}
+
+static void epd_power_claim(void)
+{
+    for (;;)
+    {
+        rt_uint32_t level = rt_hw_interrupt_disable();
+        if (!g_epd_power_busy)
+        {
+            g_epd_power_busy = 1;
+            rt_hw_interrupt_enable(level);
+            return;
+        }
+        rt_hw_interrupt_enable(level);
+        rt_thread_mdelay(1);   /* 另一条时序最长约 70ms，让出 CPU 等它做完 */
+    }
+}
+
+static void epd_power_release(void)
+{
+    rt_uint32_t level = rt_hw_interrupt_disable();
+    g_epd_power_busy = 0;
+    rt_hw_interrupt_enable(level);
+}
+
+/* 断电时序本体：调用方必须已经占住 g_epd_power_busy。 */
+static void epd_power_rails_off(void)
 {
     LCD_DRIVER_DELAY_MS(10);
     oedtps_vcom_disable();
     LCD_DRIVER_DELAY_MS(10);
     oedtps_source_gate_disable();
-    g_epd_power_on = 0;
+    g_epd_power_on = EPD_PWR_OFF;
+}
+
+/* 保持态：只撤 VCOM，源栅轨继续带电。调用方必须已经占住 g_epd_power_busy。
+ * 撤 VCOM 的这段时间不影响下一次翻页的响应（用户正在看刚刷出来的那一页）。 */
+static void epd_power_park_locked(void)
+{
+    oedtps_vcom_disable();
+    LCD_DRIVER_DELAY_MS(2);    /* 源栅轨不断，FP9931 自己在后台走完下电时序 */
+    g_epd_power_on = EPD_PWR_PARKED;
+}
+
+/* 任意线程上下文都能调用：自己占位、自己断电。 */
+static void epd_power_force_down(void)
+{
+    epd_power_claim();
+    epd_power_rails_off();
+    epd_power_release();
+}
+
+/* 静止超过窗口后由看门狗线程断电；扫描进行中一律让路。
+ * 必须先占位再看扫描状态：否则扫描刚置位、还没上电时会被这条时序抢断。 */
+static void epd_power_idle_cut(void)
+{
+    epd_power_claim();
+    if (!g_epd_scan_active && g_epd_power_on != EPD_PWR_OFF) epd_power_rails_off();
+    epd_power_release();
+}
+
+static void epd_power_idle_entry(void *arg)
+{
+    (void)arg;
+    while (1)
+    {
+        /* 等一次“刷新结束且电源轨被保持”的通知 */
+        if (rt_sem_take(&g_epd_pwr_sem, RT_WAITING_FOREVER) != RT_EOK) continue;
+        /* 窗口内每来一次刷新都会重新通知，于是重新等满一个窗口 */
+        while (rt_sem_take(&g_epd_pwr_sem, rt_tick_from_millisecond(g_epd_keep_window_ms)) != RT_EOK)
+        {
+            /* 无论实验开关是否开着，闲置到窗口就一定断电：电源轨带电留在屏幕上
+             * 会让静态画面漂灰，这个代价比省下的几十毫秒大得多。 */
+            if (epd_power_keep_wanted()) continue;
+            epd_power_idle_cut();
+            break;
+        }
+    }
+}
+
+/* 电源轨被保持后调用：确保看门狗线程在跑，并告诉它“刚刚刷新完”。 */
+static void epd_power_idle_arm(void)
+{
+    if (!g_epd_pwr_started)
+    {
+        if (rt_sem_init(&g_epd_pwr_sem, "epdpwr", 0, RT_IPC_FLAG_FIFO) != RT_EOK) return;
+        if (rt_thread_init(&g_epd_pwr_thread, "epdpwr", epd_power_idle_entry, RT_NULL,
+                           g_epd_pwr_stack, sizeof(g_epd_pwr_stack), 20, 10) != RT_EOK)
+        {
+            rt_sem_detach(&g_epd_pwr_sem);
+            return;
+        }
+        g_epd_pwr_started = 1;
+        rt_thread_startup(&g_epd_pwr_thread);
+    }
+    rt_sem_release(&g_epd_pwr_sem);
 }
 
 void epd_display_power_down(void)
 {
-    if (g_epd_power_on) epd_power_force_down();
+    /* 扫描中的 VCOM 不能被 UI 线程提前关闭；完成后 epd_power_down 自行下电。 */
+    rt_uint32_t level = rt_hw_interrupt_disable();
+    const int active = g_epd_scan_active;
+    if (active) g_epd_power_off_pending = 1;
+    rt_hw_interrupt_enable(level);
+    if (active) return;
+    if (g_epd_power_on != EPD_PWR_OFF) epd_power_force_down();
 }
 
-/* 电源常驻（可选）：连续刷新之间不再上下电，省 80ms/次。
- * 默认关闭：电源轨持续带电曾被观察到干扰触摸感应，开启后必须实测触摸。
- * 闲置超过 20s 仍会断电。 */
+/* 电源常驻（实验开关）：已降级为无效项。电源轨带电会让静态画面漂灰，
+ * 现在只有连续翻页窗口（默认 3 秒）内才保持，窗口一到由看门狗线程断电。 */
 void epd_display_set_power_hold(int on)
 {
     if (g_epd_power_hold == on) return;
@@ -194,23 +472,44 @@ int epd_display_get_power_hold(void) { return g_epd_power_hold; }
 
 static void epd_power_up(void)
 {
-    if (g_epd_power_hold && g_epd_power_on)
+    epd_power_claim();
+    if (g_epd_power_on == EPD_PWR_PARKED && epd_power_keep_wanted())
     {
-        if (rt_tick_get() - g_epd_last_refresh < rt_tick_from_millisecond(20000)) return;
-        epd_power_force_down();
+        /* 热启动：源栅轨一直在，只需补 VCOM。 */
+        oedtps_vcom_enable();
+        LCD_DRIVER_DELAY_MS(g_epd_vcom_warmup_ms);
+        g_epd_power_on = EPD_PWR_FULL;
+        epd_power_release();
+        return;
+    }
+    if (g_epd_power_on != EPD_PWR_OFF)
+    {
+        /* 完整带电态只剩“扫描刚结束、窗口内又来一次”这种极端情况，直接复用。 */
+        if (g_epd_power_on == EPD_PWR_FULL && epd_power_keep_wanted())
+        {
+            epd_power_release();
+            return;
+        }
+        epd_power_rails_off();
     }
     oedtps_source_gate_enable();
     LCD_DRIVER_DELAY_MS(50);
     oedtps_vcom_enable();
     LCD_DRIVER_DELAY_MS(10);
-    g_epd_power_on = 1;
+    g_epd_power_on = EPD_PWR_FULL;
+    epd_power_release();
 }
 
 static void epd_power_down(void)
 {
-    if (g_epd_power_hold && g_epd_power_on)
+    g_epd_last_refresh = rt_tick_get();
+    if (g_epd_power_on == EPD_PWR_FULL && epd_power_keep_wanted())
     {
-        g_epd_last_refresh = rt_tick_get();
+        /* 立刻撤 VCOM 停车，面板上不留直流偏置；源栅轨留给看门狗线程在窗口到期后断。 */
+        epd_power_claim();
+        epd_power_park_locked();
+        epd_power_release();
+        epd_power_idle_arm();
         return;
     }
     epd_power_force_down();
@@ -331,6 +630,19 @@ static void unlock_epic(void)
 
 
 /* 以下三个函数是每帧 × 758 行的热路径：放内部 RAM 执行，避免 Flash XIP 取指拖慢逐行推帧 */
+/* 等 EPIC 转换真正算完再取数据。
+ * 空白行之后的第一个有字行，转换是刚启动就被取走的，读到的是没算完的缓冲，
+ * 那一行就会花屏或错位（表现为正文第一行残影、字形偏移）。
+ * 带超时：EPIC 卡住时宁可丢一行，也不能让 lcd_task 永久忙等。 */
+static uint32_t s_epic_timeouts = 0;
+L1_RET_CODE_SECT(epd_codes, static void epic_wait_idle(void))
+{
+    for (uint32_t i = 0; i < 2000000u; ++i)
+        if (hwp_epic->STATUS == 0) return;
+    if (++s_epic_timeouts <= 3)
+        rt_kprintf("[epd] epic wait timeout\n");
+}
+
 L1_RET_CODE_SECT(epd_codes, static int prepare_epic_lut(uint8_t frame))
 {
     HAL_RCC_EnableModule(RCC_MOD_EPIC);
@@ -338,6 +650,8 @@ L1_RET_CODE_SECT(epd_codes, static int prepare_epic_lut(uint8_t frame))
     hwp_epic->L0_CFG &= ~(1 << EPIC_L0_CFG_ALPHA_BLEND_Pos);
 
     uint32_t start_tick = HAL_DBG_DWT_GetCycles();
+    /* 水波纹逐条带切换 LUT：换表前必须等 EPIC 上一行转换完成 */
+    epic_wait_idle();
     epd_wave_table_fill_lut((uint32_t *)drv_get_epic_handle()->LTab[0], frame);
     lut_copy_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
     return 0;
@@ -348,7 +662,7 @@ L1_RET_CODE_SECT(epd_codes, static uint16_t *mixed_gray_to_epic_out(unsigned cha
 {
     uint16_t *p_epic_out = &epic_out_buffer[epic_out_buffer_idx][0];
     RT_ASSERT(gray_buffer_size <= sizeof(epic_out_buffer[0]));
-    while (hwp_epic->STATUS != 0); //Wait for EPIC idle
+    epic_wait_idle();
     hwp_epic->AHB_MEM = (uint32_t)p_epic_out;
     hwp_epic->L0_SRC = (uint32_t)gray_buffer;
     hwp_epic->COMMAND = 1;
@@ -360,6 +674,7 @@ L1_RET_CODE_SECT(epd_codes, static uint16_t *mixed_gray_to_epic_out(unsigned cha
 static inline int epic_buf_to_wave_form_buffer(uint16_t *p_epic_out_buffer, uint32_t *wfm_buffer, uint32_t epic_out_buffer_len)
 {
     int index = 0;
+    epic_wait_idle();   /* 转换是异步的：取数据之前必须确认这一行已经算完 */
 
     for (int i = 0; i < epic_out_buffer_len; i += 32)
     {
@@ -494,6 +809,7 @@ L1_RET_CODE_SECT(epd_codes, static void CopyToMixedGrayBuffer(LCDC_HandleTypeDef
             uint32_t dst_v = (*p_dst & 0x0F0F0F0F) << 4;
             if (dst_v ^ (src_v << 4))
                 s_row_dirty[row] = 1;
+            wave_trans_add_group(dst_v | src_v);
             if (nib_has_gray(src_v)) s_frame_has_gray++;
             if (++k == groups_per_row) { k = 0; row++; }
 
@@ -558,28 +874,38 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
     else
     {
         epic_buf_to_wave_form_buffer((uint16_t *)epic_buf, (uint32_t *)p_lcdc_input, epic_buf_len);
+        /* 面板每行 1032 拍，我们只有 1024 个像素数据：末尾 8 拍原来固定填 0（不驱动），
+         * 结果屏幕上永远有一条 8 行宽的白道。改成镜像填充相邻像素，
+         * 白道变成顶部内容的镜像，整幅画面不再缺行。 */
+        if (epic_buf_len >= 8)
+        {
+            uint16_t tail[8];
+            for (uint32_t i = 0; i < 8; i++) tail[i] = epic_buf[epic_buf_len - 1 - i];
+            uint8_t tail_wfm[8];
+            memset(tail_wfm, 0, sizeof(tail_wfm));
+            epic_buf_to_wave_form_buffer(tail, (uint32_t *)tail_wfm, 8);
+            memcpy(&p_lcdc_input[DISPLAY_LINE_CLOCKS - 2], tail_wfm, 2);
+        }
+        else
+        {
+            p_lcdc_input[DISPLAY_LINE_CLOCKS - 2] = 0;
+            p_lcdc_input[DISPLAY_LINE_CLOCKS - 1] = 0;
+        }
     }
 
     if(0 != line_type)
     {
         //Wait previous LCDC done.
-        uint32_t start_tick = HAL_DBG_DWT_GetCycles();
-        while (hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) {;}
+        uint32_t start_tick = HAL_DBG_DWT_GetCycles(); uint32_t _g = 0;
+        while ((hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) && ++_g < 2000000u) {;} if (_g >= 2000000u) epd_busy_timeout_report();
         wait_lcd_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
 
-        /* 官方 = 1032 像素/行（1024 可视 + 8 哑列）。本驱动层宽 1024，
-         * 在 LE 前补 8 个 SDCLK，补足面板源驱动的 1032 位位移。 */
-        for (uint32_t i = 0; i < 8; i++)
-        {
-            hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk;
-            while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;}
-        }
-
+        /* 与原厂一致：每行 LCDC 送 1032 个像素码（258 字节），再加 LEL/pre 时钟。 */
         //LEL
         for(uint32_t i = 0; i < p_timing_config->LEL; i++)
         {
             hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk; //Send a SDCLK without change SPH.
-            { uint32_t _t = HAL_DBG_DWT_GetCycles(); while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;} single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
+            { uint32_t _t = HAL_DBG_DWT_GetCycles(); uint32_t _g = 0; while ((hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) && ++_g < 200000u) {;} if (_g >= 200000u) epd_busy_timeout_report(); single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
         }
 
 
@@ -609,7 +935,7 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
     for(uint32_t i = 0; i < p_timing_config->LSL; i++)
     {
         hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk; //Send a SDCLK without change SPH.
-        { uint32_t _t = HAL_DBG_DWT_GetCycles(); while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;} single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
+        { uint32_t _t = HAL_DBG_DWT_GetCycles(); uint32_t _g = 0; while ((hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) && ++_g < 200000u) {;} if (_g >= 200000u) epd_busy_timeout_report(); single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
     }
 
     EPD_LE_L_hs();
@@ -620,7 +946,7 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
     for(uint32_t i = 0; i < p_timing_config->LBL; i++)
     {
         hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk;//Send a SDCLK without change SPH.
-        { uint32_t _t = HAL_DBG_DWT_GetCycles(); while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;} single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
+        { uint32_t _t = HAL_DBG_DWT_GetCycles(); uint32_t _g = 0; while ((hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) && ++_g < 200000u) {;} if (_g >= 200000u) epd_busy_timeout_report(); single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
     }
 
     //The first line of LDL
@@ -630,7 +956,7 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
     }
     
     hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG; //Send a SDCLK with a negative SPH pulse.
-    { uint32_t _t = HAL_DBG_DWT_GetCycles(); while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;} single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
+    { uint32_t _t = HAL_DBG_DWT_GetCycles(); uint32_t _g = 0; while ((hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) && ++_g < 200000u) {;} if (_g >= 200000u) epd_busy_timeout_report(); single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
     if(0 == p_timing_config->SDMODE)
     {
         EPD_CPV_H_hs();
@@ -650,23 +976,16 @@ L1_RET_CODE_SECT(epd_codes, void epd_load_and_send_pic(LCDC_HandleTypeDef *hlcdc
     if(2 == line_type)
     {
         //Wait LCDC done.
-        uint32_t start_tick = HAL_DBG_DWT_GetCycles();
-        while (hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) {;}
+        uint32_t start_tick = HAL_DBG_DWT_GetCycles(); uint32_t _g = 0;
+        while ((hlcdc->Instance->STATUS & LCD_IF_STATUS_LCD_BUSY) && ++_g < 2000000u) {;} if (_g >= 2000000u) epd_busy_timeout_report();
         wait_lcd_ticks += HAL_GetElapsedTick(start_tick, HAL_DBG_DWT_GetCycles());
 
-        /* 官方 = 1032 像素/行（1024 可视 + 8 哑列）。本驱动层宽 1024，
-         * 在 LE 前补 8 个 SDCLK，补足面板源驱动的 1032 位位移。 */
-        for (uint32_t i = 0; i < 8; i++)
-        {
-            hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk;
-            while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;}
-        }
-
+        /* 与原厂一致：每行 LCDC 送 1032 个像素码（258 字节），再加 LEL/pre 时钟。 */
         //LEL
         for(uint32_t i = 0; i < p_timing_config->LEL; i++)
         {
             hlcdc->Instance->LCD_SINGLE = LCD_IF_LCD_SINGLE_WR_TRIG|LCD_IF_LCD_SINGLE_TYPE_Msk; //Send a SDCLK without change SPH.
-            { uint32_t _t = HAL_DBG_DWT_GetCycles(); while (hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) {;} single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
+            { uint32_t _t = HAL_DBG_DWT_GetCycles(); uint32_t _g = 0; while ((hlcdc->Instance->LCD_SINGLE & LCD_IF_LCD_SINGLE_LCD_BUSY) && ++_g < 200000u) {;} if (_g >= 200000u) epd_busy_timeout_report(); single_ticks += HAL_GetElapsedTick(_t, HAL_DBG_DWT_GetCycles()); }
         }
 
         EPD_CPV_L_hs();
@@ -695,7 +1014,7 @@ void set_part_disp_times(int val)
         g_fast_mode = 0;
         g_part_disp_times = val > 0 ? val : 1;
     }
-    epd_wave_set_fast(g_fast_mode);
+    epd_wave_set_fast(g_fast_mode && !g_official_only);
     reflesh_times = 0;   /* 下次刷新做一次 GC16 清屏，保证切换模式后画面干净 */
 }
 int get_part_disp_times(void) 
@@ -709,6 +1028,7 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     uint32_t line, line_bytes;
     //波形帧数量，用于局刷和全刷控制
     unsigned int frame_times = 0;
+    uint32_t frame_begin = 0, frame_end = 0;   /* 本轮实际推送的帧区间 [begin, end) */
     const EPD_TimingConfig *p_timing_config = epd_get_timing_config();
 
     //Initialize the pins output
@@ -723,8 +1043,11 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
 
 
     uint32_t start_tick = rt_tick_get();
-    /* 每刷上下电（避免电源轨持续带电干扰触摸感应）；延时在 lcd_task 后台，不阻塞主循环。
-     * epdhold 1 可改为电源常驻。 */
+    g_epd_scan_active = 1;
+    if (g_submit_tick) rt_kprintf("[scan] queue %u ms\n", (unsigned)(start_tick - g_submit_tick));
+    /* 电源轨自适应：连续翻页（距上次刷新不足 3 秒）保持带电，其余情况每刷上下电，
+     * 避免电源轨长期带电干扰触摸感应；延时在 lcd_task 后台，不阻塞主循环。
+     * epdhold 1 仍可强制电源常驻。 */
     epd_power_up();
     g_epd_last_refresh = rt_tick_get();
 
@@ -742,14 +1065,37 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     int want_full = force_full_next;
     int want_partial = force_partial_next;
     int want_gl16 = force_gl16_next;
+    int want_gl16_clean = force_gl16_clean_next;
     int want_reinforce = force_reinforce_next;
+    int want_wipe = force_wipe_next;
+    int want_fast_bw = force_fast_bw_next;
+    int want_white_full = force_white_full_next;
     int clean_now = 0;
     force_full_next = 0;
     force_partial_next = 0;
     force_gl16_next = 0;
+    force_gl16_clean_next = 0;
     force_reinforce_next = 0;
+    force_wipe_next = 0;
+    force_fast_bw_next = 0;
+    force_white_full_next = 0;
+    const int want_gray_reland = force_gray_reland_next;
+    force_gray_reland_next = 0;
+    const int want_black_reland = force_black_reland_next;
+    force_black_reland_next = 0;
+    /* 极速模式没有周期 GC16，残影清理全靠界面请求的隐形全刷；这里兜底：
+     * 连续 FAST_CLEAN_LIMIT 次刷新都没清过，就由驱动强制做一次（界面漏请求时也不会无限累积）。 */
+    if (g_fast_mode && !g_official_only && !want_full && !want_reinforce &&
+        ++g_fast_streak > FAST_CLEAN_LIMIT)
+    {
+        want_reinforce = 1;
+    }
+    if (want_full || want_reinforce || want_white_full) g_fast_streak = 0;
+    if (want_gl16_clean) want_gl16 = 1;
+    if (want_white_full) want_full = 1;   /* 白场全刷同样要整屏驱动每一行 */
+    if (want_full) rt_kprintf("[epd] forced %s refresh\n", want_white_full ? "white full" : "full");
     if (want_full ||
-        (!g_fast_mode && !want_partial && !want_gl16 && !want_reinforce &&
+        (!g_fast_mode && !want_partial && !want_gl16 && !want_reinforce && !want_fast_bw &&
          g_part_disp_times > 0 && (reflesh_times % g_part_disp_times) == 0))
     {
         clean_now = 1;
@@ -759,19 +1105,36 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     {
         mode = EPD_DRAW_MODE_PARTIAL;    /* 官方 GL16 灰阶差分 / 极速黑白 */
     }
-    rt_kprintf("EPD %s\n", clean_now ? "GC16 clean" :
-               (g_fast_mode ? "FAST bw" : (want_reinforce ? "REINFORCE" : "GL16 diff")));
-
-    /* 覆盖层等交互请求：即使当前是 GL16 模式，也临时切到 12 帧黑白局刷，保证响应速度 */
-    /* 界面的局刷请求不再改用 12 帧自造表（驱动不全、会留残影），走官方局刷表；
-     * 阅读页“极速黑白”仍由 g_fast_mode 选择自造表。 */
-    int tmp_fast = 0;
-
+    if (want_wipe && !clean_now &&
+        hlcdc->Layer[HAL_LCDC_LAYER_DEFAULT].data_format == LCDC_PIXEL_FORMAT_A4)
+    {
+        /* 水波纹清屏改为旧→新直接揭示：不先整屏推白，未到波前的条带继续显示旧页；
+         * 残影靠 GL16 目标白/黑的末端维护脉冲清理，所有行参与、随翻页方向错相。 */
+        mode = EPD_DRAW_MODE_PARTIAL;
+        want_reinforce = 0;
+        g_fast_streak = 0;
+    }
+    else
+        want_wipe = 0;
+    if (want_reinforce && !want_wipe)
+    {
+        /* 原“反色伪旧态 + 局刷表”的隐形全刷对灰阶像素会算错灰度，而且单向脉冲
+         * 反复累积会让白底发灰。改为真实 old→new 的 GC16 全刷：会闪一下，但
+         * 灰阶/残影都能清干净。 */
+        mode = EPD_DRAW_MODE_FULL;
+        clean_now = 1;
+        want_reinforce = 0;
+        g_fast_streak = 0;
+    }
+    /* Record the mode actually selected for this scan. clean_now was initialized to zero
+     * above, so storing it before waveform selection disabled identical-clean-frame
+     * suppression and allowed a second full refresh of the same page. */
+    g_last_scan_clean = clean_now;
+    /* 波形表在下面看过本帧内容之后再选：灰阶帧、GC16 都必须走官方表。 */
     extern int epd_wave_gl16_once;
-    epd_wave_gl16_once = want_gl16;
-    frame_times = epd_wave_table_get_frames(temperature, mode);
-    epd_wave_gl16_once = 0;
 
+    /* 省电模式：刷屏前确保处理器全速（逐行推帧要跟上面板时序） */
+    ui_power_activity();
     lock_epic();
 
     line_bytes = LCD_HOR_RES_MAX;
@@ -779,15 +1142,107 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     lut_copy_ticks = 0;
     dirty_rows_skipped = 0;
     single_ticks = 0;
-    /* 单遍刷新：真实 old->new 交给 GC16/GL16 波形处理（官方也是单遍 32 帧）。
-     * 周期清屏不再先做一次“new 清 0”的 clear_pass（旧实现等于 60 帧 + 两次整屏闪），
-     * 去残影交给 GC16 自身；需要不闪的彻底重驱时用隐形全刷（reinforce）。 */
-    for (int pass = 0; pass <= 0; pass++)
-    {
-        s_frame_has_gray = 0;
-        CopyToMixedGrayBuffer(hlcdc, RGBCode, Xpos0, Ypos0, Xpos1, Ypos1);
-        /* 零星灰阶像素（不到 1%，多为残留）按纯黑白处理：就近取黑/白，波形可跳过前面的空帧 */
-        if (s_frame_has_gray > 0 && s_frame_has_gray < (int)(LCD_HOR_RES_MAX * LCD_VER_RES_MAX / 100))
+    /* 常规刷新单遍；水波纹也是单遍扫描：整屏分成若干竖条带（物理行），
+     * 每条带按帧错开相位（右→左或左→右），在各自窗口内完整跑完 GL16 旧→新波形。
+     * 通过逐行选择 LUT 帧（local = global - stage*stagger）实现，未到的条带保持旧画面。 */
+    const int wipe_strips = 1;
+    const int wipe_stagger = 0;
+    uint32_t total_frames = 0;
+    if (want_wipe)
+        rt_kprintf("[wipe] start direct dir=%d bands=%d\n", want_wipe,
+                   (g_ripple_wipe || want_wipe == 2 || want_wipe == -2) ? g_ripple_bands : 1);
+    s_frame_has_gray = 0;
+        wave_trans_reset();
+        if (want_wipe)
+        {
+            /* 整屏每行都准备旧(高4位)→新(低4位)过渡；实际驱动由帧循环按条带相位决定。 */
+            memset(s_row_dirty, 1, sizeof(s_row_dirty));
+            for (uint32_t row = 0; row < LCD_VER_RES_MAX; ++row)
+            {
+                const uint8_t *src = RGBCode + row * (LCD_HOR_RES_MAX / 2);
+                uint8_t *dst = mixed_framebuffer + row * LCD_HOR_RES_MAX;
+                for (uint32_t x = 0; x < LCD_HOR_RES_MAX; x += 4)
+                {
+                    const uint8_t a = src[x / 2], b = src[x / 2 + 1];
+                    const uint32_t nv = ((uint32_t)(b >> 4) << 24) |
+                                        ((uint32_t)(b & 15) << 16) |
+                                        ((uint32_t)(a >> 4) << 8) | (a & 15);
+                    uint32_t *p = (uint32_t *)(dst + x);
+                    /* Natural transitions only. Re-landing every white pixel with the black->white
+                     * sequence over-drove paper that was already clean, and over-driven white
+                     * relaxed back to grey within seconds. Pixels that really change are landed
+                     * by their own transition and stay white. */
+                    const uint32_t mixed = epd_wipe_transition(*p, nv, 1);
+                    const uint32_t next = mixed & 0x0f0f0f0fu;
+                    if (nib_has_gray(next)) ++s_frame_has_gray;
+                    *p = mixed;
+                    wave_trans_add_group(mixed);
+                }
+            }
+        }
+        else
+            CopyToMixedGrayBuffer(hlcdc, RGBCode, Xpos0, Ypos0, Xpos1, Ypos1);
+        if ((want_gray_reland || want_black_reland) && !want_wipe)
+        {
+            uint32_t *p = (uint32_t *)mixed_framebuffer;
+            uint32_t n = (LCD_HOR_RES_MAX * LCD_VER_RES_MAX) / 4;
+            wave_trans_reset();
+            while (n--)
+            {
+                uint32_t v = *p, out = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    uint32_t byte = (v >> (k * 8)) & 0xFF;
+                    uint32_t nv = byte & 0x0F, ov = (byte >> 4) & 0x0F;
+                    if ((want_gray_reland && nv >= 1 && nv <= 14) || (want_black_reland && nv == 0))
+                        ov = 15;   /* pretend it starts from white: proper landing sequence */
+                    /* Paper (15) is deliberately left on its light diagonal maintenance. Driving all
+                     * white pixels with the one-directional black->white sequence on every idle
+                     * polish built up charge and made the page turn grey within seconds. */
+                    out |= (ov << 4 | nv) << (k * 8);
+                }
+                *p++ = out;
+                wave_trans_add_group(out);
+            }
+            memset(s_row_dirty, 1, sizeof(s_row_dirty));
+        }
+        /* 抗锯齿快翻：新帧量化成纯黑白（旧灰阶保留在高 4 位），重算过渡集合与脏行。
+         * 配合 bwq 表约 10 帧刷完，停顿后界面再走官方 GL16 把灰阶补回。 */
+        int fast_bwq = 0;
+        if (want_fast_bw && !want_gl16 && !want_full &&
+            !want_reinforce && !want_wipe && !clean_now)
+        {
+            const uint32_t total_groups = (LCD_HOR_RES_MAX * LCD_VER_RES_MAX) / 4;
+            const uint32_t groups_per_row = (total_groups) / LCD_VER_RES_MAX;
+            uint32_t *p = (uint32_t *)mixed_framebuffer;
+            uint32_t n = total_groups, k = 0, row = 0;
+            memset(s_row_dirty, 0, sizeof(s_row_dirty));
+            wave_trans_reset();
+            while (n--)
+            {
+                uint32_t v = *p;
+                uint32_t old_v = v & 0xF0F0F0F0u;
+                uint32_t nw_v = v & 0x0F0F0F0Fu;
+                uint32_t q = 0;
+                for (int c = 0; c < 4; c++)
+                {
+                    uint32_t g = (nw_v >> (c * 8)) & 0x0Fu;
+                    uint32_t qg = (g >= 8) ? 15u : 0u;
+                    q |= qg << (c * 8);
+                }
+                uint32_t out = old_v | q;
+                if ((old_v >> 4) != q) s_row_dirty[row] = 1;
+                wave_trans_add_group(out);
+                *p++ = out;
+                if (++k == groups_per_row) { k = 0; row++; }
+            }
+            s_frame_has_gray = 0;
+            fast_bwq = 1;
+        }
+        /* 零星灰阶通常是旧帧遗留，但不能丢掉调用方显式声明的灰阶内容。
+         * 计数按四像素组进行，因此阈值也需要除以 4。 */
+        else if (s_frame_has_gray > 0 && !want_gl16 && !want_full && !want_reinforce &&
+            s_frame_has_gray < (int)(LCD_HOR_RES_MAX * LCD_VER_RES_MAX / 100 / 4))
         {
             uint32_t *p = (uint32_t *)mixed_framebuffer;
             uint32_t n = (LCD_HOR_RES_MAX * LCD_VER_RES_MAX) / 4;
@@ -800,12 +1255,15 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
                     if (nib_has_gray(g)) g = (g >= 8) ? 15 : 0;
                     nv |= g << (k * 8);
                 }
+                /* 旧像素（高 4 位）保留原值：面板上的真实灰阶不会因为新帧是纯黑白就消失，
+                 * 波形必须按「旧灰阶→新黑白」完整驱动，否则残影清不掉。 */
                 *p = (*p & 0xF0F0F0F0u) | nv;
+                wave_trans_add_group(*p);
                 p++;
             }
             s_frame_has_gray = 0;
         }
-        if (want_reinforce)
+        if (want_reinforce && !want_wipe)
         {
             /* 隐形全刷要重新驱动每一个像素：不能因为某行内容没变化就跳过它 */
             memset(s_row_dirty, 1, sizeof(s_row_dirty));
@@ -817,19 +1275,87 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
                 uint32_t lo = *p & 0x0F0F0F0Fu;
                 *p++ = ((0x0F0F0F0Fu - lo) << 4) | lo;
             }
+            /* 旧状态被改写，过渡集合要按改写后的值重算 */
+            wave_trans_reset();
+            p = (uint32_t *)mixed_framebuffer;
+            n = (LCD_HOR_RES_MAX * LCD_VER_RES_MAX) / 4;
+            while (n--) wave_trans_add_group(*p++);
         }
-        /* 按本帧实际内容决定从第几帧开始送 */
-        epd_wave_set_bw_only(!s_frame_has_gray);
-        epd_wave_gl16_once = want_gl16;
+        /* 清屏类刷新必须驱动每一行。
+         * 驱动模型里“没变化”的行会被当成干净行跳过，可面板上早先留下的残影
+         * （顶部一条、中间透出来的灰字）就在这些行里，不驱动就永远清不掉。
+         * 顺带把界面请求的“整页全行刷新”接上：以前这个开关设了没人读。 */
+        if (mode == EPD_DRAW_MODE_FULL || clean_now || want_wipe || want_gl16_clean ||
+            force_all_rows_next)
+            memset(s_row_dirty, 1, sizeof(s_row_dirty));
+        force_all_rows_next = 0;
+        /* 按本帧实际出现的过渡裁掉首尾零驱动帧 */
+        epd_wave_set_transitions(s_wave_trans);
+        /* 快速表只服务「纯黑白 → 纯黑白」的帧：
+         *   - 本帧新像素无灰阶（零星灰阶已在上面就近压成黑白），且上一帧也无灰阶
+         *     （驱动记录的旧像素因此只有 0/15，过渡只有 15→0 与 0→15）；
+         *   - 清残影的隐形全刷、显式 GL16、GC16 一律走官方表——旧实现里极速模式的
+         *     隐形全刷也走 12 帧压缩表，净驱动只有官方的 4/7，残影清不干净。
+         * 其余情况退回官方 partial32（灰阶页、封面、抗锯齿界面）。 */
+        const int fast_ok = !want_wipe &&
+                            (fast_bwq ||
+                             (g_fast_mode && !g_official_only && !want_gl16 && !want_reinforce &&
+                              !clean_now && s_frame_has_gray == 0 && !s_prev_frame_gray));
+        extern int epd_wave_fast_bw_quant;
+        extern int epd_wave_wipe_direct;
+        extern int epd_wave_wipe_clean;
+        extern int epd_wave_gl16_clean;
+        extern int epd_wave_fast_once;
+        extern int epd_wave_full_white;
+        epd_wave_gl16_once = !fast_ok;
+        epd_wave_fast_bw_quant = fast_bwq;
+        epd_wave_wipe_direct = want_wipe ? 1 : 0;
+        epd_wave_wipe_clean = (want_wipe == 2 || want_wipe == -2) ? 1 : 0;
+        epd_wave_gl16_clean = want_gl16_clean ? 1 : 0;
+        epd_wave_fast_once = fast_ok ? 1 : 0;
+        epd_wave_full_white = want_white_full ? 1 : 0;
         frame_times = epd_wave_table_get_frames(temperature, mode);
+        epd_wave_fast_bw_quant = 0;
+        epd_wave_wipe_direct = 0;
+        epd_wave_wipe_clean = 0;
+        epd_wave_gl16_clean = 0;
+        epd_wave_fast_once = 0;
         epd_wave_gl16_once = 0;
+        epd_wave_full_white = 0;
+        rt_kprintf("EPD %s\n", want_white_full ? "WHITE full" : clean_now ? "GC16 clean" :
+                   (want_wipe ? "WIPE" :
+                    (want_reinforce ? "REINFORCE" :
+                     (fast_bwq ? "FAST bwq" : (fast_ok ? "FAST bw" :
+                      (want_gl16_clean ? "GL16 clean" : "GL16 diff"))))));
         /* EPIC 用 DMA 从物理内存读混合帧缓冲，CPU 刚写的数据还在 D-Cache 里，
          * 必须先写回，否则会读到上一帧/部分旧数据（残影、竖条纹、双页码）。 */
         mpu_dcache_clean(&mixed_framebuffer[0], sizeof(mixed_framebuffer));
         LOG_I("Convert layer data take=%d(ms)\r\n", rt_tick_get() - start_tick);
-        for (uint32_t frame = epd_wave_first_frame; frame < frame_times; frame++)
+        frame_begin = epd_wave_first_frame;
+        frame_end = epd_wave_last_frame < frame_times ? epd_wave_last_frame : frame_times;
+        total_frames = (uint32_t)(frame_end - frame_begin);
+        if (want_wipe && total_frames > 0)
         {
-        prepare_epic_lut(frame);
+            total_frames += (uint32_t)(wipe_strips - 1) * (uint32_t)wipe_stagger;
+            rt_kprintf("[wipe] range=%u..%u total=%u frames\n",
+                       (unsigned)frame_begin, (unsigned)frame_end, (unsigned)total_frames);
+        }
+        /* 错相揭示：普通局刷/快翻由 turnbands 控制；水波纹由 ripplewipe 控制并沿翻页方向。
+         * 清洁表的阅读翻页（|dir|=2）始终按竖条带错相揭示：整屏不再同时闪，而是像
+         * 水波纹一样沿翻页方向从一侧推到另一侧。全刷 GC16（clean_now）保持单带。 */
+        int wipe_ripple = want_wipe && (g_ripple_wipe || want_wipe == 2 || want_wipe == -2);
+        int use_stagger = (((g_turn_bands > 1 && g_turn_stagger > 0) || wipe_ripple) && !clean_now);
+        int bands = wipe_ripple ? g_ripple_bands : (use_stagger ? g_turn_bands : 1);
+        int stagger = wipe_ripple ? g_ripple_stagger : (use_stagger ? g_turn_stagger : 0);
+        int stagger_reverse = (want_wipe < 0) ? 1 : 0;
+        /* 水波纹按 g_ripple_steps 步扫过：每步包含 ceil(bands/steps) 条竖带共享一个相位。 */
+        int ripple_group = (g_ripple_steps > 0) ? ((bands + g_ripple_steps - 1) / g_ripple_steps) : bands;
+        if (ripple_group < 1) ripple_group = 1;
+        const int phases = wipe_ripple ? ((bands + ripple_group - 1) / ripple_group) : bands;
+        uint32_t scan_frames = total_frames + (uint32_t)(phases - 1) * (uint32_t)stagger;
+        for (uint32_t fstep = 0; fstep < scan_frames; fstep++)
+        {
+        const uint32_t frame = frame_begin + fstep;
 
 
         uint32_t fclk_half_period = 500 / p_timing_config->fclk_freq; //Half frame clock period in us
@@ -866,31 +1392,64 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
 
         if(0 == p_timing_config->SDMODE) EPD_OE_H_hs();
 
-        /* 零行缓冲：本帧波形对“未变化像素”输出 0（不驱动）时，没变化的栅极行直接送全零，
-         * 跳过 EPIC 换算与位拼。电气上与全扫逐位一致；GC16 等会驱动未变化像素的波形自动回退全扫。 */
-        int can_skip = 0;
+        if (!use_stagger)
         {
-            const uint32_t *lt = (const uint32_t *)drv_get_epic_handle()->LTab[0];
-            can_skip = 1;
-            for (int g = 0; g < 16; g++) { if (lt[g * 17] != 0) { can_skip = 0; break; } }
+            /* 原版路径：单 LUT 全行扫描 + 双行流水线。bands=1 时与改动前完全一致。 */
+            prepare_epic_lut((uint8_t)frame);
+            int can_skip = 0;
+            {
+                const uint32_t *lt = (const uint32_t *)drv_get_epic_handle()->LTab[0];
+                can_skip = 1;
+                for (int g = 0; g < 16; g++) { if (lt[g * 17] != 0) { can_skip = 0; break; } }
+            }
+            uint16_t *cur_line_epic_out = NULL;
+            uint16_t *next_line_epic_out = NULL;
+            for (line = 0; line < DISPLAY_ROWS; line++)
+            {
+                const int blank = (can_skip && !s_row_dirty[line]);
+                const int next_blank = line + 1 < DISPLAY_ROWS &&
+                    (can_skip && !s_row_dirty[line + 1]);
+                uint32_t line_type = (line == 0) ? 0 : (line == DISPLAY_ROWS - 1) ? 2 : 1;
+                cur_line_epic_out = next_line_epic_out;
+                next_line_epic_out = NULL;
+                if (!blank && cur_line_epic_out == NULL)
+                    cur_line_epic_out = mixed_gray_to_epic_out(&mixed_framebuffer[line * line_bytes], LCD_HOR_RES_MAX);
+                if (!blank && line < DISPLAY_ROWS - 1 && !next_blank)
+                    next_line_epic_out = mixed_gray_to_epic_out(&mixed_framebuffer[(line + 1) * line_bytes], LCD_HOR_RES_MAX);
+                if (blank) dirty_rows_skipped++;
+                epd_load_and_send_pic(hlcdc, line_type, cur_line_epic_out, LCD_HOR_RES_MAX, blank);
+            }
         }
-
-        uint16_t *cur_line_epic_out = NULL;
-        uint16_t *next_line_epic_out = NULL;
-        for (line = 0; line < DISPLAY_ROWS; line++)                 //共有DISPLAY_ROWS列数据
+        else
         {
-            const int blank = can_skip && !s_row_dirty[line];
-            uint32_t line_type = (line == 0) ? 0 : (line == DISPLAY_ROWS - 1) ? 2 : 1;   //首行/中间行/末行
-
-            cur_line_epic_out = next_line_epic_out;  //如果下一行已经转换过了，就复用它
-            next_line_epic_out = NULL; //复用后就清空下一行
-            if (!blank && cur_line_epic_out == NULL)
-                cur_line_epic_out = mixed_gray_to_epic_out(&mixed_framebuffer[line * line_bytes], LCD_HOR_RES_MAX);
-            if (!blank && line < DISPLAY_ROWS - 1 && !(can_skip && !s_row_dirty[line + 1]))
-                next_line_epic_out = mixed_gray_to_epic_out(&mixed_framebuffer[(line + 1) * line_bytes], LCD_HOR_RES_MAX);
-            if (blank) dirty_rows_skipped++;
-
-            epd_load_and_send_pic(hlcdc, line_type, cur_line_epic_out, LCD_HOR_RES_MAX, blank); //传完一列数据后传下一列，一列数据有
+            /* 错相路径：栅极时序与原版逐行一致，仅在条带边界换 LUT（局部帧=global-band*stagger）。
+             * 局部帧越界的条带送零（不驱动）。不做跨带预取，每行现算保证用对 LUT。 */
+            int last_band = -1;
+            int can_skip_band = 0;
+            for (line = 0; line < DISPLAY_ROWS; line++)
+            {
+                int band = (int)((uint32_t)line * (uint32_t)bands / DISPLAY_ROWS);
+                if (band >= bands) band = bands - 1;
+                int eband = stagger_reverse ? (bands - 1 - band) : band;
+                int step_idx = wipe_ripple ? eband / ripple_group : eband;
+                int local = (int)frame - step_idx * stagger;
+                int active = (local >= (int)frame_begin && local < (int)frame_end);
+                if (active && band != last_band)
+                {
+                    prepare_epic_lut((uint8_t)local);
+                    last_band = band;
+                    const uint32_t *lt = (const uint32_t *)drv_get_epic_handle()->LTab[0];
+                    can_skip_band = 1;
+                    for (int g = 0; g < 16; g++) { if (lt[g * 17] != 0) { can_skip_band = 0; break; } }
+                }
+                int blank = !active || (can_skip_band && !s_row_dirty[line]);
+                uint32_t line_type = (line == 0) ? 0 : (line == DISPLAY_ROWS - 1) ? 2 : 1;
+                uint16_t *buf = NULL;
+                if (!blank)
+                    buf = mixed_gray_to_epic_out(&mixed_framebuffer[line * line_bytes], LCD_HOR_RES_MAX);
+                if (blank) dirty_rows_skipped++;
+                epd_load_and_send_pic(hlcdc, line_type, buf, LCD_HOR_RES_MAX, blank);
+            }
         }
 
 
@@ -907,9 +1466,7 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
         }
 
     }
-    }
-    if (tmp_fast)
-        epd_wave_set_fast(0);
+    s_prev_frame_gray = (s_frame_has_gray > 0);
     unlock_epic();
     EPD_LE_L_hs();
     EPD_CLK_L_hs();
@@ -918,7 +1475,21 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     EPD_CPV_L_hs();
 
     epd_power_down();
-    LOG_I("Total %d frames (from %d), take time=%dms wait_lcd=%d(us), lut_copy=%d(us), blank_lines=%d, single=%d(us)\r\n", frame_times - epd_wave_first_frame, epd_wave_first_frame,
+    {
+        rt_uint32_t level = rt_hw_interrupt_disable();
+        int requested = g_epd_power_off_pending;
+        g_epd_power_off_pending = 0;
+        g_epd_scan_active = 0;
+        rt_hw_interrupt_enable(level);
+        if (requested && g_epd_power_on != EPD_PWR_OFF) epd_power_force_down();
+    }
+    if (want_wipe)
+    {
+        ++g_wipe_completed;
+        rt_kprintf("[wipe] complete dir=%d elapsed=%u ms count=%u\n", want_wipe,
+                   (unsigned)(rt_tick_get() - start_tick), (unsigned)g_wipe_completed);
+    }
+    LOG_I("Total %d frames (range %d..%d of %d, bands=%d stagger=%d), take time=%dms wait_lcd=%d(us), lut_copy=%d(us), blank_lines=%d, single=%d(us)\r\n", (int)scan_frames, frame_begin, frame_end, frame_times, bands, stagger,
           rt_tick_get() - start_tick, wait_lcd_ticks / 240,
           lut_copy_ticks / 240, (int)dirty_rows_skipped, (int)(single_ticks / 240));
 
@@ -944,6 +1515,112 @@ static int epdhold(int argc, char **argv)
     return 0;
 }
 MSH_CMD_EXPORT(epdhold, keep epd power rails on between refreshes: epdhold 0|1);
+
+/* msh: epdkeep [保持窗口ms] [VCOM热启动建立ms] —— 现场调电源轨保持参数，不用反复刷机。
+ * epdkeep 0   每次刷新后立刻全断（回到官方行为）
+ * epdkeep 60000 20  默认：源栅轨保持 60s，VCOM 扫描结束即撤 */
+static int epdkeep(int argc, char **argv)
+{
+    if (argc >= 2)
+    {
+        int ms = atoi(argv[1]);
+        if (ms < 0) ms = 0;
+        if (ms > 600000) ms = 600000;
+        g_epd_keep_window_ms = ms;
+    }
+    if (argc >= 3)
+    {
+        int ms = atoi(argv[2]);
+        if (ms < 5) ms = 5;
+        if (ms > 200) ms = 200;
+        g_epd_vcom_warmup_ms = ms;
+    }
+    rt_kprintf("[epdkeep] window=%dms vcom_warmup=%dms state=%d (0=off 1=full 2=parked)\n",
+               g_epd_keep_window_ms, g_epd_vcom_warmup_ms, g_epd_power_on);
+    {
+        int vcom = -1, sg = -1;
+        if (bc601_epd_rails_readback(&vcom, &sg) == 0)
+            rt_kprintf("[epdkeep] rails readback: VCOM(PMIC_EN)=%d  SOURCE_GATE(EN_ST)=%d\n", vcom, sg);
+        else
+            rt_kprintf("[epdkeep] rails readback unavailable\n");
+    }
+    return 0;
+}
+MSH_CMD_EXPORT(epdkeep, epdkeep [window_ms] [vcom_warmup_ms] - tune epd power rail keep window);
+
+/* msh: turnbands <带数> [错相帧] — 错相揭示实验。1=关闭（原版）；
+ * 例如 turnbands 4 1 把整屏分 4 带、相邻错 1 帧，揭示从顶到底渐进展开。
+ * 每像素驱动总量不变（残影不变），总帧数增加 (带数-1)*错相帧。仅普通局刷/快翻生效。 */
+static int turnbands_cmd(int argc, char **argv)
+{
+    if (argc >= 2)
+    {
+        int b = atoi(argv[1]);
+        if (b < 1) b = 1;
+        if (b > 16) b = 16;
+        g_turn_bands = b;
+        if (argc >= 3)
+        {
+            int s = atoi(argv[2]);
+            if (s < 0) s = 0;
+            if (s > 4) s = 4;
+            g_turn_stagger = s;
+        }
+    }
+    rt_kprintf("turnbands bands=%d stagger=%d (%s)\n", g_turn_bands, g_turn_stagger,
+               g_turn_bands > 1 ? "staggered reveal" : "single-band original");
+    return 0;
+}
+MSH_CMD_EXPORT(turnbands_cmd, turnbands bands [stagger] - staggered band reveal experiment);
+
+/* msh: ripplewipe <0|1> — 水波纹全刷错相揭示。1=周期清屏白闪沿翻页方向分 8 带扫过。 */
+static int ripplewipe_cmd(int argc, char **argv)
+{
+    if (argc >= 2)
+        epd_display_set_ripple_wipe(argv[1][0] == '1');
+    rt_kprintf("ripplewipe = %d (%s)\n", g_ripple_wipe,
+               g_ripple_wipe ? "directional staggered wipe" : "single-band flash");
+    return 0;
+}
+MSH_CMD_EXPORT(ripplewipe_cmd, ripplewipe 0|1 - directional staggered water-wipe full refresh);
+
+/* msh: rippleband <1..24> — 水波纹全刷的条带数。条带越少边界残影越少，但波纹越粗。 */
+static int rippleband_cmd(int argc, char **argv)
+{
+    if (argc >= 2)
+    {
+        int b = atoi(argv[1]);
+        if (b < 1) b = 1;
+        if (b > 64) b = 64;
+        g_ripple_bands = b;
+    }
+    rt_kprintf("rippleband = %d (1 = single band, no stripe seams)\n", g_ripple_bands);
+    return 0;
+}
+MSH_CMD_EXPORT(rippleband_cmd, rippleband 1..64 - band count of the water-wipe full refresh);
+MSH_CMD_EXPORT_ALIAS(rippleband_cmd, rippleband, band count of the water-wipe full refresh);
+
+/* msh: ripplewave <步数1..32> [错开帧数] — 水波纹拆成几步扫过。
+ * 默认 8 步（32 带每步 4 条）、相邻步错 1 帧：约 210ms 从一侧推到另一侧。 */
+static int ripplewave_cmd(int argc, char **argv)
+{
+    if (argc >= 2)
+        epd_display_set_ripple_steps(atoi(argv[1]));
+    if (argc >= 3)
+    {
+        int s = atoi(argv[2]);
+        if (s < 0) s = 0;
+        if (s > 8) s = 8;
+        g_ripple_stagger = s;
+    }
+    int g = (g_ripple_bands + g_ripple_steps - 1) / g_ripple_steps;
+    if (g < 1) g = 1;
+    rt_kprintf("ripplewave steps=%d stagger=%d (bands=%d group=%d phases=%d)\n",
+               g_ripple_steps, g_ripple_stagger, g_ripple_bands, g,
+               (g_ripple_bands + g - 1) / g);
+    return 0;
+}
+MSH_CMD_EXPORT(ripplewave_cmd, ripplewave steps(1..32) [stagger_frames] - ripple sweep granularity);
 
 
 static void LCD_SetColorMode(LCDC_HandleTypeDef *hlcdc, uint16_t color_mode)

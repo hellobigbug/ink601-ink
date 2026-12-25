@@ -2,8 +2,8 @@
 
 > 记录时间：2026-12-12
 > 基准：BC-601 官方固件 v2.4.1（ZH_CN）
-> 关键文件：`MAIN.SO` 543,180 B，MD5 `2ddf1cb206d17410afb9015c6352bbe9`；`epdui_engine.so` 119,824 B，MD5 `9c73f0d52d8feac23e6a7364c0740be4`
-> 工具与脚本：`tools/official_ui/`；EPD 专项对比：`tools/official_ui/EPD_official_vs_custom.md`
+
+> 说明：本文是早期对官方固件（BC-601 原厂版本）做过的研究与教训汇总；涉及的官方镜像、分析脚本不随仓库分发，仅记录结论。
 
 本文记录 2026-12-12 在真机上完成并验证的三项改造（设置单页、快捷面板、TF 自定义字体），以及官方刷新策略/波形 CSV 的逆向结论。所有偏移与字节都已在本机对清洁 dump 校验，并在设备上实测。
 
@@ -35,7 +35,7 @@ Payload 顺序：`kind u8, flag u8, name_idx u32(非对齐), d34e(top), data 列
 节点固定头 16 B：`type u8, A u32, B u8, s1 u32, s2 u32, has_extra u8, has_sub u8`，随后可选 `d196`/两个 `d168`、通用子表、gate、按 type 的 body。
 字符串引用全部是**表内字节偏移**。类型 41=容器/布局，42=列表，11=文本，12=图片，33=按钮，32/13/31 等见 `tools/official_ui/epui_format.md`。
 
-本机 `epui_tlv.py` 对 95 个官方清洁样本做 parse→serialize **逐字节一致**（含 toolbar v3、reader_settings v10）。
+对官方 95 个页面样本做解析→重新序列化逐字节一致（含 toolbar v3、reader_settings v10）。
 
 ### 1.2 页面发现与切换
 
@@ -113,36 +113,12 @@ Payload 顺序：`kind u8, flag u8, name_idx u32(非对齐), d34e(top), data 列
 - `lvsf_font_load_ex(path)` 可接受任意 `.ttf` 路径；`font_add_ex` 只登记路径与元数据，不整文件读入。
 - `reader_font_path_main @0x53058` 是一个**未被调用的死代码**文件浏览器：过滤 `.ttf`，选中回调 `@0x52f0a` 原本**只把路径写进内存 NVM 结构**，既加载也不落盘。
 
-### 3.2 MAIN.SO 五处补丁（28+28 字节）
+### 3.2 对 MAIN.SO 的补丁（概要）
 
-基准 `MAIN.SO` MD5 `2ddf1cb2…`（脚本带硬校验）：
-
-| # | 偏移 | 原字节 | 新字节 | 语义 |
-|---|---|---|---|---|
-| 1 | 0x2a162 | `02 20 e8 e7` | `28 f0 79 ff` | 第三个字体项 → `bl reader_font_path_main`（打开 TF 文件浏览器） |
-| 2 | 0x52fae | `48 b3` | `29 e0` | 强制文件浏览器走“默认目录”分支（不受当前字体路径影响） |
-| 3 | 0x6a511 | `/external_sd/font/\0`(19B) | `/sd0/fonts/\0` + 7×NUL | 浏览器默认目录改为卡上真实路径 `/sd0/fonts/` |
-| 4 | 0x6cd46 | u16 `20,24,36,48,60,0` | `24,28,37,45,54,0` | 外部字体注册字号与阅读设置页一致 |
-| 5 | 0x52f28 | 选中回调尾部 28B | 见下 | 选中后真正应用字体、持久化并刷新正文 |
-
-第 5 处替换后的指令序列（0x52f28..0x52f44，Thumb）：
-
-```
-mov r0, r4                                  ; 选中的路径
-bl  reader_font_apply_from_setting (PLT 0x1b1fc)
-movs r0, #1 ; movs r1, #0
-bl  reader_nvm_write (PLT 0x1c03c)          ; 持久化到 FlashDB
-bl  reader_sync_epic_letter_pool (PLT 0x1a5cc) ; 重建 EPD 字模池
-bl  reader_apply_settings_refresh (0x26ed8) ; 刷新当前 TXT/EPUB 正文
-nop ; b.n 0x52f44 ; nop
-; 0x52f44 原样：ldmia sp!,{r3,r4,r5,lr}; b.w gui_app_goback
-```
-
-依据：官方内置字体项在 `0x28c40` 中就是按
-`reader_font_apply_from_setting(path) → reader_warmup_nvm_content_font() → reader_nvm_write(1,0)`
-的顺序执行，随后通用尾部再调 `reader_sync_epic_letter_pool()` 并刷新正文。
-
-补丁脚本：`tools/official_ui/build_mainso_font.py`（含 MD5 与每处原字节硬断言、允许差异区校验）。
+原厂动态应用 `MAIN.SO` 里阅读设置只列了内置字体，第三项“用户字体”的文件浏览器入口是一段死代码。
+补丁共五处（约 56 字节）：把第三项指向文件浏览器函数、强制走默认目录分支、默认目录改为卡上
+`/sd0/fonts/`、外部字体注册字号与阅读设置一致、选中回调真正应用字体并持久化。具体偏移与
+原字节校验由内部脚本完成，脚本不随仓库分发；补丁方式仅作参考。
 
 ### 3.3 崩溃根因与修复（重要）
 
@@ -161,7 +137,7 @@ msh> cp /sd0/tiny55_orig.ttf /fonts/_tiny55_full.ttf     # 8,479,864 B
 - 主堆 `heap`：800,200 B；切换字体时 `avail` 仅 **130–160 KB**（峰值用到 750 KB）；另有 `ft_memheap` 1 MB、`psram_memheap` 2.67 MB。
 - 实测 `PingFang.ttf`（1.5 MB）切换成功并立即生效；更大的字体（3.6–31 MB）在运行时加载失败或极慢。
   内置 5–8 MB 字体是**开机时**加载的，此时堆空间充足，不能作为运行时可用的依据。
-- 方案：把常用字体**子集化**到 1–1.5 MB（常用 3500 汉字 + 拉丁/标点 + 当前书用字）。本机已装 fonttools，可用：
+- 方案：把常用字体**子集化**到 1–1.5 MB（常用 3500 汉字 + 拉丁/标点 + 当前书用字）。用 fonttools 的子集工具，例如：
   ```bash
   pyftsubset 字体.ttf --output-file=子集.ttf \
     --unicodes=U+0020-007E,U+3000-303F,U+FF00-FFEF,U+4E00-9FFF \
@@ -180,7 +156,7 @@ msh> cp /sd0/tiny55_orig.ttf /fonts/_tiny55_full.ttf     # 8,479,864 B
 
 ## 四、官方刷新策略与波形 CSV（与自研固件对比）
 
-完整报告见 `tools/official_ui/EPD_official_vs_custom.md`（425 行，含符号地址与源码行号）。要点：
+要点（2026-12-12 对比，此后自研固件刷新策略已有较大调整，见 `docs/13`）：
 
 ### 4.1 波形
 
@@ -206,79 +182,23 @@ msh> cp /sd0/tiny55_orig.ttf /fonts/_tiny55_full.ttf     # 8,479,864 B
 | 全刷周期 | `FULL_REFRESH_PAGE_COUNT=40` | 默认 10（界面选项 5/10/20/0） |
 | 局部相位 | 末尾 2 帧零驱动 settle | 相位后移 2 帧，末尾无 settle（源码自己记录了行末残影） |
 
-### 4.4 改造优先级（自研固件）
+### 4.4 改造优先级（当时对自研固件的结论）
 
-1. `firmware-sifli/src/boards/display_dbi/epd_configs_opm060d.c` 的 full/partial 表换成官方 CSV full + partial32（32 帧），`epd_wave_table_get_frames` 返回 32；
+1. full/partial 表换成官方 CSV full + partial32（32 帧）；
 2. 删除全刷 `clear_pass` 双 pass，改单遍真实 old→new，帧数 60→32；
-3. 全刷周期默认 10→40；partial 表前移 2 帧恢复末尾 settle（换 CSV partial32 可一并解决）。
+3. 全刷周期调大；partial 表前移 2 帧恢复末尾 settle。
 
+（以上为 2026-12-12 时的结论；后续自研固件的波形、清洁灰阶差分与水波纹翻页见 `docs/13`。）
 ---
 
 ## 五、部署与回滚（官方固件，msh over CH340）
 
 ### 5.1 通道与限制
 
-- 设备调试口是 CH340（COM8 @1,000,000）。`cat` 遇 NUL 停止（只能读文本）、`echo` 只能写文本、无 md5/sz/rz、无 USB MSD——
-  **PC→设备没有二进制通道**。
-- 二进制必须先由人把文件拷到 TF 卡 `/ui_build/`（设备 USB 数据口以 MSD 暴露 TF 卡，或读卡器），
-  再用 msh 从卡拷进内部 FS。
-- 设备进入 ROM 下载模式需要人按住电源键插线；软件无法自主进入。
+- 设备调试口只有文本通道（CH340 串口，msh 的 `cat`/`echo` 不支持二进制），二进制文件要先经 USB MSD
+  或读卡器拷到 TF 卡，再用 msh `cp` 拷进内部文件系统；msh `cp` 是异步的（543 KB 约 15 秒），
+  要轮询 `ls` 校验目标大小。
+- 长命令行会被 finsh 截断，部署脚本要分段发送。
+- 改动前把原文件备份到 TF 卡（如 `/sd0/bak_ui/`），出问题覆盖回去即回滚。
 
-### 5.2 一键部署脚本
 
-`tools/official_ui/deploy_msh.py`：
-
-```
-python deploy_msh.py backup     # 备份 settings/toolbar/main.so 到 /sd0/bak_ui
-python deploy_msh.py install    # 从 /sd0/ui_build 拷入，.new 中转 + 大小校验 + rm/mv + reboot
-python deploy_msh.py rollback   # 从 /sd0/bak_ui 恢复
-python deploy_msh.py verify     # 打印当前大小
-```
-
-注意：msh 的 `cp` 是异步的（543 KB 约 15 s），脚本会轮询 `ls` 校验目标大小；长命令行会被 finsh 截断，脚本都先 `cd` 再用相对路径。
-
-### 5.3 本次最终部署状态（2026-12-12）
-
-| 文件（内部路径） | 大小 | 作用 |
-|---|---|---|
-| `/dyn/.../epdui/zh_cn/settings.epui` | 9,749 | 设置单页 10 行 + 顶部“快捷面板”行 |
-| `/dyn/.../epdui/zh_cn/quick_panel.epui` | 4,337 | 快捷面板页 |
-| `/dyn/.../epdui/zh_cn/toolbar.epui` | 1,884 | 原厂（状态栏入口已验证不可用，已回退） |
-| `/dyn/dynamic_app/app/installer/main.so` | 543,180 | 字体补丁版，MD5 `7cf264e22cf1d93533afbb0966fafb57` |
-| `/fonts/_tiny55_full.ttf` | 8,479,864 | 已恢复 |
-
-备份在 TF 卡 `/sd0/bak_ui/`：原 settings 7,590、原 toolbar 1,884、原 main.so 543,180、原前光页 2,974。
-
----
-
-## 六、工具清单（`tools/official_ui/`）
-
-| 文件 | 用途 |
-|---|---|
-| `epui_tlv.py` | EPUI TLV 解析/序列化（`--verify-all`、`--dump`），95/95 官方页字节级往返 |
-| `epui_format.md` | 格式字段表、原语布局、type 分派、反汇编地址 |
-| `build_merged_settings.py` | settings + settings_page_2 合并 |
-| `build_settings_panel_row.py` | 在合并页顶部加“快捷面板”行 |
-| `build_quick_panel.py` | 以官方前光页为模板生成快捷面板 |
-| `build_toolbar.py` | 工具栏状态组加入口（**已验证该路径不可用**，保留作研究） |
-| `build_mainso_font.py` | MAIN.SO 字体 5 处补丁（硬校验） |
-| `deploy_msh.py` | msh 备份/安装/回滚/校验 |
-| `EPD_official_vs_custom.md` | 官方 vs 自研 EPD 刷新/波形完整对比 |
-| `RUNBOOK.md` | 上机验证与回滚清单 |
-
-> 脚本中的 `D:\code\...` 路径是本机分析目录（官方固件 dump、`_rev` 工作目录），
-> 使用时按实际路径修改脚本顶部常量。官方固件二进制（MAIN.SO/ER_IROM1.bin/页面资源）**不入库**。
-
----
-
-## 七、后续工作
-
-1. **冷暖混合**（硬件支持，固件限制）：
-   官方 `bl_apply @0x1011e3ac` 按 `front_light_mode` 单通道点亮
-   （mode=0：冷=level、暖=0；mode=1：冷=0、暖=level）；`backlight_set @0x1004e301` 只存一个 level。
-   改造方案：`bl_apply` 改为冷/暖两个电平分别调 `bl_hw_set_brightness(0,cold)/(1,warm)`；
-   `backlight_set` 的亮度写入改为写到“当前 mode 对应通道”的电平槽；面板的冷/暖按钮切换当前通道、−/+ 调各自电平。
-   需要刷 ER_IROM1（ROM 下载模式，人工按键配合），风险高于 MAIN.SO 补丁，需先做离线逐字节校验与回滚镜像。
-2. **状态栏手势**：需要改工具栏点击分发（引擎/MAIN.SO），目前入口在设置页首行。
-3. **大字体**：用 fonttools 子集化到 1–1.5 MB。
-4. **自研固件 EPD 改造**：按 `EPD_official_vs_custom.md` 的优先级 1→3 执行。

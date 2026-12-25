@@ -25,6 +25,8 @@ SDK 必须打上 `firmware-sifli/sdk-patches/bc601-sdk.patch`：
 
 ```bash
 git -C <SDK> apply <仓库>/firmware-sifli/sdk-patches/bc601-sdk.patch
+# 蓝牙子模块：把标准 SPP 服务名从 SPP_TEST 改成 INK601-File
+git -C <SDK>/middleware/bluetooth apply <仓库>/firmware-sifli/sdk-patches/bluetooth-spp-name.patch
 ```
 
 补丁内容：
@@ -35,7 +37,7 @@ git -C <SDK> apply <仓库>/firmware-sifli/sdk-patches/bc601-sdk.patch
 ## 刷写
 
 ```powershell
-.\firmware-sifli\flash.ps1 -Port COM8
+.\firmware-sifli\flash.ps1 -Port COMx
 ```
 
 脚本先通过串口发 `reboot` 抢占下载窗口，写入后回读三块镜像的头部做校验。
@@ -43,7 +45,7 @@ git -C <SDK> apply <仓库>/firmware-sifli/sdk-patches/bc601-sdk.patch
 手动：
 
 ```bash
-sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
+sftool -p COMx -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
   write_flash --no-compress --verify \
   release/ftab.bin@0x62000000 release/ftab.bin@0x62020000 \
   release/bootloader.bin@0x62060000 release/main.bin@0x620A0000
@@ -54,13 +56,17 @@ sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
 用 `firmware-sifli/restore-factory.ps1`：
 
 ```powershell
-.\firmware-sifli\restore-factory.ps1 -Port COM8 [-FactoryDir <原厂包目录>]
+.\firmware-sifli\restore-factory.ps1 -Port COMx [-FactoryDir <原厂包目录>]
 ```
+
+> 仓库自带 `official-firmware/images/`（九分区官方镜像）与 `official-firmware/restore/`（`restore_official.ps1`、`ImgDownUart.exe`、`ram_patch_52X_NAND.bin`、`sig_pub.der`、清单）。
+> 完整整包恢复（九分区全写、清空用户数据）：`.\official-firmware\restore\restore_official.ps1 -Port COMx`。
+> 也可用 `-FactoryDir` / 环境变量 `BC601_FACTORY_DIR` 指定别的官方包目录；`sftool` 通过 `-Sftool` 或环境变量 `SIFLI_SFTOOL` 指定。
 
 原厂包自带的 `downfile.ini` 是权威清单。注意 **应用有两个槽位**，必须都写：
 
 ```bash
-sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
+sftool -p COMx -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
   write_flash --no-compress --verify \
   ftab.bin@0x62000000 ftab_b.bin@0x62020000 bootloader.bin@0x62060000 \
   sys.bin@0x62080000 \
@@ -77,6 +83,19 @@ sftool -p COM8 -c SF32LB52 -m nand --connect-attempts 12 --before no_reset \
 同理，`sys.bin` 也必须一并刷回：我们的应用区从 `0x620A0000` 开始，切掉了
 原厂 `sys`（`0x62080000`，384KB）的后 2/3。
 
+
+> 调试、深度救砖与完整恢复官方整包的详细步骤见 `docs/14_调试_救砖与恢复官方.md`。
+
+## 界面与刷新
+
+阅读页与系统浮层为纯黑白全局主题：顶部浮动栏（返回 / 章节名 / 书签 · 目录，只在阅读设置打开时出现，
+正常阅读全屏）、书签面板（列表直接 跳转 / 删除）、阅读设置（底部 字体 / 排版 / 显示 / 翻页 四栏，
+点击展开）、下拉快捷（控制中心排布，含立即刷新 / 重启 / 关机 / 息屏）、目录；状态栏电池瘦身；
+首页为「数字先行」排布（三格数字块 + 继续阅读卡 + 无框最近在读列表）。
+翻页默认走清洁灰阶差分 + 水波纹式竖条带错相揭示，`/ui.cfg` 的 `ripple_steps`（1–32，默认 8）控制扫过步数；
+打开书籍首帧、换字体 / 改排版后的首帧做一次白场全刷。旧底部五按钮工具栏已移除。
+说明见 `docs/13_界面v2改版_20261225.md`。
+
 ## 调试
 
 串口 COM 口，1,000,000 波特率。启动时依次输出 `[SBL:...]`（bootloader 阶段）和 `[BOOT] ...`（应用启动阶段）。
@@ -90,7 +109,7 @@ msh 诊断命令：`uistate`、`fbhist`（帧缓冲灰阶分布）、`fbink <y0>
 #    有输出 → 固件在跑，别刷，直接查
 #    无输出 → 进第 2 步
 # 2) 再读回 64 字节，跟 release/ 比对
-sftool -p COM8 -c SF32LB52 -m nand --before no_reset --connect-attempts 6 `
+sftool -p COMx -c SF32LB52 -m nand --before no_reset --connect-attempts 6 `
   read_flash "$env:TEMP\probe.bin@0x62000000:00000040"
 # 3) 读得到 → 芯片活着，可以安全重刷
 #    读不到 → 才考虑硬件入口（CH340 的 DTR/RTS 是否接复位脚、板上有无 BOOT 焊盘）
@@ -108,19 +127,12 @@ sftool -p COM8 -c SF32LB52 -m nand --before no_reset --connect-attempts 6 `
 
 ## 已知限制
 
-- **2026-12-09 之后设备无响应**。这一轮的 UI 改动已编入 `main.bin`，刷写后
-  `write OK` 但回读校验没连上，串口零字节。分区表与 SBL 与上次可启动版本
-  **逐字节相同**，只有应用变了；`main.bin` 向量表正常。详见
-  `docs/10_固件移植排障记录.md` 第五节。**这版固件未在真机验证。**
-- **屏幕显示尚未验证**。启动链路（SBL → 分区表 → 应用）已在真机确认，
-  但屏幕信号引脚映射的修正（官方开发板默认值 + 14）还没上机验证。
-  时序参数已与原厂逐字段核对：12 项中 10 项相同，不同的 2 项在两边都没有读者。
-  当前最可疑的是**行长**：原厂按 1032 像素/行送数（1024 可视 + 8 哑列），
-  我们按 1024。详见 `docs/11_原厂时序与SDK差异.md` 第 6.5 节。
-- **应用区余量只剩约 700 KB**（5.31 MB / 6 MB）。超过 6 MB 会撞上
-  `dfu_flash_code`（`0x626A0000`），`flash.ps1` 会直接拒绝刷写。
-- 首次进入「书架」会同步扫描 TF 卡上的 EPUB，期间界面无响应，约 15–20 秒。
-- 启动日志里的 `[SBL:...]` / `[BOOT]` 是调试输出，功能稳定后应移除。
+- **真机验证**：当前界面与翻页刷新已在 OBOOK BC-601 实机验证通过（2026-12-25）；早期移植记录仍见
+  `docs/10_固件移植排障记录.md`（部分结论已随后续修复过期）。
+- **应用区余量有限**（约 6 MB 上限）：超过 6 MB 会撞上 `dfu_flash_code`（`0x626A0000`），
+  `flash.ps1` 会直接拒绝刷写；当前 `main.bin` 约 3.6 MB。
+- 首次进入「书架」会扫描 TF 卡上的 EPUB，书较多时会有短暂等待。
+- 启动日志里的 `[SBL:...]` / `[BOOT]` 是调试输出。
 
 ## 排障记录
 

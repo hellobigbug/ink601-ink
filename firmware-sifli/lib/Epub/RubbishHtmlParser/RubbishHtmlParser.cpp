@@ -9,6 +9,7 @@
 #endif
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <string>
 #include <list>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "Page.h"
 #include "RubbishHtmlParser.h"
 #include "../EpubList/Epub.h"
+#include "../../../src/epub_mem.h"
 #include "../../../src/reading_settings.h"
 
 static const char *TAG = "HTML";
@@ -28,13 +30,13 @@ static const char *TAG = "HTML";
 const char *HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};
 const int NUM_HEADER_TAGS = sizeof(HEADER_TAGS) / sizeof(HEADER_TAGS[0]);
 
-const char *BLOCK_TAGS[] = {"p", "li", "div", "br"};
+const char *BLOCK_TAGS[] = {"p", "li", "div", "br", "blockquote"};
 const int NUM_BLOCK_TAGS = sizeof(BLOCK_TAGS) / sizeof(BLOCK_TAGS[0]);
 
-const char *BOLD_TAGS[] = {"b"};
+const char *BOLD_TAGS[] = {"b", "strong"};
 const int NUM_BOLD_TAGS = sizeof(BOLD_TAGS) / sizeof(BOLD_TAGS[0]);
 
-const char *ITALIC_TAGS[] = {"i"};
+const char *ITALIC_TAGS[] = {"i", "em"};
 const int NUM_ITALIC_TAGS = sizeof(ITALIC_TAGS) / sizeof(ITALIC_TAGS[0]);
 
 const char *IMAGE_TAGS[] = {"img"};
@@ -55,8 +57,294 @@ bool matches(const char *tag_name, const char *possible_tags[], int possible_tag
   return false;
 }
 
-RubbishHtmlParser::RubbishHtmlParser(const char *html, int length, const std::string &base_path)
+/*==========================================================================
+ * 极简 CSS 解析
+ *========================================================================*/
+static void css_trim(std::string &s)
 {
+  size_t b = s.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos) { s.clear(); return; }
+  size_t e = s.find_last_not_of(" \t\r\n");
+  s = s.substr(b, e - b + 1);
+}
+
+static bool class_token_has(const char *cls, const char *tok)
+{
+  if (!cls || !tok || !*tok) return false;
+  size_t tl = strlen(tok);
+  const char *p = cls;
+  while (*p)
+  {
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    const char *s = p;
+    while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
+    if ((size_t)(p - s) == tl && strncmp(s, tok, tl) == 0) return true;
+  }
+  return false;
+}
+
+static bool css_selector_matches(const std::string &sel, const char *tag,
+                                 const char *cls, const char *id)
+{
+  if (sel.empty()) return false;
+  if (sel[0] == '#') return id && strcmp(sel.c_str() + 1, id) == 0;
+  if (sel[0] == '.') return class_token_has(cls, sel.c_str() + 1);
+  size_t dot = sel.find('.');
+  if (dot != std::string::npos)
+  {
+    if (strlen(tag) != dot || strncmp(sel.c_str(), tag, dot) != 0) return false;
+    return class_token_has(cls, sel.c_str() + dot + 1);
+  }
+  /* 不支持后代/子选择器 */
+  if (sel.find(' ') != std::string::npos || sel.find('>') != std::string::npos) return false;
+  return strcmp(tag, sel.c_str()) == 0;
+}
+
+static void css_parse_length(const std::string &value, int *px, int *em_x10)
+{
+  std::string v = value;
+  css_trim(v);
+  if (v.empty()) return;
+  char *endp = nullptr;
+  double num = strtod(v.c_str(), &endp);
+  if (endp == v.c_str()) return;
+  std::string unit(endp);
+  css_trim(unit);
+  if (unit == "em") { if (em_x10) *em_x10 = (int)(num * 10.0); }
+  else if (unit == "px" || unit.empty()) { if (px) *px = (int)num; }
+}
+
+/* 解析一段 "prop: value; prop: value" 声明，写入 props */
+static void css_parse_props(const char *s, const char *e, RubbishHtmlParser::CssProps &p)
+{
+  while (s < e)
+  {
+    while (s < e && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) s++;
+    const char *colon = s;
+    while (colon < e && *colon != ':' && *colon != ';' && *colon != '}') colon++;
+    if (colon >= e || *colon != ':') { s = colon + 1; continue; }
+    const char *pend = colon;
+    while (pend > s && (pend[-1] == ' ' || pend[-1] == '\t')) pend--;
+    std::string prop(s, pend - s);
+    for (auto &c : prop) c = (char)tolower((unsigned char)c);
+
+    const char *vstart = colon + 1;
+    const char *vend = vstart;
+    while (vend < e && *vend != ';' && *vend != '}') vend++;
+    std::string val(vstart, vend - vstart);
+    css_trim(val);
+
+    if (prop == "text-align")
+    {
+      if (val == "left") p.align = LEFT_ALIGN;
+      else if (val == "center") p.align = CENTER_ALIGN;
+      else if (val == "right") p.align = RIGHT_ALIGN;
+      else if (val == "justify") p.align = JUSTIFIED;
+    }
+    else if (prop == "text-indent")
+    {
+      css_parse_length(val, &p.indent_px, &p.indent_em_x10);
+    }
+    else if (prop == "margin-top" || prop == "margin-bottom")
+    {
+      int px = -1, em = -1;
+      css_parse_length(val, &px, &em);
+      int v = (px >= 0) ? px : ((em >= 0) ? em * 32 / 10 : -1);
+      if (v >= 0)
+      {
+        if (prop == "margin-top") p.margin_top = v;
+        else p.margin_bottom = v;
+      }
+    }
+    else if (prop == "font-weight")
+    {
+      if (val == "bold" || val == "700" || val == "800" || val == "900") p.bold = 1;
+      else if (val == "normal" || val == "400") p.bold = 0;
+    }
+    else if (prop == "font-style")
+    {
+      if (val == "italic" || val == "oblique") p.italic = 1;
+      else if (val == "normal") p.italic = 0;
+    }
+
+    if (vend < e && *vend == ';') s = vend + 1;
+    else s = vend;
+  }
+}
+
+static void css_merge(RubbishHtmlParser::CssProps &dst, const RubbishHtmlParser::CssProps &src)
+{
+  if (src.align >= 0) dst.align = src.align;
+  if (src.indent_px >= 0) dst.indent_px = src.indent_px;
+  if (src.indent_em_x10 >= 0) dst.indent_em_x10 = src.indent_em_x10;
+  if (src.margin_top >= 0) dst.margin_top = src.margin_top;
+  if (src.margin_bottom >= 0) dst.margin_bottom = src.margin_bottom;
+  if (src.bold >= 0) dst.bold = src.bold;
+  if (src.italic >= 0) dst.italic = src.italic;
+}
+
+void RubbishHtmlParser::parse_css_rules(const char *s, const char *e)
+{
+  /* 先去掉 C 风格注释，避免注释内容干扰规则解析 */
+  std::string cssbuf(s, e);
+  size_t cpos = 0;
+  while ((cpos = cssbuf.find("/*", cpos)) != std::string::npos)
+  {
+    size_t cend = cssbuf.find("*/", cpos + 2);
+    if (cend == std::string::npos) { cssbuf.erase(cpos); break; }
+    cssbuf.erase(cpos, cend + 2 - cpos);
+  }
+  const char *p = cssbuf.c_str();
+  const char *end = p + cssbuf.size();
+  while (p < end)
+  {
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+    if (p >= end) break;
+    if (*p == '}') { p++; continue; }
+    if (*p == '@')
+    {
+      const char *rb = strchr(p, '}');
+      p = rb ? rb + 1 : end;
+      continue;
+    }
+    const char *lb = p;
+    while (lb < end && *lb != '{' && *lb != '}') lb++;
+    if (lb >= end || *lb != '{') break;
+    const char *rb = lb + 1;
+    while (rb < end && *rb != '}') rb++;
+    if (rb > end) rb = end;
+
+    CssProps props;
+    css_parse_props(lb + 1, rb, props);
+
+    std::string sels(p, lb - p);
+    size_t pos = 0;
+    while (pos <= sels.size())
+    {
+      size_t comma = sels.find(',', pos);
+      std::string one = sels.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+      css_trim(one);
+      if (!one.empty() && one[0] != '@')
+      {
+        CssRule r;
+        r.sel = one;
+        r.props = props;
+        m_css_rules.push_back(r);
+      }
+      if (comma == std::string::npos) break;
+      pos = comma + 1;
+    }
+    p = (rb < end) ? rb + 1 : end;
+  }
+}
+
+void RubbishHtmlParser::parse_css(const char *html, int length)
+{
+  const char *end = html + length;
+  const char *p = html;
+  while ((p = strstr(p, "<style")) != nullptr && p < end)
+  {
+    const char *gt = strchr(p, '>');
+    if (!gt || gt >= end) break;
+    const char *close = strstr(gt + 1, "</style>");
+    if (!close || close > end) break;
+    parse_css_rules(gt + 1, close);
+    p = close + 8;
+  }
+  ulog_i(TAG, "css inline rules=%d", (int)m_css_rules.size());
+}
+
+void RubbishHtmlParser::apply_css(TextBlock *tb, const tinyxml2::XMLElement &element)
+{
+  if (!tb) return;
+  const char *tag = element.Name();
+  const char *cls = element.Attribute("class");
+  const char *id = element.Attribute("id");
+
+  CssProps acc;
+  for (auto &r : m_css_rules)
+    if (css_selector_matches(r.sel, tag, cls, id)) css_merge(acc, r.props);
+
+  const char *st = element.Attribute("style");
+  if (st) css_parse_props(st, st + strlen(st), acc);
+
+  if (acc.align >= 0) tb->set_style((BLOCK_STYLE)acc.align);
+  if (acc.indent_px >= 0 || acc.indent_em_x10 >= 0 || acc.margin_top >= 0 ||
+      acc.margin_bottom >= 0 || acc.bold == 1 || acc.italic == 1)
+  {
+    tb->set_css(acc.indent_px, acc.indent_em_x10,
+                acc.margin_top >= 0 ? acc.margin_top : 0,
+                acc.margin_bottom >= 0 ? acc.margin_bottom : 0,
+                acc.bold == 1, acc.italic == 1);
+  }
+}
+
+/* 把 base_path（以 / 结尾）与相对 href 合成 zip 内路径，处理 ./ 和 ../ */
+static std::string css_resolve_href(const std::string &base, const std::string &href)
+{
+  if (href.empty()) return href;
+  if (href[0] == '/') return href.substr(1);
+  std::string full = base + href;
+  std::vector<std::string> parts;
+  size_t i = 0;
+  while (i <= full.size())
+  {
+    size_t j = full.find('/', i);
+    std::string seg = full.substr(i, (j == std::string::npos) ? std::string::npos : (j - i));
+    if (!seg.empty() && seg != ".")
+    {
+      if (seg == "..") { if (!parts.empty()) parts.pop_back(); }
+      else parts.push_back(seg);
+    }
+    if (j == std::string::npos) break;
+    i = j + 1;
+  }
+  std::string r;
+  for (auto &p : parts) { if (!r.empty()) r += '/'; r += p; }
+  return r;
+}
+
+/* 加载 <link href="*.css"> 引用的外部样式表 */
+void RubbishHtmlParser::load_linked_css(const char *html, int length)
+{
+  if (!m_css_epub) return;
+  const char *end = html + length;
+  const char *p = html;
+  while ((p = strstr(p, "<link")) != nullptr && p < end)
+  {
+    const char *gt = strchr(p, '>');
+    if (!gt || gt >= end) break;
+    std::string tag(p, gt - p);
+    std::string href;
+    size_t h = tag.find("href");
+    if (h != std::string::npos)
+    {
+      size_t q1 = tag.find('"', h);
+      size_t q2 = (q1 == std::string::npos) ? std::string::npos : tag.find('"', q1 + 1);
+      if (q1 != std::string::npos && q2 != std::string::npos)
+        href = tag.substr(q1 + 1, q2 - q1 - 1);
+    }
+    if (href.size() > 4 && href.compare(href.size() - 4, 4, ".css") == 0)
+    {
+      std::string path = css_resolve_href(m_base_path, href);
+      size_t sz = 0;
+      uint8_t *css = m_css_epub->get_item_contents(path, &sz);
+      if (css && sz > 0)
+      {
+        ulog_i(TAG, "css load %s (%d bytes)", path.c_str(), (int)sz);
+        parse_css_rules((const char *)css, (const char *)css + sz);
+        epub_mem_free(css);
+        ulog_i(TAG, "css rules=%d", (int)m_css_rules.size());
+      }
+    }
+    p = gt + 1;
+  }
+}
+
+RubbishHtmlParser::RubbishHtmlParser(const char *html, int length, const std::string &base_path,
+                                     Epub *epub)
+{
+  m_css_epub = epub;
   m_base_path = base_path;
   m_layout_done = false;
   m_blocks_layout_done = false;
@@ -108,6 +396,11 @@ bool RubbishHtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const ti
       blocks.push_back(currentTextBlock);
     }
   }
+  else if (strcmp(tag_name, "br") == 0)
+  {
+    /* 记录换行：下一段文字另起一行（不再靠 span 分裂“碰巧”换行） */
+    m_pending_break = true;
+  }
   else if (matches(tag_name, SKIP_TAGS, NUM_SKIP_TAGS))
   {
     return false;
@@ -115,8 +408,10 @@ bool RubbishHtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const ti
   else if (matches(tag_name, HEADER_TAGS, NUM_HEADER_TAGS))
   {
     is_bold = true;
+    m_pending_break = false;
     currentTextBlock = new TextBlock(CENTER_ALIGN);
     blocks.push_back(currentTextBlock);
+    apply_css(currentTextBlock, element);
   }
   else if (matches(tag_name, BLOCK_TAGS, NUM_BLOCK_TAGS) && strcmp(tag_name, "br") != 0)
   {
@@ -129,8 +424,15 @@ bool RubbishHtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const ti
     {
         style = JUSTIFIED;
     }
+    m_pending_break = false;
     currentTextBlock = new TextBlock(style);
     blocks.push_back(currentTextBlock);
+    if (strcmp(tag_name, "blockquote") == 0)
+    {
+      /* 引用块：默认左右留 8px、缩进 2em（CSS 可覆盖） */
+      currentTextBlock->set_css(-1, 20, 8, 8, false, false);
+    }
+    apply_css(currentTextBlock, element);
   }
   else if (matches(tag_name, BOLD_TAGS, NUM_BOLD_TAGS))
   {
@@ -191,6 +493,8 @@ void RubbishHtmlParser::startNewTextBlock(BLOCK_STYLE style)
 void RubbishHtmlParser::parse(const char *html, int length)
 {
   startNewTextBlock(JUSTIFIED);
+  parse_css(html, length);
+  load_linked_css(html, length);
   tinyxml2::XMLDocument doc(false, tinyxml2::COLLAPSE_WHITESPACE);
   doc.Parse(html, length);
   doc.Accept(this);
@@ -199,7 +503,8 @@ void RubbishHtmlParser::parse(const char *html, int length)
 void RubbishHtmlParser::addText(const char *text, bool is_bold, bool is_italic)
 {
   std::string parsetxt = replace_html_entities((string)text);
-  currentTextBlock->add_span(parsetxt.c_str(), is_bold, is_italic);
+  currentTextBlock->add_span(parsetxt.c_str(), is_bold, is_italic, m_pending_break);
+  m_pending_break = false;
 }
 
 /*==========================================================================
@@ -209,7 +514,7 @@ void RubbishHtmlParser::layout_one_block(Block *block)
 {
     // 阶段 1：文字排版（不持锁，耗时操作）
     block->layout(m_layout_renderer, m_layout_epub);
-    rt_thread_delay(1);
+    rt_thread_yield();   /* 让出 CPU；不用 1ms 延时（一章几百个块会平白多几百 ms） */
 
     // 阶段 2：分页（持锁，快速操作）
     rt_mutex_take(m_pages_mutex, RT_WAITING_FOREVER);
@@ -217,6 +522,17 @@ void RubbishHtmlParser::layout_one_block(Block *block)
     if (block->getType() == BlockType::TEXT_BLOCK)
     {
         TextBlock *textBlock = (TextBlock *)block;
+        /* 空块（如仅用于包裹段落的 <div>、空 <p>）：不排版、不加段距、不加边距，
+         * 否则每个空块都会额外插入一段段距 */
+        if (textBlock->line_breaks.empty())
+        {
+            rt_mutex_release(m_pages_mutex);
+            return;
+        }
+        if (textBlock->margin_top() > 0)
+        {
+            m_layout_y += textBlock->margin_top();
+        }
         for (int i = 0; i < (int)textBlock->line_breaks.size(); i++)
         {
             // draw_text 实际渲染时 ypos = m_layout_y + line_height + margin_top
@@ -230,9 +546,10 @@ void RubbishHtmlParser::layout_one_block(Block *block)
             pages.back()->elements.push_back(new PageLine(textBlock, i, m_layout_y));
             m_layout_y += m_layout_line_height;
         }
-        /* 段距：在原有 0.8 行基础间距上加用户设定的百分比 */
+        /* 段距：完全由用户的“段间距”百分比控制（0% = 段间无额外空白） */
         m_layout_y += (int)(m_layout_line_height *
-                            (0.8f + reading_settings_get_para() / 100.0f));
+                            (reading_settings_get_para() / 100.0f));
+        m_layout_y += textBlock->margin_bottom();
     }
     else if (block->getType() == BlockType::IMAGE_BLOCK)
     {
@@ -286,25 +603,7 @@ bool RubbishHtmlParser::page_is_blank(int page_index)
             }
             PageLine *line = dynamic_cast<PageLine *>(elem);
             if (!line) continue;
-            if (line->line_break_index < 0 ||
-                line->line_break_index >= (int)line->block->line_breaks.size()) continue;
-            const line_desc_type &desc = line->block->line_breaks[line->line_break_index];
-            /* 按 Unicode 码点判断：普通空白、全角空格、不间断空格、零宽字符都算空白 */
-            for (const char *p = desc.words_start; p && p < desc.words_end && blank; )
-            {
-                uint32_t cp = *p++ & 0xFF;
-                int extra = 0;
-                if ((cp & 0xE0) == 0xC0) { extra = 1; cp &= 0x1F; }
-                else if ((cp & 0xF0) == 0xE0) { extra = 2; cp &= 0x0F; }
-                else if ((cp & 0xF8) == 0xF0) { extra = 3; cp &= 0x07; }
-                for (int k = 0; k < extra && p < desc.words_end; k++)
-                    cp = (cp << 6) | (*p++ & 0x3F);
-                bool ws = cp <= 0x20 || (cp >= 0x80 && cp <= 0xA0) || cp == 0x3000 ||
-                         (cp >= 0x2000 && cp <= 0x200F) || cp == 0x2060 || cp == 0xFEFF ||
-                         cp == 0x180E || cp == 0x3164;
-                if (!ws) blank = false;
-            }
-            if (!blank) break;
+            if (line->block->line_has_visible_text(line->line_break_index)) { blank = false; break; }
         }
     }
     rt_mutex_release(m_pages_mutex);

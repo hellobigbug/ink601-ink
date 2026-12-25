@@ -6,7 +6,6 @@
  * Frozen: Preserve original byte offsets, replace invalid encoding, never write files.
  */
 #include "gbk.h"
-#include "epub_mem.h"
 #include "gbk_table.h"
 uint32_t gbk_codepoint(unsigned char a, unsigned char b) {
     if (a < 0x81 || a > 0xfe || b < 0x40 || b > 0xfe || b == 0x7f) return 0xfffd;

@@ -25,6 +25,12 @@
 
 #include <rtthread.h>
 #include "board.h"
+#ifdef RT_USING_PIN
+#include "drv_gpio.h"   /* rt_hw_pin_init */
+#endif
+#ifdef RT_USING_SERIAL
+#include "drv_usart.h"  /* rt_hw_usart_init */
+#endif
 
 #define BC_BKP7R (*(volatile uint32_t *)0x500cb04Cu)
 #define BC_MARK(n) do { BC_BKP7R = 0xBC610000u | (n); } while (0)
@@ -89,10 +95,6 @@ void rt_hw_board_init(void)
 #ifdef BC601_EARLY_DEBUG
     {
         extern void bc_early_mark(const char *);
-        extern rt_device_t rt_console_get_device(void);
-        rt_device_t u = rt_device_find(RT_CONSOLE_DEVICE_NAME);
-        *(volatile uint32_t *)0x500cb050u = (uint32_t)u;                        /* BKP8R: uart1 设备指针 */
-        *(volatile uint32_t *)0x500cb054u = (uint32_t)rt_console_get_device();  /* BKP9R: 当前控制台设备 */
         bc_early_mark("[P8]");   /* console 设置后 */
     }
 #endif

@@ -1,6 +1,7 @@
 #include "overlay_quick.h"
 
 #include <rtthread.h>
+#include <rthw.h>
 #include <stdio.h>
 
 #include "epub_screen.h"
@@ -13,20 +14,189 @@ namespace
 {
   const int ID_BG = 700;
   const int ID_BT = 701;
-  const int ID_FULL = 707;
+  const int ID_LIGHT = 710;
   const int ID_SLEEP = 708;
-  const int ID_CLOSE = 709;
-  const int ID_COLD_SLIDER = 720;
-  const int ID_WARM_SLIDER = 721;
-  const int ID_OFFICIAL = 722;
+  const int ID_COLD_MINUS = 750, ID_COLD_PLUS = 751, ID_COLD_BAR = 752;
+  const int ID_WARM_MINUS = 753, ID_WARM_PLUS = 754, ID_WARM_BAR = 755;
+  const int ID_ACT_REBOOT = 770;
+  const int ID_ACT_SHUTDOWN = 771;
+  const int ID_ACT_SLEEP = 772;
+  const int ID_ACT_REFRESH = 773;
+  const int ID_REFRESH_BASE = 780;    /* 780..782 灰阶 / 极速 / 官方 */
+  const int ID_TIMEOUT_BASE = 790;    /* 790..794 1 / 2 / 5 / 15 分钟 / 永不 */
+  const int kTimeoutOpts[5] = {1, 2, 5, 15, 0};   /* 0 = 永不息屏 */
+  const int TIMEOUT_OPT_COUNT = 5;
 
-  const int PANEL_H = 716;
+  /* 控制中心几何（758×1024，快速面板 v3）：
+   *  顶栏时间/日期 → 蓝牙 / 背光两卡 → 亮度 → 色温 → 刷新模式 → 息屏时间 → 操作行。
+   *  卡片：白底 2px 黑描边、圆角 30；选中/开启：黑底白字。
+   *  亮度/色温单行：标题左 + − 圆钮 / 粗轨滑条 / ＋ 圆钮 + 当前值右对齐。
+   *  刷新模式 / 息屏时间单行：标题左 + 右侧分段胶囊。
+   *  操作行：立即刷新 / 重启 / 关机 / 息屏（92 高、圆角 26，同分段胶囊）。 */
+  const int TILE_X = 32, TILE_W = 694;
+  const int SPLIT_W = 339, SPLIT_GAP = 16;
+  const int ROW1_Y = 100, ROW1_H = 118;
+  const int BRIGHT_Y = 234;
+  const int WARM_Y = 362;
+  const int REFRESH_Y = 490;
+  const int TIMEOUT_Y = 618;
+  const int SINGLE_H = 112;
+  const int SEG_Y_OFF = 30, SEG_H = 52;
+  const int REFRESH_SEG_X = 404, REFRESH_SEG_W = 290;
+  const int TIMEOUT_SEG_X = 168, TIMEOUT_SEG_W = 526;
+
+  const int SLIDER_MINUS_CX = 150, SLIDER_PLUS_CX = 626;
+  const int SLIDER_X = 192, SLIDER_W = 392, SLIDER_H = 22;
+  const int SLIDER_KNOB_R = 16;
+
+  const int ACTION_Y = 746, ACTION_H = 92, ACTION_W = 164, ACTION_GAP = 12;
+  const int ACTION_R = 26;
+  const int HINT_Y = 894;
 
   int clamp_pct(int v)
   {
     if (v < 0) return 0;
     if (v > 100) return 100;
     return v;
+  }
+
+  int refresh_mode_index()
+  {
+    return screen_get_full_refresh_period() < 0 ? 0 : 1;
+  }
+
+  int slider_value_from_x(int x)
+  {
+    const int x0 = SLIDER_X + SLIDER_H / 2;
+    const int span = SLIDER_W - SLIDER_H;
+    int p = (x - x0) * 100 / span;
+    return clamp_pct(p);
+  }
+
+  void draw_box(Renderer *r, int x, int y, int w, int h, int radius, bool filled)
+  {
+    if (filled)
+    {
+      ui_round_fill(r, x, y, w, h, radius, Kk::INK);
+    }
+    else
+    {
+      ui_round_fill(r, x, y, w, h, radius, Kk::PAPER);
+      ui_round_stroke_ring(r, x, y, w, h, radius, 2, Kk::INK);
+    }
+  }
+
+  /* 胶囊开关 60×40：开=黑底白钮（偏右），关=白底黑环黑钮（偏左） */
+  void draw_toggle_at(Renderer *r, int x, int cy, bool on)
+  {
+    const int w = 60, h = 40, rad = 20;
+    const int y = cy - h / 2;
+    if (on)
+    {
+      ui_round_fill(r, x, y, w, h, rad, Kk::INK);
+      r->fill_circle(x + w - 20, cy, 13, Kk::PAPER);
+    }
+    else
+    {
+      ui_round_fill(r, x, y, w, h, rad, Kk::PAPER);
+      ui_round_stroke_ring(r, x, y, w, h, rad, 2, Kk::INK);
+      r->fill_circle(x + 20, cy, 13, Kk::INK);
+    }
+  }
+
+  /* 分段胶囊：白底 2px 环，选中黑底白字。 */
+  void draw_segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int n,
+                      int sel, int id_base)
+  {
+    if (n <= 0) return;
+    draw_box(r, x, y, w, h, h / 2, false);
+    const int cell = w / n;
+    const int pad = 6;
+    if (sel >= 0 && sel < n)
+      ui_round_fill(r, x + sel * cell + pad, y + pad, cell - pad * 2, h - pad * 2,
+                    (h - pad * 2) / 2, Kk::INK);
+    for (int i = 0; i < n; ++i)
+    {
+      const int cx = x + cell * i + cell / 2;
+      if (i == sel)
+        Kk::text_mid_crisp_c(r, cx, y + h / 2, labels[i], 22, true, Kk::PAPER);
+      else
+        Kk::text_mid_c(r, cx, y + h / 2, labels[i], 22, false, Kk::INK);
+      if (id_base > 0) g_ui_controls.add(x + cell * i, y, cell, h, id_base + i, UI_CTL_TAP);
+    }
+  }
+
+  /* 圆形 − / ＋ 按钮（半径 20，每次步进 1）。 */
+  void draw_minus_plus(Renderer *r, int cx, int cy, bool plus, int id)
+  {
+    r->fill_circle(cx, cy, 20, Kk::PAPER);
+    ui_round_stroke_ring(r, cx - 20, cy - 20, 40, 40, 20, 2, Kk::INK);
+    r->fill_rect(cx - 6, cy - 1, 12, 2, Kk::INK);
+    if (plus) r->fill_rect(cx - 1, cy - 6, 2, 12, Kk::INK);
+    g_ui_controls.add(cx - 20, cy - 20, 40, 40, id, UI_CTL_TAP);
+  }
+
+  /* 粗轨滑条：白底 2px 环 + 黑色已选段 + 白芯黑环游标（半径 16）。 */
+  void draw_slider_track(Renderer *r, int cy, int pct)
+  {
+    const int ty = cy - SLIDER_H / 2;
+    draw_box(r, SLIDER_X, ty, SLIDER_W, SLIDER_H, SLIDER_H / 2, false);
+    const int p = clamp_pct(pct);
+    const int inner = SLIDER_W - SLIDER_H;
+    const int kx = SLIDER_X + SLIDER_H / 2 + inner * p / 100;
+    int fw = kx - (SLIDER_X + 2);
+    if (fw > 0)
+    {
+      const int minw = SLIDER_H - 4;
+      if (fw < minw) fw = minw;
+      if (fw > SLIDER_W - 4) fw = SLIDER_W - 4;
+      ui_round_fill(r, SLIDER_X + 2, ty + 2, fw, SLIDER_H - 4, (SLIDER_H - 4) / 2, Kk::INK);
+    }
+    r->fill_circle(kx, cy, SLIDER_KNOB_R, Kk::PAPER);
+    ui_round_stroke_ring(r, kx - SLIDER_KNOB_R, cy - SLIDER_KNOB_R,
+                         SLIDER_KNOB_R * 2, SLIDER_KNOB_R * 2, SLIDER_KNOB_R, 3, Kk::INK);
+  }
+
+  void draw_toggle_card(Renderer *r, int x, const char *label, const char *status, bool on,
+                        Kk::Icon ic, int id)
+  {
+    draw_box(r, x, ROW1_Y, SPLIT_W, ROW1_H, 30, false);
+    const int cy = ROW1_Y + ROW1_H / 2;
+    Kk::icon(r, ic, x + 46, cy, 36, Kk::INK);
+    Kk::text_mid(r, x + 84, cy - 14, label, 24, true, Kk::INK);
+    Kk::text_mid(r, x + 84, cy + 20, status, 20, false, Kk::INK);
+    draw_toggle_at(r, x + SPLIT_W - 24 - 60, cy, on);
+    g_ui_controls.add(x, ROW1_Y, SPLIT_W, ROW1_H, id, UI_CTL_TAP);
+  }
+
+  /* 单行滑条卡：标题左 + − 圆钮 / 粗轨 / ＋ 圆钮 + 当前值右对齐 */
+  void draw_slider_row(Renderer *r, int y, const char *label, int pct, const char *value,
+                       int minus_id, int plus_id, int bar_id)
+  {
+    draw_box(r, TILE_X, y, TILE_W, SINGLE_H, 30, false);
+    const int cy = y + SINGLE_H / 2;
+    Kk::text_mid(r, 56, cy, label, 24, true, Kk::INK);
+    draw_minus_plus(r, SLIDER_MINUS_CX, cy, false, minus_id);
+    draw_slider_track(r, cy, pct);
+    draw_minus_plus(r, SLIDER_PLUS_CX, cy, true, plus_id);
+    Kk::text_mid_r(r, 702, cy, value, 22, false, Kk::INK);
+    g_ui_controls.add(SLIDER_X - 12, cy - 26, SLIDER_W + 24, 52, bar_id, UI_CTL_TAP);
+  }
+
+  void draw_action_button(Renderer *r, int x, const char *label, bool filled, int id)
+  {
+    if (filled)
+    {
+      ui_round_fill(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, Kk::INK);
+      Kk::text_mid_crisp_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 24, true, Kk::PAPER);
+    }
+    else
+    {
+      ui_round_fill(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, Kk::PAPER);
+      ui_round_stroke_ring(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, 2, Kk::INK);
+      Kk::text_mid_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 24, true, Kk::INK);
+    }
+    g_ui_controls.add(x, ACTION_Y, ACTION_W, ACTION_H, id, UI_CTL_TAP);
   }
 }
 
@@ -38,7 +208,7 @@ int QuickPanelPage::fontBold() const
 
 int QuickPanelPage::uiFontSize() const
 {
-  return m_reader_font_size > 0 ? m_reader_font_size : 28;
+  return m_reader_font_size > 0 ? m_reader_font_size : 22;
 }
 
 float QuickPanelPage::uiLineSpacing() const
@@ -46,151 +216,170 @@ float QuickPanelPage::uiLineSpacing() const
   return m_reader_font_size > 0 ? reading_settings_get_spacing() / 10.0f : 1.0f;
 }
 
-/* 控制中心样式：上方白色面板（底部两角圆角），下方区域网点压暗，点击关闭 */
+/* 控制中心式下拉快捷 v3：整屏白底；单行分段卡；粗轨滑条带 −/＋；底部四操作统一圆角 26。 */
 void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
-  renderer->set_margin_top(0);
-  renderer->set_margin_left(0);
-  renderer->set_margin_right(0);
-  renderer->set_margin_bottom(0);
-  const int W = Kk::W;
-  const int M = Kk::MARGIN;
-  const int CW = Kk::CONTENT_W;
+  Renderer *r = renderer;
+  r->set_margin_top(0);
+  r->set_margin_left(0);
+  r->set_margin_right(0);
+  r->set_margin_bottom(0);
+  ui_gray_begin();
+  UiSettingsData &s = ui_settings();
 
-  ui_dither_mask(renderer, 0, PANEL_H, W, Kk::H - PANEL_H);
-  /* 面板：底部两角圆角 + 轮廓，顶部直边 */
+  Kk::fill(r, 0, 0, Kk::W, Kk::H, 0, Kk::PAPER);
+  /* 全屏兜底热区：点空白/底部空闲区收起 */
+  g_ui_controls.add(0, 0, Kk::W, Kk::H, ID_BG, UI_CTL_TAP);
+
+  int hh = -1, mm = 0, mon = 0, day = 0, wday = 0;
+  ui_get_clock(&hh, &mm);
+  ui_get_date(&mon, &day, &wday);
+  char clock[16];
+  if (hh >= 0) rt_snprintf(clock, sizeof(clock), "%d:%02d", hh, mm);
+  else rt_snprintf(clock, sizeof(clock), "--:--");
+  Kk::text_mid(r, 32, 54, clock, 44, true, Kk::INK);
+  if (mon > 0)
   {
-    const int top = PANEL_H - Kk::R_SHEET * 2;
-    ui_round_fill(renderer, 0, top, W, Kk::R_SHEET * 2, Kk::R_SHEET, Kk::PAPER);
-    ui_round_stroke(renderer, 0, top, W, Kk::R_SHEET * 2, Kk::R_SHEET, Kk::HAIR, Kk::INK);
-    renderer->fill_rect(0, 0, W, top + Kk::R_SHEET, Kk::PAPER);
+    static const char *kWeek[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+    char date[32];
+    rt_snprintf(date, sizeof(date), "%d月%d日 %s", mon, day, kWeek[wday % 7]);
+    Kk::text_mid_r(r, 726, 54, date, 22, false, Kk::INK);
   }
-  Kk::grabber(renderer, 14);
 
-  /* 只有面板下方区域算「外部」；面板内空白点击不应关闭 */
-  g_ui_controls.add(0, PANEL_H, W, Kk::H - PANEL_H, ID_BG, UI_CTL_TAP);
-
-  Kk::text(renderer, M, 38, "快捷面板", Kk::T_TITLE3, true, Kk::INK);
-  Kk::icon_button(renderer, W - M - 28, 60, 56, Kk::IC_MINUS, 28);
-  g_ui_controls.add(W - M - 56, 32, 56, 56, ID_CLOSE, UI_CTL_TAP);
-
-  /* 前光 */
+  /* 第一排两块：蓝牙 / 背光 */
   {
-    const int SY = 100, RH = 112;
-    Kk::outline(renderer, M, SY, CW, RH * 2, Kk::R_CARD, Kk::HAIR);
-    struct { const char *label; int value; int id; } sl[2] = {
-        {"冷光", ui_settings().cold, ID_COLD_SLIDER},
-        {"暖光", ui_settings().warm, ID_WARM_SLIDER}};
-    for (int i = 0; i < 2; i++)
+    const bool bt_on = bluetooth_ui_enabled != 0;
+    draw_toggle_card(r, TILE_X, "蓝牙", bt_on ? "已开启" : "已关闭", bt_on, Kk::IC_BT, ID_BT);
+    const int bx = TILE_X + SPLIT_W + SPLIT_GAP;
+    const bool light_on = s.light_on != 0;
+    draw_toggle_card(r, bx, "背光", light_on ? "开" : "关", light_on, Kk::IC_SUN, ID_LIGHT);
+  }
+
+  /* 亮度 / 色温：单行（标题 + − 滑条 ＋ + 当前值 %） */
+  {
+    char vb[16];
+    rt_snprintf(vb, sizeof(vb), "%d%%", clamp_pct(s.cold));
+    draw_slider_row(r, BRIGHT_Y, "亮度", s.cold, vb,
+                    ID_COLD_MINUS, ID_COLD_PLUS, ID_COLD_BAR);
+    rt_snprintf(vb, sizeof(vb), "%d%%", clamp_pct(s.warm));
+    draw_slider_row(r, WARM_Y, "色温", s.warm, vb,
+                    ID_WARM_MINUS, ID_WARM_PLUS, ID_WARM_BAR);
+  }
+
+  /* 刷新模式：灰阶 / 极速 / 官方（立即刷新移到下方操作行） */
+  {
+    static const char *kRefresh[3] = {"灰阶", "极速", "官方"};
+    const int refresh_sel = s.official_refresh ? 2 : (refresh_mode_index() == 0 ? 1 : 0);
+    draw_box(r, TILE_X, REFRESH_Y, TILE_W, SINGLE_H, 30, false);
+    Kk::text_mid(r, 56, REFRESH_Y + SINGLE_H / 2, "刷新模式", 24, true, Kk::INK);
+    draw_segmented(r, REFRESH_SEG_X, REFRESH_Y + SEG_Y_OFF, REFRESH_SEG_W, SEG_H,
+                   kRefresh, 3, refresh_sel, ID_REFRESH_BASE);
+  }
+
+  /* 息屏时间：与刷新模式同款单行卡，选项加宽到 526 */
+  {
+    static const char *kTimeout[5] = {"1 分钟", "2 分钟", "5 分钟", "15 分钟", "永不"};
+    const int cur_timeout = screen_get_timeout_shutdown_minutes();
+    int timeout_sel = -1;
+    for (int i = 0; i < TIMEOUT_OPT_COUNT; i++)
+      if (kTimeoutOpts[i] == cur_timeout) timeout_sel = i;
+    draw_box(r, TILE_X, TIMEOUT_Y, TILE_W, SINGLE_H, 30, false);
+    Kk::text_mid(r, 56, TIMEOUT_Y + SINGLE_H / 2, "息屏时间", 24, true, Kk::INK);
+    draw_segmented(r, TIMEOUT_SEG_X, TIMEOUT_Y + SEG_Y_OFF, TIMEOUT_SEG_W, SEG_H,
+                   kTimeout, TIMEOUT_OPT_COUNT, timeout_sel, ID_TIMEOUT_BASE);
+  }
+
+  /* 底部操作：立即刷新 / 重启 / 关机 / 息屏（92 高、圆角 26、文字 24 粗体） */
+  {
+    static const char *kActs[4] = {"立即刷新", "重启", "关机", "息屏"};
+    const int kIds[4] = {ID_ACT_REFRESH, ID_ACT_REBOOT, ID_ACT_SHUTDOWN, ID_ACT_SLEEP};
+    for (int i = 0; i < 4; i++)
     {
-      const int ry = SY + i * RH;
-      Kk::icon(renderer, i == 0 ? Kk::IC_SUN : Kk::IC_IMAGE, M + 56, ry + RH / 2 - 18, 40,
-               Kk::INK);
-      Kk::text(renderer, M + 96, ry + RH / 2 - Kk::T_BODY / 2 - 18, sl[i].label, Kk::T_BODY,
-               false, Kk::INK);
-      char vb[16];
-      rt_snprintf(vb, sizeof(vb), "%d%%", sl[i].value);
-      Kk::text_r(renderer, M + CW - 40, ry + RH / 2 - Kk::T_CALLOUT / 2 - 18, vb, Kk::T_CALLOUT,
-                 false, Kk::INK);
-      Kk::slider(renderer, M + 80, ry + 84, CW - 160, sl[i].value, sl[i].id);
-      if (i == 0) Kk::separator(renderer, M, ry + RH - 2, CW, 40);
+      const int x = TILE_X + 1 + i * (ACTION_W + ACTION_GAP);
+      draw_action_button(r, x, kActs[i], i == 3, kIds[i]);
     }
   }
+  Kk::text_mid_c(r, Kk::W / 2, HINT_Y, "上滑收起", 20, false, Kk::INK);
 
-  /* 蓝牙 */
-  {
-    char bt[32];
-    rt_snprintf(bt, sizeof(bt), "%s",
-                bluetooth_ui_enabled ? (g_bluetooth_connected ? "已联网" : "已开启") : "已关闭");
-    const int ry = 348;
-    Kk::outline(renderer, M, ry, CW, Kk::ROW_H, Kk::R_CARD, Kk::HAIR);
-    Kk::icon_tile(renderer, M + 24, ry + 20, Kk::IC_BT);
-    Kk::text(renderer, M + 108, ry + (Kk::ROW_H - Kk::T_BODY) / 2, "蓝牙", Kk::T_BODY, false,
-             Kk::INK);
-    Kk::toggle(renderer, M + CW - 40, ry + Kk::ROW_H / 2, bluetooth_ui_enabled != 0);
-    g_ui_controls.add(M, ry, CW, Kk::ROW_H, ID_BT, UI_CTL_TAP);
-  }
-
-  /* 官方刷新：打开后所有刷新（含阅读翻页）一律用官方波形 */
-  {
-    const int ry = 464;
-    Kk::outline(renderer, M, ry, CW, Kk::ROW_H, Kk::R_CARD, Kk::HAIR);
-    Kk::icon_tile(renderer, M + 24, ry + 18, Kk::IC_REFRESH);
-    Kk::text(renderer, M + 108, ry + (Kk::ROW_H - Kk::T_BODY) / 2, "官方刷新", Kk::T_BODY,
-             false, Kk::INK);
-    Kk::toggle(renderer, M + CW - 40, ry + Kk::ROW_H / 2, ui_settings().official_refresh != 0);
-    g_ui_controls.add(M, ry, CW, Kk::ROW_H, ID_OFFICIAL, UI_CTL_TAP);
-  }
-
-  /* 两个操作 */
-  {
-    const int BY = 592, BH = 76;
-    const int bw = (CW - Kk::SP_4) / 2;
-    Kk::button(renderer, M, BY, bw, BH, "全刷清屏", false);
-    Kk::button(renderer, M + bw + Kk::SP_4, BY, bw, BH, "休眠", true);
-    g_ui_controls.add(M, BY, bw, BH, ID_FULL, UI_CTL_TAP);
-    g_ui_controls.add(M + bw + Kk::SP_4, BY, bw, BH, ID_SLEEP, UI_CTL_TAP);
-  }
-}
-
-void QuickPanelPage::applySlider(int id, int x)
-{
-  const int x0 = Kk::MARGIN + 80;
-  const int x1 = Kk::W - Kk::MARGIN - 80;
-  int pct = (x - x0) * 100 / (x1 - x0);
-  pct = clamp_pct(pct);
-  if (id == ID_COLD_SLIDER)
-    ui_settings().cold = pct;
-  else if (id == ID_WARM_SLIDER)
-    ui_settings().warm = pct;
-  ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
-}
-
-void QuickPanelPage::onDragStart(UiApp &app, int id, int x, int y)
-{
-  (void)app; (void)y;
-  applySlider(id, x);
-}
-
-void QuickPanelPage::onDragMove(UiApp &app, int id, int x, int y)
-{
-  (void)app; (void)y;
-  applySlider(id, x);
-}
-
-void QuickPanelPage::onDragEnd(UiApp &app, int id, int x, int y)
-{
-  (void)app; (void)y;
-  applySlider(id, x);
-  ui_settings_save();
+  ui_gray_end();
 }
 
 UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
 {
-  (void)gesture; (void)x; (void)y;
+  (void)gesture;
+  (void)y;
+  if (id >= ID_COLD_MINUS && id <= ID_WARM_BAR)
+  {
+    int *value = (id <= ID_COLD_BAR) ? &ui_settings().cold : &ui_settings().warm;
+    if (id == ID_COLD_MINUS || id == ID_WARM_MINUS) *value = clamp_pct(*value - 1);
+    else if (id == ID_COLD_PLUS || id == ID_WARM_PLUS) *value = clamp_pct(*value + 1);
+    else *value = slider_value_from_x(x);
+    if (ui_settings().light_on) ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+    else ui_board_frontlight_apply(0, 0);
+    ui_settings_save_deferred();
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
+  if (id >= ID_REFRESH_BASE && id < ID_REFRESH_BASE + 3)
+  {
+    const int i = id - ID_REFRESH_BASE;
+    ui_settings().official_refresh = (i == 2) ? 1 : 0;
+    ui_board_epd_set_official_only(ui_settings().official_refresh);
+    if (i < 2)
+    {
+      const int period = (i == 0) ? 40 : -1;
+      if (screen_get_full_refresh_period() != period)
+      {
+        screen_set_full_refresh_period(period);
+        ui_board_epd_set_full_refresh_period(period);
+      }
+    }
+    ui_settings_save_deferred();
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
+  if (id >= ID_TIMEOUT_BASE && id < ID_TIMEOUT_BASE + TIMEOUT_OPT_COUNT)
+  {
+    ui_settings().timeout_min = kTimeoutOpts[id - ID_TIMEOUT_BASE];
+    screen_init(ui_settings().timeout_min);
+    ui_settings_save_deferred();
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
   switch (id)
   {
   case ID_BG:
-  case ID_CLOSE:
     app.requestPop(1);
+    break;
+  case ID_LIGHT:
+    ui_settings().light_on = ui_settings().light_on ? 0 : 1;
+    if (ui_settings().light_on) ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+    else ui_board_frontlight_apply(0, 0);
+    ui_settings_save_deferred();
+    app.markDirty();
     break;
   case ID_BT:
     bluetooth_pending_toggle = true;
-    break;
-  case ID_FULL:
-    ui_board_epd_request_full();
     app.markDirty();
-    app.requestPop(1);   /* 收起面板，对底层页面做 GC16 全刷 */
     break;
-  case ID_SLEEP:
-    ui_request_sleep = 1;
+  case ID_ACT_REFRESH:
+    /* 立即刷新：整屏刷新一次并收起下拉栏 */
+    app.requestFullRefresh();
+    app.markDirty();
     app.requestPop(1);
     break;
-  case ID_OFFICIAL:
-    ui_settings().official_refresh = ui_settings().official_refresh ? 0 : 1;
-    ui_settings_save();
-    app.markDirty();
+  case ID_ACT_REBOOT:
+    rt_kprintf("[power] reboot by quick panel\n");
+    rt_hw_cpu_reset();
+    break;
+  case ID_ACT_SHUTDOWN:
+    ui_request_shutdown = 1;
+    app.requestPop(1);
+    break;
+  case ID_ACT_SLEEP:
+    ui_request_sleep = 1;
+    app.requestPop(1);
     break;
   default:
     return UiEventResult::IGNORED;

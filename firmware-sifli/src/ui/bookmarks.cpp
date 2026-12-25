@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <dfs_posix.h>
+#include "fs_guard.h"
 
 namespace
 {
@@ -15,17 +16,62 @@ bool s_loaded = false;
 
 void save()
 {
+  /* 根分区写满后 FAT 写入会断言崩机：空间不够就放弃这次保存。 */
+  if (!fs_guard_room(16u * 1024u, 128u * 1024u)) return;
   int fd = open(CFG, O_WRONLY | O_CREAT | O_TRUNC);
   if (fd < 0) return;
   for (int i = 0; i < s_count; i++)
   {
-    char line[420];
-    int n = rt_snprintf(line, sizeof(line), "%u|%u|%s|%s\n",
+    char line[440];
+    int n = rt_snprintf(line, sizeof(line), "%u|%u|%lu|%u|%s|%s\n",
                         (unsigned)s_bm[i].section, (unsigned)s_bm[i].page,
+                        (unsigned long)s_bm[i].offset,
+                        (unsigned)s_bm[i].permille,
                         s_bm[i].path, s_bm[i].title);
-    write(fd, line, n);
+    if (n > 0) write(fd, line, n);
   }
   close(fd);
+}
+
+/* 解析一行书签。
+ * 六段：章节|页|偏移|千分比|路径|标题
+ * 五段：章节|页|偏移|路径|标题（旧）
+ * 四段：章节|页|路径|标题（更旧，没有偏移） */
+void parse_line(char *line)
+{
+  if (s_count >= MAX_BM) return;
+    char *field[7];
+    int n = 0;
+    field[n++] = line;
+    for (char *p = line; *p && n < 7; p++)
+        if (*p == '|') { *p = '\0'; field[n++] = p + 1; }
+    if (n < 4) return;
+
+  BookmarkEntry &e = s_bm[s_count];
+  memset(&e, 0, sizeof(e));
+    e.section = (uint16_t)atoi(field[0]);
+    e.page = (uint16_t)atoi(field[1]);
+    if (n >= 6)
+  {
+        e.offset = (uint32_t)strtoul(field[2], nullptr, 10);
+        e.permille = (uint16_t)strtoul(field[3], nullptr, 10);
+        strncpy(e.path, field[4], sizeof(e.path) - 1);
+        strncpy(e.title, field[5], sizeof(e.title) - 1);
+    }
+    else if (n == 5)
+    {
+        e.offset = (uint32_t)strtoul(field[2], nullptr, 10);
+        strncpy(e.path, field[3], sizeof(e.path) - 1);
+        strncpy(e.title, field[4], sizeof(e.title) - 1);
+  }
+  else
+  {
+    /* 旧格式没有偏移列，按页码定位。 */
+    e.offset = 0;
+        strncpy(e.path, field[2], sizeof(e.path) - 1);
+        strncpy(e.title, field[3], sizeof(e.title) - 1);
+  }
+  s_count++;
 }
 }
 
@@ -36,32 +82,40 @@ void bookmarks_load(void)
   s_count = 0;
   int fd = open(CFG, O_RDONLY);
   if (fd < 0) return;
-  char buf[4096];
-  int n = read(fd, buf, sizeof(buf) - 1);
-  close(fd);
-  if (n <= 0) return;
-  buf[n] = '\0';
-  char *line = buf;
-  while (line && *line && s_count < MAX_BM)
+
+  /*
+   * 按块读、按行解析：32 条书签每行可达 400 字节，整文件超过 12 KB，
+   * 一次性读进定长缓冲会截断后半部分书签。
+   */
+  char chunk[256];
+  char line[512];
+  int used = 0;
+  while (s_count < MAX_BM)
   {
-    char *nl = strchr(line, '\n');
-    if (nl) *nl = '\0';
-    char *p1 = strchr(line, '|');
-    char *p2 = p1 ? strchr(p1 + 1, '|') : nullptr;
-    char *p3 = p2 ? strchr(p2 + 1, '|') : nullptr;
-    if (p1 && p2 && p3)
+    int n = read(fd, chunk, sizeof(chunk));
+    if (n <= 0) break;
+    for (int i = 0; i < n && s_count < MAX_BM; i++)
     {
-      *p1 = *p2 = *p3 = '\0';
-      BookmarkEntry &e = s_bm[s_count];
-      memset(&e, 0, sizeof(e));
-      e.section = (uint16_t)atoi(line);
-      e.page = (uint16_t)atoi(p1 + 1);
-      strncpy(e.path, p2 + 1, sizeof(e.path) - 1);
-      strncpy(e.title, p3 + 1, sizeof(e.title) - 1);
-      s_count++;
+      const char c = chunk[i];
+      if (c == '\n')
+      {
+        line[used] = '\0';
+        if (used > 0) parse_line(line);
+        used = 0;
+      }
+      else if (used < (int)sizeof(line) - 1)
+      {
+        line[used++] = c;
+      }
+      /* 超长行直接丢弃尾部，避免溢出 */
     }
-    line = nl ? nl + 1 : nullptr;
   }
+  if (used > 0 && s_count < MAX_BM)
+  {
+    line[used] = '\0';
+    parse_line(line);
+  }
+  close(fd);
 }
 
 int bookmarks_count(void)
@@ -77,21 +131,27 @@ const BookmarkEntry &bookmark_at(int index)
   return s_bm[index];
 }
 
-int bookmarks_find(const char *path, int section, int page)
+int bookmarks_find(const char *path, int section, int page, uint32_t offset, uint16_t permille)
 {
   bookmarks_load();
   for (int i = 0; i < s_count; i++)
   {
-    if (s_bm[i].section == section && s_bm[i].page == page && !strcmp(s_bm[i].path, path))
-      return i;
+    if (s_bm[i].section != section || strcmp(s_bm[i].path, path)) continue;
+        /* 新书签按正文偏移比对；没有偏移的旧书签按千分比，再没有才按页码。 */
+        bool same;
+        if (s_bm[i].offset) same = (s_bm[i].offset == offset);
+        else if (s_bm[i].permille) same = (s_bm[i].permille == permille);
+        else same = (s_bm[i].page == page);
+    if (same) return i;
   }
   return -1;
 }
 
-int bookmarks_toggle(const char *path, const char *title, int section, int page)
+int bookmarks_toggle(const char *path, const char *title, int section, int page,
+                     uint32_t offset, uint16_t permille)
 {
   bookmarks_load();
-  int idx = bookmarks_find(path, section, page);
+    int idx = bookmarks_find(path, section, page, offset, permille);
   if (idx >= 0)
   {
     bookmarks_remove(idx);
@@ -104,6 +164,8 @@ int bookmarks_toggle(const char *path, const char *title, int section, int page)
   strncpy(e.title, title ? title : "", sizeof(e.title) - 1);
   e.section = (uint16_t)(section < 0 ? 0 : section);
   e.page = (uint16_t)(page < 0 ? 0 : page);
+  e.offset = offset;
+    e.permille = permille;
   save();
   return 1;
 }
@@ -115,4 +177,34 @@ void bookmarks_remove(int index)
   for (int i = index; i + 1 < s_count; i++) s_bm[i] = s_bm[i + 1];
   s_count--;
   save();
+}
+
+void bookmarks_remove_path(const char *path)
+{
+  bookmarks_load();
+  if (!path || !path[0]) return;
+  bool changed = false;
+  for (int i = s_count - 1; i >= 0; --i)
+  {
+    if (strcmp(s_bm[i].path, path)) continue;
+    for (int k = i; k + 1 < s_count; ++k) s_bm[k] = s_bm[k + 1];
+    s_count--;
+    changed = true;
+  }
+  if (changed) save();
+}
+
+void bookmarks_replace_path(const char *old_path, const char *new_path)
+{
+  bookmarks_load();
+  if (!old_path || !new_path || !old_path[0] || !new_path[0]) return;
+  bool changed = false;
+  for (int i = 0; i < s_count; ++i)
+  {
+    if (strcmp(s_bm[i].path, old_path)) continue;
+    strncpy(s_bm[i].path, new_path, sizeof(s_bm[i].path) - 1);
+    s_bm[i].path[sizeof(s_bm[i].path) - 1] = 0;
+    changed = true;
+  }
+  if (changed) save();
 }

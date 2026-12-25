@@ -1,10 +1,24 @@
-# INK601「墨芯」—— BC-601 自研墨水屏固件设计
+# INK601「墨芯」—— OBOOK BC-601 自研墨水屏固件
 
-面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶 / 128 MB SPI NAND）
-的一套从零重写的墨水屏阅读器固件设计：设计文档 + 可编译的 C 固件骨架 + 可交互的 UI 原型。
+面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶墨水屏 / 128 MB SPI NAND / 16 MB PSRAM）的自研电子书阅读器固件：可编译烧录的源码工程、界面设计稿与开发文档。
 
-设计基线是 BC-601 原厂固件 v2.4.1 的全量静态逆向（38,056 个函数 + 18 份领域报告）。
-逆向成果只提供**不可改的硬件事实**与**必须规避的缺陷清单**，不复用其代码。
+固件基于 [OpenSiFli/EPD_Reader](https://github.com/OpenSiFli/EPD_Reader)（epdiy-epub，MIT）与 SiFli SDK 适配，并完成板级驱动、EPD 刷新波形、EPUB 排版/缓存、蓝牙与一系列界面改造。
+
+---
+
+## 主要功能
+
+- 首页「数字先行」：三格统计（累计阅读 / 书架 / 书签）+ 继续阅读大卡 + 最近在读。
+- 阅读页：正常阅读全屏沉浸；翻页采用**清洁灰阶差分 + 水波纹式竖条带错相揭示**（32 条竖带按 1–32 步扫过，默认 8 步，按翻页方向从一侧推到另一侧），白底每页重新落位，无明显黑闪与白字浮影。
+- 阅读设置（呼出时顶部出现浮动栏：返回 / 章节名 / 书签 · 目录）：底部 **字体 / 排版 / 显示 / 翻页** 四栏，点击展开。
+  - 字体：字号、阅读字体、字重、抗锯齿、笔画微调
+  - 排版：行距、段距、段首缩进、左右边距、边距模式、原书样式、阅读线
+  - 显示：书内图片、全屏沉浸
+  - 翻页：翻页效果、波纹步数（1–32）、全刷间隔、自动翻页、翻页间隔、左右翻转、上下滑动翻页、长按呼出菜单、手势示例图
+  - 换字体 / 改排版后自动重排并做一次白场全刷。
+- 书签面板：本页添加/取消书签，列表直接「跳转」「删除」；目录两栏；阅读统计；手势示例图（真实比例）。
+- 下拉快捷（控制中心式）：蓝牙、背光、刷新模式（灰阶 / 极速 / 官方 / 立即刷新）、亮度、色温、息屏时间，以及重启 / 关机 / 息屏。
+- 其他：蓝牙 PAN 联网与校时、蓝牙传文件、HTTP 无线传书、相册、NAND 页缓存/封面缓存、照片灰阶标定等。
 
 ---
 
@@ -12,95 +26,81 @@
 
 ```
 ink601/
-├── docs/                     设计文档（11 份）
-│   ├── 00_总览与设计决策.md    ⭐ 契约锚点：ADR-01~25、分区表、UI token
-│   ├── 01_系统架构.md          分层、启动双路径、线程与锁、内存与链接脚本
-│   ├── 02_显示与刷新引擎.md    帧缓冲、波形 bin、残影预算、刷新时序
-│   ├── 03_排版与渲染引擎.md    排版管线、禁则、字形缓存、雪花根治
-│   ├── 04_阅读器与书架.md      格式解析、进度书签、书架、导入
-│   ├── 05_系统服务.md          电源五态、电池充电、前光、RTC、NVM、BLE
-│   ├── 06_安全与OTA.md         威胁模型、签名、防回滚、A/B 槽
-│   ├── 07_UI规范与扩展应用.md  设计 token、组件、异常态、场景规格
-│   ├── 08_数据格式与接口.md    全部二进制格式字节定义 + API 索引
-│   ├── 09_视觉精修规范.md      ⭐ ADR-25 执行版：字号阶/圆角梯/竖直节奏/验收表
-│   └── 用户说明书.md           面向零基础用户的操作手册
-├── firmware/                 C 固件骨架（41 头文件 + 46 源文件 + 12 测试源 + 测试 + 工具）
-├── firmware-sifli/           自研固件实机工程（scons + SiFli SDK 板级适配，可编译烧录）
-├── official-firmware/        官方固件 NAND 整包与一键恢复脚本（刷回原厂用）
-├── prototype/                墨水屏 UI 交互原型（1:1 模拟 758×1024）
-└── .debug/ui-ink601-debug.md 设计手札与 Checkfix 实测结果
+├── docs/                     开发与调试文档（10–14，见文末「文档」）
+├── firmware-sifli/           固件工程（scons + SiFli SDK，BC-601 板级适配，可编译烧录）
+├── release/                  最新可刷写固件（main.bin / bootloader.bin / ftab.bin / fontstage.bin）与构建刷写说明
+├── official-firmware/        官方固件 NAND 整包与恢复脚本/工具（刷回原厂 / 救砖用；版权归原厂，仅用于恢复自有设备）
+└── tools/                    桌面小工具（bt_send_file.py：蓝牙传文件）
 ```
 
----
-
-## 五个核心设计决定
-
-| # | 决定 | 解决原厂的什么问题 |
-|---|---|---|
-| 1 | **全链路 A4 / 16 灰** | 原厂字形 A2（4 灰）强映射到 16 灰面板，边缘只剩 3 个过渡级 → 字缘毛刺 |
-| 2 | **分区残影预算**取代「每 40 页全刷」 | 纯文字翻页时残影远未到需要全刷（浪费一次黑闪）；图片/局部高亮 40 页又不够 |
-| 3 | **单层字形缓存 + 一致性封装** | 原厂三层缓存里 GPU persist 层无 dcache clean、无代际校验、无锁 → 残字闪烁（雪花） |
-| 4 | **OTA 不碰用户数据**（A/B 双槽 + 系统/用户分区分离） | 原厂 OTA 整分区重写 `root` 与 `nvm`，升级失败即丢书丢进度 |
-| 5 | **静态应用表**取代 `.so` 动态加载 | 原厂动态应用同地址空间、无签名、3 处「缺失放行」后门 |
+> `official-firmware/` 中的官方整包与烧录工具版权归原厂所有，随仓库提供仅为方便恢复用户自有设备，**请勿再分发或用于其他用途**。
+> `firmware-sifli/` 包含设备运行所需的波形 bin 与 LCPU 镜像等厂商运行时素材，二次分发前请确认你拥有相应授权。
 
 ---
 
 ## 快速开始
 
-### 看 UI 原型
+### 环境
 
-直接用浏览器打开 `prototype/index.html`（单页静态站点，无外部依赖）。
-左侧是 1:1 的墨水屏，右侧是调试面板（16 个场景、刷新方式强制、残影可视化、字号/行距/边距/夜间模式、前光亮度与色温）。
+- SiFli SDK（给 SDK 打上本仓库的补丁）：
+  ```bash
+  git -C <sdk> apply firmware-sifli/sdk-patches/bc601-sdk.patch
+  git -C <sdk>/middleware/bluetooth apply firmware-sifli/sdk-patches/bluetooth-spp-name.patch
+  ```
+- `arm-none-eabi-gcc 14.2.1` 工具链
+- Python 3（`jinja2`、`rich`；生成字体镜像另需相关依赖）
+- `sftool`（SiFli 官方命令行烧录工具）
 
-键盘：`←` `→` 翻页 · `M` 菜单 · `N` 夜间 · `G` 残影可视化 · `B` 书签 · `1`–`9` 切场景。
+### 编译
 
-### 构建与测试固件骨架
-
-```powershell
-# 主机编译 + 全部单元测试
-cd firmware
-.\tools\host_build.ps1
-
-# Cortex-M33 交叉编译
-.\tools\arm_build.ps1
-```
-
-没有 CMake 时可直接用 `zig cc`（`zig` 自带 clang）：
+设置环境变量后执行（也可以直接传 `-Sdk` / `-Toolchain`）：
 
 ```powershell
-zig cc -std=c11 -Wall -Wextra -O1 -DINK_HOST -I include -I tests -o build/host/test.exe (Get-ChildItem -Recurse src -Filter *.c).FullName (Get-ChildItem tests -Filter *.c).FullName
-.\build\host\test.exe
+$env:SIFLI_SDK = "C:\path\to\sifli-sdk"
+$env:SIFLI_RTT_EXEC_PATH = "C:\path\to\arm-none-eabi-gcc\bin"
+.\build.ps1
 ```
 
-规范构建见 `firmware/CMakeLists.txt`（`arm-none-eabi-gcc` 同样可用）。
+编译产物会同步到 `release/`。手动 scons 步骤见 `release/BUILD.md`。
 
-### 工具
+### 刷写自研固件
 
 ```powershell
-python firmware/tools/wave_convert.py    # 波形 bin ↔ CSV
-python firmware/tools/ota_pack.py        # INKP 打包（含签名占位；拒绝把 user/nvm 分区打进包）
+# sftool 通过环境变量 SIFLI_SFTOOL 或 -Sftool 指定
+$env:SIFLI_SFTOOL = "C:\path\to\sftool.exe"
+.\firmware-sifli\flash.ps1 -Port COMx
 ```
+
+### 恢复原厂固件 / 救砖
+
+仓库自带 `official-firmware/`：`images/` 是官方九分区 NAND 整包，`restore/` 带 `restore_official.ps1`、`ImgDownUart.exe`、`ram_patch_52X_NAND.bin`、`sig_pub.der` 等工具。
+
+```powershell
+# 完整恢复官方整包（九分区全写，会清空用户数据；日志出现 FINAL_PASS 即成功）
+.\official-firmware\restore\restore_official.ps1 -Port COMx
+
+# 只恢复官方系统/应用分区并保留用户数据（-WithResources 会一并写 root/epdui 字体与 UI 资源）
+.\firmware-sifli\restore-factory.ps1 -Port COMx -WithResources
+```
+
+> 恢复官方固件会覆盖 NAND，自研固件、书签、进度与设置会被清除，书籍请先备份 TF 卡。
+> 详细调试、完整恢复与深度救砖步骤见 `docs/14_调试_救砖与恢复官方.md`。
 
 ---
 
-## 当前状态
+## 文档
 
-| 交付物 | 状态 |
-|---|---|
-| 设计文档 | 11 份完成，与代码逐项对齐 |
-| 固件骨架 | 主机编译 0 warning；**109 用例 / 1669 断言全通过**；Cortex-M33 交叉编译 46/46 通过 |
-| UI 原型 | 16 个场景可交互；语法检查 + 逻辑冒烟（26 项）+ 真实画布验证（10 项）全通过；全场景字号收成 6 种 |
-| 硬件在环 | **未做**：LCDC / NAND / I2C / 时钟 / TRNG 基址 / EZIP 为寄存器草图或占位，需样机验证 |
-| 字体光栅化 | 占位（确定性伪字形），需接入 FreeType + 字库 |
-
-详见 `.debug/ui-ink601-debug.md` 的「已知限制」。
+- `docs/10_固件移植排障记录.md`：移植踩坑与根因（启动、引脚、UART、NAND 救援）、弯路教训、TF/USB/字体/EPD 问题
+- `docs/11_原厂时序与SDK差异.md`：与官方开源的差异清单、SDK 补丁
+- `docs/12_官方固件UI改造与EPD刷新策略.md`：官方固件研究结论（EPUI、字体、刷新策略）
+- `docs/13_界面v2改版_20261225.md`：当前界面布局与交互、阅读翻页/开书全刷/蓝牙的设计决策
+- `docs/14_调试_救砖与恢复官方.md`：串口调试与 msh 命令、刷机排障、恢复官方固件（含完整整包）与深度救砖步骤
+- `firmware-sifli/docs/`：蓝牙传文件、无线传书、NAND 空闲区利用与踩坑、灰阶标定
 
 ---
 
-## 与逆向资料的关系
+## 许可
 
-- 硬件参数（引脚、寄存器、时序、101 项放电曲线、波形 bin 结构、禁则掩码）全部来自逆向证据，
-  文档中标注了原厂函数名或地址，可回查。
-- 原厂的安全缺陷（伪熵源、DFU 假公钥、finsh 无认证、动态应用零隔离、OTA 明文且无签名）
-  在 `docs/06_安全与OTA.md` 中逐条给出本设计的对应措施。
-- 本仓库**不包含**任何原厂固件二进制。
+- 本项目源码采用 MIT License，见根目录 `LICENSE`。
+- `firmware-sifli/LICENSE` 为上游 epdiy-epub 的 MIT 许可（Copyright (c) 2021 Chris Greening）。
+- 字体：思源宋体 / 思源黑体（SIL OFL 1.1）、DroidSansFallback 等，许可见各字体目录内声明；其余第三方组件见 `THIRD_PARTY_NOTICES.md`。

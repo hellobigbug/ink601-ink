@@ -8,6 +8,7 @@ param(
     [string]$Bin,
     [string]$Ftab,
     [string]$Sbl,
+    [string]$FontStage,
     [string]$Sftool,
     [int]$Attempts = 6
 )
@@ -17,7 +18,13 @@ $rel = Join-Path $RepoRoot 'release'
 if (-not $Bin)    { $Bin    = Join-Path $rel 'main.bin' }
 if (-not $Ftab)   { $Ftab   = Join-Path $rel 'ftab.bin' }
 if (-not $Sbl)    { $Sbl    = Join-Path $rel 'bootloader.bin' }
-if (-not $Sftool) { $Sftool = 'D:\code\tools\sftool\sftool.exe' }
+if (-not $FontStage) { $FontStage = Join-Path $rel 'fontstage.bin' }
+if (-not $Sftool) { $Sftool = $env:SIFLI_SFTOOL }
+if (-not $Sftool) {
+    $found = Get-Command sftool -ErrorAction SilentlyContinue
+    if ($found) { $Sftool = $found.Source }
+}
+if (-not $Sftool) { throw "找不到 sftool：请传 -Sftool <sftool路径> 或设置环境变量 SIFLI_SFTOOL" }
 
 $ErrorActionPreference = 'Continue'
 foreach ($f in @($Bin, $Ftab, $Sbl)) {
@@ -61,6 +68,11 @@ Write-Host "note: this overwrites the factory sys tail and BOTH factory app slot
 
 $write = $common + @('--connect-attempts', '8', 'write_flash', '--no-compress', '--verify',
     "$Ftab@0x62000000", "$Ftab@0x62020000", "$Sbl@0x62060000", "$Bin@0x620A0000")
+# Font staging image (raw NAND 0x66000000). Written only if present; firmware copies it to /assets on first boot.
+if (Test-Path $FontStage) {
+    $write += "$FontStage@0x66000000"
+    Write-Host ("fontstage.bin  : {0} B at 0x66000000" -f (Get-Item $FontStage).Length)
+}
 if (-not (Invoke-Sftool $write)) { Write-Host "FLASH FAILED (write)" -ForegroundColor Red; exit 1 }
 Write-Host "write OK" -ForegroundColor Green
 

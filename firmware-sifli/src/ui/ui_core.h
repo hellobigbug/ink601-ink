@@ -3,37 +3,22 @@
 #include <rtthread.h>
 #include "Renderer/Renderer.h"
 #include "ui_event.h"
+#include "kk_ui.h"   /* 几何常量单一来源：UiTheme 的屏幕/边距别名到 Kk */
 
 class Battery;
 
 namespace UiTheme
 {
-  const int SCREEN_W = 758;
-  const int SCREEN_H = 1024;
+  /* 仅保留页面仍在用的几何常量。样式令牌（圆角/灰阶）统一由 Kk 设计系统提供，
+   * 这里不再重复定义，避免两套数值漂移。旧 UiTheme 样式令牌与 ui_card/ui_frame/
+   * ui_selected_fill/ui_layer_fill 等无调用组件已清退。 */
+  const int SCREEN_W = Kk::W;       // 别名到 Kk，单一来源
+  const int SCREEN_H = Kk::H;
   const int STATUS_H = 44;          // 顶部状态栏
-  const int NAV_H = 88;             // 底部浮动标签栏
-  const int NAV_Y = 887;            // 止于局刷安全边界 975
-  const int CONTENT_Y = STATUS_H;
-  const int CONTENT_H = NAV_Y - STATUS_H;
-  const int PAD = 12;
-  const int MARGIN = 32;            // 页面左右留白
-  const int R_LG = 40;
-  const int R_MD = 24;
-  const int R_XS = 14;
-  const int RADIUS = R_MD;
-  const int TAB_COUNT = 3;          // 书库 / 文件 / 设置
+  const int MARGIN = Kk::MARGIN;    // 页面左右留白，别名到 Kk
+  const int TAB_COUNT = 4;          // 首页 / 书架 / 文件 / 设置
   const uint8_t BLACK = 0;
-  const uint8_t WHITE = 255;
-  const uint8_t GRAY = 120;
-  const uint8_t G_BLACK   = 0;
-  const uint8_t G_ACCENT  = 68;
-  const uint8_t G_AUX     = 153;
-  const uint8_t G_HAIR    = 187;
-  const uint8_t G_FRAME   = 204;
-  const uint8_t G_CARD    = 238;
-  const uint8_t G_PAPER   = 255;
-  const uint8_t GRAY_TEXT = 0;
-  const uint8_t GRAY_TEXT_LIGHT = 0;
+  const uint8_t GRAY_TEXT = 0;      // ui_text_gray 默认前景（纯黑）
 }
 
 // Renderer::draw_text 的 y 是"行顶 + 行高 + margin"（epd 基线），
@@ -61,12 +46,21 @@ inline void ui_text_gray(Renderer *r, int x, int y_top, const char *text,
 void ui_text_tracked(Renderer *r, int x, int y_top, const char *text,
                      int tracking, bool bold = false, uint8_t level = UiTheme::GRAY_TEXT);
 
-// 2px 发丝线
+// 2px 发丝线（旧接口，内部改为 4px 圆角分隔条）
 void ui_hairline(Renderer *r, int x, int y, int w);
+// 圆角分隔条：4px 厚、两端半圆；y 与旧 2px 发丝线对齐（条覆盖 y-1..y+2）。
+void ui_rule_bar(Renderer *r, int x, int y, int w, uint8_t color = 0);
 // 圆角矩形：填充 / 描边（描边靠外层填黑、内层填白实现）
 void ui_round_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color);
 void ui_round_stroke(Renderer *r, int x, int y, int w, int h, int radius, int thickness = 2,
                      uint8_t color = 0);
+void ui_round_smooth(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color,
+                     const int *inner);
+/* 把已画好的方图裁进圆角：范围外改成 bg，边缘按覆盖比例过渡 */
+void ui_round_clip(Renderer *r, int x, int y, int w, int h, int radius, uint8_t bg);
+/* 只画圆角描边环，不刷白内部（用于已经画好内容的卡片补外框） */
+void ui_round_stroke_ring(Renderer *r, int x, int y, int w, int h, int radius, int thickness,
+                          uint8_t color);
 void ui_pill_fill(Renderer *r, int x, int y, int w, int h);
 void ui_pill_stroke(Renderer *r, int x, int y, int w, int h);
 // 右向 chevron（列表 ›）
@@ -75,18 +69,6 @@ void ui_chevron(Renderer *r, int x, int y, int size);
 void ui_dither_mask(Renderer *r, int x, int y, int w, int h);
 // 圆环按钮：外圈描边 + 中心文字
 void ui_ring_button(Renderer *r, int cx, int cy, int radius, const char *label, bool filled = false);
-
-// ---------------------------------------------------------------------------
-// 墨芯分层原语（灰阶安全）
-// ---------------------------------------------------------------------------
-// 先申报 needs_gray 再填充；非 16 灰模式下自动降级为纯白，避免「画了看不见」。
-void ui_layer_fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t level);
-// 承托框：浅灰 G13 底、无描边（书架面板 / 首页分区）
-void ui_frame(Renderer *r, int x, int y, int w, int h);
-// 卡片：纸白底 + 1px 发丝（放在灰框上形成「嵌进去」的层级）
-void ui_card(Renderer *r, int x, int y, int w, int h);
-// 选中态实心深灰；仅用于整屏刷新区域，底栏/状态栏仍须用描边
-void ui_selected_fill(Renderer *r, int x, int y, int w, int h, int radius);
 
 // 灰阶开关：页面 draw 开头 ui_gray_begin() 表示本页要吃灰阶（会触发 GC16 全刷）；
 // 不开则所有灰阶自动降级为纯白，界面仍可用（边界靠描边）。
@@ -100,7 +82,9 @@ bool ui_gray_enabled(void);
 class UiControls
 {
 public:
-  static const int MAX_CONTROLS = 64;
+  /* 页面栈里每一层都会往同一张表里登记控件：改名页的键盘 40 个键 + 5 个按钮就 46 个，
+   * 叠上底下的书架和长按菜单会超过 64，超出的部分被静默丢掉——表现就是“点取消没反应”。 */
+  static const int MAX_CONTROLS = 128;
 
   void begin() { m_count = 0; }
   bool add(int x, int y, int w, int h, int id, unsigned gestures = UI_CTL_TAP);
@@ -129,6 +113,7 @@ typedef struct
   uint16_t x;
   uint16_t y;
   uint8_t evt; // 1=DOWN 2=MOVE 3=UP
+  uint32_t ms; // 上报时刻（毫秒），用于统计“点击→处理”的输入延迟
 } UiTouchEvent;
 
 enum
@@ -142,11 +127,33 @@ extern "C"
 {
   extern rt_mq_t ui_touch_queue;
   extern volatile int ui_new_input_enabled;
+  extern volatile int ui_touch_sleeping;   /* 1 = 睡眠态：触摸不上报、不唤醒 */
   extern volatile int ui_request_sleep;
   extern volatile int ui_request_redraw;
+/* 工作线程把整幅照片解码完时置 1：主循环据此给这一帧补一次“先刷白再全刷”，
+ * 否则照片是跟着“正在打开…”的占位走局刷出来的，灰阶不准还留残影。 */
+extern volatile int ui_request_white_first;
+  extern volatile int ui_skip_flush_once;   /* 本帧内容尚未就绪：跳过本次 EPD 刷新，等排版完成后的重绘 */
   extern volatile int ui_request_shutdown;
   extern volatile int ui_freeze;   /* 电源键长按：退出主循环→关机页→休眠 */
+  /* 抖动允许输出的最低灰阶级别（msh: grayfloor <0..15>）。
+   *
+   * 本机面板的全刷响应在第 5 级有个回跳：0~4 是一条从黑到白的斜坡，5~15 是另一条。
+   * 两条各自单调，但合起来不单调——第 5 级比第 3、4 级还黑。标定表假设单调，
+   * 表达不了这个回跳。实际做法是只用 5~15 这 11 级，范围一样是黑到白，
+   * 级别少 5 个但保证单调。 */
+  extern volatile int g_gray_level_floor;
+  /* 灰阶诊断图把界面冻住供拍照：到点自动解冻，避免屏幕永远不更新。0 = 不过期。 */
+  extern volatile rt_tick_t ui_freeze_deadline;
+  void ui_freeze_release(void);   /* 立刻解冻并清掉自动解冻期限 */
   extern volatile int ui_usb_mode_request;  /* 手动请求进入 USB 存储模式（文件页「U 盘模式」） */
+  /* 存储卸载/下电前置 1：封面、书架扫描、相册缩略图工作线程在任务边界停住，
+   * 避免卸载文件系统时线程仍在读 sdcard（elm UAF）。完成后清 0 恢复。 */
+  extern volatile int ui_storage_pause_req;
+  /* 长任务（建索引、大图解码）周期性调用，刷新 UI 心跳，避免看门狗误复位。 */
+  void ui_heartbeat_feed(void);
+  /* 残影压力测试：msh ghosttest 置周期数，主循环执行测试图案序列。 */
+  extern volatile int ui_ghost_test_cycles;
   /* 电源键长按状态（按键线程写、主循环读） */
   extern volatile int g_pwr_down;
   extern volatile rt_tick_t g_pwr_down_ms;
@@ -161,6 +168,8 @@ class UiGestureRecognizer
 public:
   // 喂入一个触摸采样；完成一次手势时填充 out 并返回 true
   bool feed(const UiTouchEvent &evt, UiInput &out);
+  // 屏刷新期间丢弃触摸后清掉按压状态，避免下一次按下被当成补发双击
+  void reset() { m_active = false; m_last_tick = 0; }
 
 private:
   bool m_active = false;
@@ -184,6 +193,11 @@ namespace UiServices
   int batteryPercent();
   bool batteryCharging();
 }
+
+// 当前时间（东八区）；没有 RTC 时返回 -1 / 0
+void ui_get_clock(int *hh, int *mm);
+// 当前日期：月 / 日 / 星期（0 = 周日）；没有 RTC 时返回 0
+void ui_get_date(int *mon, int *day, int *wday);
 
 // 顶部状态栏（绝对坐标）。左右图标，中间暂不画文字（全局字体尺寸可变）。
 void ui_draw_status_bar(Renderer *renderer);

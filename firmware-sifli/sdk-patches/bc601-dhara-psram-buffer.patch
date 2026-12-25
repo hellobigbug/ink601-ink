@@ -1,0 +1,331 @@
+diff --git a/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c b/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c
+index 77b82a7a..aed3df9d 100644
+--- a/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c
++++ b/rtos/rtthread/components/dfs/filesystems/elmfat/dfs_elm.c
+@@ -18,10 +18,24 @@
+  */
+ 
+ #include <rtthread.h>
++#include "epub_mem.h"  /* BC601: dhara NAND buffers from PSRAM to spare SRAM heap */
++
+ #include "ffconf.h"
+ #include "ff.h"
+ #include <string.h>
+ 
++/* BC601: NAND(MTD) 卷的 FATFS（含 4KB 窗口缓冲）走 PSRAM 省 SRAM 堆；
++ * TF/SD 块设备保留 SRAM，规避 DMA 窗口缓冲一致性风险。 */
++static int fatfs_psram(rt_device_t dev)
++{
++    (void)dev;
++    return 1;  /* BC601: 所有 FATFS 走 PSRAM（含 TF），SRAM 堆才够触摸/扫描线程 */
++}
++static void fatfs_free_dev(rt_device_t dev, FATFS *fat)
++{
++    if (fatfs_psram(dev)) epub_mem_free(fat); else rt_free(fat);
++}
++
+ //dfs_elm.c time.h conflicts with wtime.inl
+ #if defined(_MSC_VER) && !defined(_INC_TIME_INL)
+     #define _INC_TIME_INL
+@@ -130,7 +144,7 @@ int dfs_elm_mount(struct dfs_filesystem *fs, unsigned long rwflag, const void *d
+         }
+     }
+ #ifndef RT_USING_STATIC_FAT_VOLUME
+-    fat = (FATFS *)rt_malloc(sizeof(FATFS));
++    fat = fatfs_psram(fs->dev_id) ? (FATFS *)epub_mem_malloc(sizeof(FATFS)) : (FATFS *)rt_malloc(sizeof(FATFS));
+     if (fat == RT_NULL)
+     {
+         disk[index] = RT_NULL;
+@@ -154,7 +168,7 @@ int dfs_elm_mount(struct dfs_filesystem *fs, unsigned long rwflag, const void *d
+             f_mount(RT_NULL, (const TCHAR *)logic_nbr, 1);
+             disk[index] = RT_NULL;
+ #ifndef RT_USING_STATIC_FAT_VOLUME
+-            rt_free(fat);
++            fatfs_free_dev(fs->dev_id, fat);
+ #endif
+             return -ENOMEM;
+         }
+@@ -178,7 +192,7 @@ __err:
+     f_mount(RT_NULL, (const TCHAR *)logic_nbr, 1);
+     disk[index] = RT_NULL;
+ #ifndef RT_USING_STATIC_FAT_VOLUME
+-    rt_free(fat);
++    fatfs_free_dev(fs->dev_id, fat);
+ #endif
+     return elm_result_to_dfs(result);
+ }
+@@ -207,7 +221,7 @@ int dfs_elm_unmount(struct dfs_filesystem *fs)
+     fs->data = RT_NULL;
+     disk[index] = RT_NULL;
+ #ifndef RT_USING_STATIC_FAT_VOLUME
+-    rt_free(fat);
++    fatfs_free_dev(fs->dev_id, fat);
+ #endif
+ 
+     return RT_EOK;
+@@ -256,7 +270,7 @@ int dfs_elm_mkfs(rt_device_t dev_id)
+         }
+         else
+         {
+-            fat = (FATFS *)rt_malloc(sizeof(FATFS));
++            fat = fatfs_psram(dev_id) ? (FATFS *)epub_mem_malloc(sizeof(FATFS)) : (FATFS *)rt_malloc(sizeof(FATFS));
+             if (fat == RT_NULL)
+             {
+                 rt_free(work); /* release memory */
+@@ -321,7 +335,7 @@ int dfs_elm_mkfs(rt_device_t dev_id)
+     /* check flag status, we need clear the temp driver stored in disk[] */
+     if (flag == FSM_STATUS_USE_TEMP_DRIVER)
+     {
+-        rt_free(fat);
++        fatfs_free_dev(dev_id, fat);
+         f_mount(RT_NULL, logic_nbr, (BYTE)index);
+         disk[index] = RT_NULL;
+         /* close device */
+@@ -457,7 +471,7 @@ int dfs_elm_open(struct dfs_fd *file)
+             mode |= FA_CREATE_NEW;
+ 
+         /* allocate a fd */
+-        fd = (FIL *)rt_malloc(sizeof(FIL));
++        fd = (FIL *)epub_mem_malloc(sizeof(FIL));
+         if (fd == RT_NULL)
+         {
+ #if FF_VOLUMES > 1
+@@ -486,7 +500,7 @@ int dfs_elm_open(struct dfs_fd *file)
+         else
+         {
+             /* open failed, return */
+-            rt_free(fd);
++            epub_mem_free(fd);
+             return elm_result_to_dfs(result);
+         }
+     }
+@@ -524,7 +538,7 @@ int dfs_elm_close(struct dfs_fd *file)
+                 rt_free(fd->cltbl);
+                 fd->cltbl = NULL;
+             }
+-            rt_free(fd);
++            epub_mem_free(fd);
+         }
+     }
+ 
+@@ -1031,6 +1045,9 @@ typedef struct
+     struct dhara_map map;
+     uint8_t *page_buffer;
+     struct dhara_nand nand;
++#ifdef BC601_RAW_BLOCK_DISK
++    bool raw;   /* 普通块设备（TF 卡 / SD），不走 dhara，直接转发给块设备 */
++#endif
+ } dhara_dev_t;
+ 
+ L2_CACHE_RET_BSS_SECT_BEGIN(dhara_devs)
+@@ -1078,6 +1095,121 @@ int dhara_devs_init(void)
+     return 0;
+ }
+ INIT_COMPONENT_EXPORT(dhara_devs_init);
++
++/* ---- USB MSC block view of the elm-dhara volume ----
++ * raw NAND 上是 dhara 日志而非 FAT，MSC 直接读 raw 盘必然失败；
++ * 这里用与 elm FAT 同一个 dhara map 实例导出 512e 块设备（Windows 兼容），
++ * 页内偏移用 bounce 缓冲翻译。USB 存储模式期间 elm 已卸载，无并发。 */
++static rt_err_t _elmblk_control(rt_device_t dev, int cmd, void *args)
++{
++    dhara_dev_t *d = &dhara_devs[0];
++    (void)dev;
++    if (!d->initialized) return -RT_ERROR;
++    if (cmd == RT_DEVICE_CTRL_BLK_GETGEOME)
++    {
++        struct rt_device_blk_geometry *g = (struct rt_device_blk_geometry *)args;
++        rt_uint32_t ss = (1u << d->nand.log2_page_size);
++        g->bytes_per_sector = 512;
++        g->sector_count = dhara_map_capacity(&d->map) * (ss / 512);
++        g->block_size = 512;
++        return RT_EOK;
++    }
++    if (cmd == RT_DEVICE_CTRL_BLK_SYNC)
++    {
++        dhara_error_t err = DHARA_E_NONE;
++        return dhara_map_sync(&d->map, &err) ? -RT_EIO : RT_EOK;
++    }
++    return -RT_EINVAL;
++}
++
++/* P0-1 修：MSC 反弹缓冲必须独立于 dhara 内部 scratch（page_buffer）。
++ * dhara_map_write→push_meta 每次写后覆盖 page_buffer，若复用做数据缓冲，
++ * 同页多扇区写会把元数据垃圾 prog 回 NAND，静默损坏 FAT。 */
++static uint8_t *_elmblk_bounce;
++static rt_uint32_t _elmblk_bounce_size;
++static uint8_t *_elmblk_buf(rt_uint32_t ss)
++{
++    if (_elmblk_bounce && _elmblk_bounce_size == ss) return _elmblk_bounce;
++    if (_elmblk_bounce) rt_free(_elmblk_bounce);
++    _elmblk_bounce = (uint8_t *)rt_malloc(ss);
++    _elmblk_bounce_size = _elmblk_bounce ? ss : 0;
++    return _elmblk_bounce;
++}
++
++static rt_size_t _elmblk_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_size_t count)
++{
++    dhara_dev_t *d = &dhara_devs[0];
++    rt_size_t i;
++    rt_uint32_t ss, spp;
++    long cached = -1;
++    dhara_error_t err;
++    uint8_t *pb;
++    (void)dev;
++    if (!d->initialized) return 0;
++    ss = (1u << d->nand.log2_page_size);
++    pb = _elmblk_buf(ss);
++    if (!pb) return 0;
++    spp = ss / 512;
++    for (i = 0; i < count; i++)
++    {
++        rt_off_t lba = pos + (rt_off_t)i;
++        long page = (long)(lba / spp);
++        rt_uint32_t off = (rt_uint32_t)(lba % spp) * 512;
++        if (page != cached)
++        {
++            if (dhara_map_read(&d->map, (dhara_sector_t)page, pb, &err))
++                break;
++            cached = page;
++        }
++        rt_memcpy((uint8_t *)buffer + i * 512, pb + off, 512);
++    }
++    return i;
++}
++
++static rt_size_t _elmblk_write(rt_device_t dev, rt_off_t pos, const void *buffer, rt_size_t count)
++{
++    dhara_dev_t *d = &dhara_devs[0];
++    rt_size_t i;
++    rt_uint32_t ss, spp;
++    long cached = -1;
++    dhara_error_t err;
++    uint8_t *pb;
++    (void)dev;
++    if (!d->initialized) return 0;
++    ss = (1u << d->nand.log2_page_size);
++    pb = _elmblk_buf(ss);
++    if (!pb) return 0;
++    spp = ss / 512;
++    for (i = 0; i < count; i++)
++    {
++        rt_off_t lba = pos + (rt_off_t)i;
++        long page = (long)(lba / spp);
++        rt_uint32_t off = (rt_uint32_t)(lba % spp) * 512;
++        if (page != cached)
++        {
++            if (dhara_map_read(&d->map, (dhara_sector_t)page, pb, &err))
++                break;
++            cached = page;
++        }
++        rt_memcpy(pb + off, (const uint8_t *)buffer + i * 512, 512);
++        if (dhara_map_write(&d->map, (dhara_sector_t)page, pb, &err))
++            break;
++    }
++    return i;
++}
++
++static struct rt_device _elmblk_dev;
++static int dfs_elm_dhara_blk_register(void)
++{
++    rt_memset(&_elmblk_dev, 0, sizeof(_elmblk_dev));
++    _elmblk_dev.type = RT_Device_Class_Block;
++    _elmblk_dev.read = _elmblk_read;
++    _elmblk_dev.write = _elmblk_write;
++    _elmblk_dev.control = _elmblk_control;
++    return rt_device_register(&_elmblk_dev, "elmblk0",
++                              RT_DEVICE_FLAG_RDWR | RT_DEVICE_FLAG_REMOVABLE);
++}
++INIT_COMPONENT_EXPORT(dfs_elm_dhara_blk_register);
+ static struct rt_device h_dhara[FF_VOLUMES];
+ #ifdef USING_FAT_CHECK
+     int cmd_fsck(int argc, char **argv);
+@@ -1093,6 +1225,15 @@ DSTATUS disk_initialize(BYTE drv)
+     RT_ASSERT(drv < FF_VOLUMES);
+ 
+     dhara_dev = &dhara_devs[drv];
++#ifdef BC601_RAW_BLOCK_DISK
++    if (disk[drv]->type != RT_Device_Class_MTD)
++    {
++        /* TF 卡等裸块设备：没有 FTL，按扇区直接读写 */
++        dhara_dev->raw = true;
++        dhara_dev->initialized = true;
++        return 0;
++    }
++#endif
+     // if (!dhara_dev->initialized)
+     {
+         err = rt_device_control(disk[drv], RT_DEVICE_CTRL_BLK_GETGEOME, &geometry);
+@@ -1124,14 +1265,14 @@ DSTATUS disk_initialize(BYTE drv)
+             }
+             if (dhara_dev->page_buffer)
+             {
+-                rt_free(dhara_dev->page_buffer);
++                epub_mem_free(dhara_dev->page_buffer);
+             }
+             if (dhara_dev->nand.meta_buf)
+             {
+-                rt_free(dhara_dev->nand.meta_buf);
++                epub_mem_free(dhara_dev->nand.meta_buf);
+             }
+-            dhara_dev->page_buffer = rt_malloc(nand_dev->page_size);
+-            dhara_dev->nand.meta_buf = rt_malloc(nand_dev->page_size);
++            dhara_dev->page_buffer = epub_mem_malloc(nand_dev->page_size);
++            dhara_dev->nand.meta_buf = epub_mem_malloc(nand_dev->page_size);
+             RT_ASSERT(dhara_dev->page_buffer);
+             RT_ASSERT(dhara_dev->nand.meta_buf);
+ #else
+@@ -1249,6 +1390,12 @@ DRESULT disk_read(BYTE drv, BYTE *buff, DWORD sector, UINT count)
+     rt_uint32_t sector_size;
+ 
+     RT_ASSERT(drv < FF_VOLUMES);
++#ifdef BC601_RAW_BLOCK_DISK
++    if (dhara_devs[drv].raw)
++    {
++        return rt_device_read(disk[drv], sector, buff, count) == count ? RES_OK : RES_ERROR;
++    }
++#endif
+ 
+     // rt_kprintf("dr:%d,%d\n", sector, count);
+     // read *count* consecutive sectors
+@@ -1278,6 +1425,12 @@ DRESULT disk_write(BYTE drv, const BYTE *buff, DWORD sector, UINT count)
+     rt_uint32_t sector_size;
+ 
+     RT_ASSERT(drv < FF_VOLUMES);
++#ifdef BC601_RAW_BLOCK_DISK
++    if (dhara_devs[drv].raw)
++    {
++        return rt_device_write(disk[drv], sector, buff, count) == count ? RES_OK : RES_ERROR;
++    }
++#endif
+     //rt_kprintf("disk_write:%d,%d\n", sector, count);
+     // write *count* consecutive sectors
+     sector_size = (1 << dhara_devs[drv].nand.log2_page_size);
+@@ -1339,6 +1492,27 @@ DRESULT disk_ioctl(BYTE drv, BYTE ctrl, void *buff)
+ 
+ 
+     RT_ASSERT(drv < FF_VOLUMES);
++#ifdef BC601_RAW_BLOCK_DISK
++    if (dhara_devs[drv].raw)
++    {
++        struct rt_device_blk_geometry g;
++        if (ctrl == GET_SECTOR_COUNT)
++        {
++            if (rt_device_control(disk[drv], RT_DEVICE_CTRL_BLK_GETGEOME, &g) != RT_EOK) return RES_ERROR;
++            *(DWORD *)buff = g.sector_count;
++            return RES_OK;
++        }
++        if (ctrl == GET_SECTOR_SIZE)
++        {
++            if (rt_device_control(disk[drv], RT_DEVICE_CTRL_BLK_GETGEOME, &g) != RT_EOK) return RES_ERROR;
++            *(WORD *)buff = g.bytes_per_sector;
++            return RES_OK;
++        }
++        if (ctrl == GET_BLOCK_SIZE) { *(DWORD *)buff = 1; return RES_OK; }
++        if (ctrl == CTRL_SYNC)  { rt_device_control(disk[drv], RT_DEVICE_CTRL_BLK_SYNC, RT_NULL); return RES_OK; }
++        return RES_OK;
++    }
++#endif
+     //rt_kprintf("disk_ioctl:%d\n", ctrl);
+ 
+     map = &dhara_devs[drv].map;

@@ -22,6 +22,7 @@ void screen_load_full_refresh_period(void);
 
 // 蓝牙 UI 状态（由设置页控制）
 extern bool bluetooth_ui_enabled;
+extern volatile int bluetooth_start_failed;
 // 蓝牙待切换标志（设置页点击时设置，主循环执行完操作后清除）
 extern bool bluetooth_pending_toggle;
 // 蓝牙连接状态：0=断开，1=已连接

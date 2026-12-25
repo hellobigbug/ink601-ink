@@ -10,8 +10,23 @@
 
 /* USB MSC 读路径诊断快照（单线环境下事后通过 msh usbdiag 读取） */
 volatile unsigned int g_msc_seq, g_msc_done, g_msc_stage, g_msc_pos, g_msc_cnt;
+/* 主机读盘失败的两类原因：没等到主循环卸载完成（并发保护生效）、
+ * 或底层 sd0 读回来是 0（卡没上电/引脚被复用/卡本身读不动）。
+ * U 盘模式期间串口被电脑占走，日志看不到，只能靠计数器事后查。 */
+volatile unsigned int g_msc_notready, g_msc_readfail;
+/* 主循环完成 / 与 /sdcard 卸载后才置 1；此前主机发来的扇区读写先等待，
+ * 避免 PC 枚举后抢在卸载前读 sd0（与 FatFs 并发）。 */
+volatile int g_usb_storage_ready;
 
 static rt_device_t _backend_dev;
+/* 返回 1 = 主循环已完成卸载可以访问；0 = 超时。
+ * 超时绝不能放行：此时本地 FatFs 可能仍挂载，放行会与文件系统并发访问 sd0。 */
+static int _wait_storage_ready(void)
+{
+    for (int i = 0; i < 500 && !g_usb_storage_ready; ++i)
+        rt_thread_mdelay(10);
+    return g_usb_storage_ready ? 1 : 0;
+}
 static rt_device_t _backend(void)
 {
     rt_device_t d = _backend_dev;
@@ -83,6 +98,7 @@ static void _vbr_scale(uint8_t *p, int mul)
 
 static rt_size_t _usbdisk_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_size_t count)
 {
+    if (!_wait_storage_ready()) { g_msc_notready++; return 0; }
     rt_device_t b = _backend();
     (void)dev;
     if (!b) return 0;
@@ -95,6 +111,7 @@ static rt_size_t _usbdisk_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_s
     g_msc_stage = 2;
     rt_size_t n = rt_device_read(b, pos, ab, count);
     g_msc_stage = 3; g_msc_done++;
+    if (!n) g_msc_readfail++;
     if (n) rt_memcpy(buffer, ab, n * 512);
     if (n && pos == 0 && _is_elm(b)) _vbr_scale((uint8_t *)buffer, 4);
     rt_free_align(ab);
@@ -103,6 +120,7 @@ static rt_size_t _usbdisk_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_s
 
 static rt_size_t _usbdisk_write(rt_device_t dev, rt_off_t pos, const void *buffer, rt_size_t count)
 {
+    if (!_wait_storage_ready()) return 0;
     rt_device_t b = _backend();
     (void)dev;
     if (!b) return 0;

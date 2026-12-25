@@ -71,7 +71,9 @@ typedef struct CachedGlyph {
 
 #define CACHE_HASH_SIZE  256
 #define CACHE_HASH_MASK  (CACHE_HASH_SIZE - 1)
-#define CACHE_MAX_MEMORY (3 * 1024 * 1024)
+/* 字形缓存上限：3MB 时 PSRAM 池容易被打满导致 new 返回 NULL（未判空的 new 直接崩）。
+ * 降到 1.5MB 后翻页仍能覆盖当前页常用字，LRU 淘汰多几次但不会把池吃干净。 */
+#define CACHE_MAX_MEMORY (1536 * 1024)
 
 static CachedGlyph *g_hash_table[CACHE_HASH_SIZE];
 static CachedGlyph  g_lru_sentinel;
@@ -513,7 +515,15 @@ static inline int imax(int a, int b) { return a > b ? a : b; }
 static inline int glyph_cov(const uint8_t *bitmap, int bw, int x, int y) {
     uint8_t b = bitmap[y * bw + (x >> 1)];
     int c = (x & 1) ? (b >> 4) : (b & 0x0F);
-    return g_text_bw ? (c >= 8 ? 15 : 0) : c;   /* 纯黑白：覆盖率过半才算笔画 */
+    if (g_text_bw) return c >= 8 ? 15 : 0;   /* 纯黑白：覆盖率过半才算笔画 */
+    /* Anti-aliased UI text, styled like the reader body text (which reads crisp on this
+     * panel): coverage is gamma-lifted so edges are darker, and the darkest edge steps
+     * (gray levels 4..1, which develop too light here) are drawn solid black. */
+    static const uint8_t lift[16] = {0, 4, 5, 7, 8, 9, 9, 10, 11, 12, 12, 15, 15, 15, 15, 15};
+    return lift[c];
+    /* Gray coverage 11..14 maps to gray levels 4..1, which develop too light on this panel
+     * and thin the strokes on pages refreshed with the gray waveform. Draw them solid black. */
+    return c >= 11 ? 15 : c;
 }
 /* 写一个半字节（屏幕行 v 处的像素），另一侧保持不变 */
 static inline void nib_put(uint8_t *col, int v, int c, const uint8_t *lut) {
@@ -694,12 +704,33 @@ enum EpdDrawError epd_write_string(const EpdFont *font, const char *string, int 
 /*==========================================================================
  * Built-in font + blocking preheat
  *========================================================================*/
+#include "kiiko_board_config.h"
+#if !KIIKO_FONT_EXTERNAL
 extern const uint8_t epub_ttf_data[];
 extern const int epub_ttf_data_size;
+#endif
+extern const uint8_t epub_serif_ttf_data[];
+extern const int epub_serif_ttf_data_size;
 
+/* 内置界面字体 = 系统默认字体（思源宋体裁剪版）。 */
 int epd_font_ft_init_builtin(int pixel_size) {
-    ulog_i(LOG_TAG, "Loading built-in TTF font (%d bytes)", epub_ttf_data_size);
+    ulog_i(LOG_TAG, "Loading built-in serif TTF font (%d bytes)", epub_serif_ttf_data_size);
+    return epd_font_ft_init(epub_serif_ttf_data, epub_serif_ttf_data_size, pixel_size);
+}
+
+/* 书籍原版字体（思源黑体），仅在字体管理器明确选中时使用。 */
+int epd_font_ft_init_builtin_sans(int pixel_size) {
+#if KIIKO_FONT_EXTERNAL
+    /* 外置黑体：从 NAND assets 文件加载（FreeType 按需读盘，不占 PSRAM），
+     * 文件缺失/损坏回退内嵌宋体，界面与阅读始终有字可用。 */
+    if (epd_font_ft_init_from_file(KIIKO_SANS_ASSET_PATH, pixel_size) == 0)
+        return 0;
+    ulog_w(LOG_TAG, "sans asset unavailable, fallback to serif");
+    return epd_font_ft_init_builtin(pixel_size);
+#else
+    ulog_i(LOG_TAG, "Loading built-in sans TTF font (%d bytes)", epub_ttf_data_size);
     return epd_font_ft_init(epub_ttf_data, epub_ttf_data_size, pixel_size);
+#endif
 }
 
 void epd_font_ft_preheat(const char *text) {
@@ -721,16 +752,16 @@ void epd_font_ft_preheat(const char *text) {
 static rt_thread_t g_preheat_thread = RT_NULL;
 static volatile int g_preheat_stop = 0;
 static volatile int g_preheat_running = 0;
-static char *g_preheat_text = NULL;
 static volatile int g_ft_fg_drawing = 0;   /* 前台正在绘制文字：预热线程暂停 */
 
 void epd_font_ft_fg_drawing(int on) { g_ft_fg_drawing = on; }
 
 static void preheat_thread_entry(void *param)
 {
-    (void)param;
-    g_preheat_running = 1;
-    const uint8_t *p = (const uint8_t *)g_preheat_text;
+    /* 文本缓冲由线程独占：退出时自行释放。stop 超时后也不碰这块内存，
+     * 避免旧版“超时即 free”造成的 UAF / 双重释放。 */
+    char *text = (char *)param;
+    const uint8_t *p = (const uint8_t *)text;
     uint32_t cp;
     int total = 0, old_count = g_cache_count;
     /* 预热的是启动时刻的 字体/字号/字重。UI 画小字时会临时改全局字号，
@@ -772,7 +803,7 @@ static void preheat_thread_entry(void *param)
     ulog_i(LOG_TAG, "Async preheat done: %d chars, %d new glyphs, total=%d (%d KB)",
            total, g_cache_count - old_count, g_cache_count, g_cache_memory / 1024);
 
-    if (g_preheat_text) { rt_free(g_preheat_text); g_preheat_text = NULL; }
+    rt_free(text);
     g_preheat_running = 0;
 }
 
@@ -780,14 +811,17 @@ void epd_font_ft_preheat_async(const char *text)
 {
     if (!text || !g_font_valid) return;
     epd_font_ft_preheat_stop();
+    /* 上一轮超时仍未退出时不再启动新预热：预热只是缓存优化，跳过即可，
+     * 避免两个预热线程互相干扰停止标志。 */
+    if (g_preheat_running) { ulog_w(LOG_TAG, "Async preheat: previous still running, skip"); return; }
 
     int len = strlen(text);
-    g_preheat_text = (char *)rt_malloc(len + 1);
-    if (!g_preheat_text) { ulog_e(LOG_TAG, "Async preheat: malloc failed (%d)", len+1); return; }
-    memcpy(g_preheat_text, text, len + 1);
+    char *copy = (char *)rt_malloc(len + 1);
+    if (!copy) { ulog_e(LOG_TAG, "Async preheat: malloc failed (%d)", len+1); return; }
+    memcpy(copy, text, len + 1);
     g_preheat_stop = 0;
 
-    g_preheat_thread = rt_thread_create("ft_pre", preheat_thread_entry, RT_NULL,
+    g_preheat_thread = rt_thread_create("ft_pre", preheat_thread_entry, copy,
                                          16384, 25, 10);
     if (g_preheat_thread) {
         g_preheat_running = 1;   /* 创建即 running：消除 startup 前 stop 误判已退出的窗口 */
@@ -795,7 +829,7 @@ void epd_font_ft_preheat_async(const char *text)
         ulog_i(LOG_TAG, "Async preheat thread started (%d bytes)", len);
     } else {
         ulog_e(LOG_TAG, "Failed to create preheat thread");
-        rt_free(g_preheat_text); g_preheat_text = NULL;
+        rt_free(copy);
     }
 }
 
@@ -806,11 +840,11 @@ void epd_font_ft_preheat_stop(void)
     if (g_preheat_thread != RT_NULL) {
         for (int i = 0; i < 500 && g_preheat_running; i++)
             rt_thread_delay(rt_tick_from_millisecond(10));
-        if (g_preheat_running) ulog_e(LOG_TAG, "Preheat thread did not exit!");
+        /* 超时不释放任何内存：线程仍持有文本缓冲，会在退出时自行释放。
+         * stop 标志保持 1，线程恢复执行后立即退出；期间不启动新预热。 */
+        if (g_preheat_running) ulog_e(LOG_TAG, "Preheat thread did not exit in 5s, detached");
         g_preheat_thread = RT_NULL;
     }
-    if (g_preheat_text) { rt_free(g_preheat_text); g_preheat_text = NULL; }
-    g_preheat_stop = 0;
 }
 
 int epd_font_ft_preheat_is_running(void) { return g_preheat_running; }

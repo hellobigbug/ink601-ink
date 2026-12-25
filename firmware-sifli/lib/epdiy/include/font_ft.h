@@ -32,6 +32,8 @@ int epd_font_ft_init_from_file(const char *path, int pixel_size);
  * Initialize using the built-in compiled TTF font (epub_ttf_data in Flash).
  */
 int epd_font_ft_init_builtin(int pixel_size);
+/* 书籍原版字体（思源黑体）；系统默认字体见 epd_font_ft_init_builtin。 */
+int epd_font_ft_init_builtin_sans(int pixel_size);
 
 /**
  * Shut down the font engine and free all cached glyphs.

@@ -2,6 +2,7 @@
 #include "SF32Paper.h"
 #include "SF32PaperRenderer.h"
 #include <hourglass.h>
+#include <errno.h>
 #include "SF32_ButtonControls.h"
 #include "SF32_TouchControls.h"
 #ifndef SF32LB57X
@@ -18,6 +19,8 @@ extern "C" {
     #include "drv_flash.h"
 #endif /* _WIN32 */
 #include "font_ft.h"
+#include "nand_extra.h"
+#include "blackbox.h"
 extern const EpdFont regular_font;
 extern const EpdFont bold_font;
 extern const EpdFont italic_font;
@@ -25,6 +28,8 @@ extern const EpdFont bold_italic_font;
 extern void SD_card_power_off();
 extern void SD_card_power_on();
 extern rt_err_t msd_reinit(void);
+/* spi_msd.c 里定义、头文件没声明：开机阶段初始化失败时会自己把 spi 设备注销 */
+extern int rt_spi_msd_init(void);
 extern void PowerDownCustom(void);
 }
 extern Battery *battery;
@@ -223,6 +228,69 @@ Renderer *SF32Paper::get_renderer()
       hourglass_height);
 #endif
 }
+/* TF 卡自愈：复位后卡可能停在旧状态（开机 ACMD41 超时 → rt_spi_msd_init 失败并把
+ * spi 设备注销），此时 sd0 根本没注册，/sdcard 只是内部 Flash 上的空目录，书全部打不开。
+ * 这里做「引脚断电 → 重新注册 sd0 → 挂载」，最多 3 次。返回 0 表示 /sdcard 已挂好。
+ * 已经挂好时再调是安全的：dfs_mount 发现路径已挂会直接返回 -EINVAL，不动现有挂载。 */
+extern "C" int tf_remount(void)
+{
+    /* 已经挂好就直接返回：断电重初始化会打断正在读写的书（打开中的章节、封面扫描）。
+     * dfs_mount 对已挂载的路径只查表返回 -EINVAL，不会碰设备；没挂过则这次直接挂上。 */
+    if (rt_device_find("sd0"))
+    {
+        rt_set_errno(0);
+        int mr0 = dfs_mount("sd0", "/sdcard", "elm", 0, 0);
+        if (mr0 == 0)
+        {
+            LOG_I("[tf] remount: mounted without power cycle");
+            return 0;
+        }
+        if (rt_get_errno() == -EINVAL)
+            return 0;   /* 路径已挂载：视为就绪 */
+    }
+
+    for (int i = 0; i < 3; i++)
+    {
+        SD_card_power_off();
+        rt_thread_mdelay(60);
+        SD_card_power_on();
+        rt_thread_mdelay(60);
+
+        if (!rt_device_find("sd0"))
+        {
+            /* sd0 不在：整条初始化链重来（内部会重新 attach spi 设备并 msd_init） */
+            if (rt_spi_msd_init() != RT_EOK)
+            {
+                LOG_E("[tf] remount: spi msd init failed try%d", i);
+                rt_thread_mdelay(150);
+                continue;
+            }
+        }
+        else
+        {
+            msd_reinit();
+        }
+        if (!rt_device_find("sd0"))
+        {
+            LOG_E("[tf] remount: sd0 still missing try%d", i);
+            continue;
+        }
+
+        mkdir("/sdcard", 0777);
+        /* sd0 是 STANDALONE：被别处 open 过时 dfs_mount 会 EBUSY，先关一次 */
+        rt_device_t sd = rt_device_find("sd0");
+        if (sd && (sd->open_flag & RT_DEVICE_OFLAG_OPEN))
+            rt_device_close(sd);
+        int mr = dfs_mount("sd0", "/sdcard", "elm", 0, 0);
+        LOG_I("[tf] remount try%d r=%d", i, mr);
+        if (mr == 0)
+            return 0;
+        rt_thread_mdelay(100);
+    }
+    LOG_E("[tf] remount failed");
+    return -1;
+}
+
 void SF32Paper::start_filesystem()
 {
     LOG_I("SF32Paper::start_filesystem");
@@ -320,8 +388,24 @@ void SF32Paper::start_filesystem()
         else
         {
             LOG_E("mount TF sd0 to /sdcard fail\n");
+            /* 卡在但挂不上：走自愈（断电重上电 + 重新注册 + 重挂） */
+            if (tf_remount() == 0)
+                LOG_I("mount TF sd0 to /sdcard success after remount\n");
         }
     }
+    else
+    {
+        /* 开机阶段 sd0 初始化失败：没有设备就永远挂不上，必须重新注册 */
+        LOG_E("sd0 not registered, try remount\n");
+        if (tf_remount() == 0)
+            LOG_I("mount TF sd0 to /sdcard success after remount\n");
+    }
+
+    /* NAND 空闲区扩展卷：assets(字体/资源) 与 cache(预渲染/缓存/黑匣子)。
+     * 挂上后初始化黑匣子（安装 fault 钩子 + 落盘上次崩溃快照）。 */
+    nand_extra_init();
+    blackbox_init();
+    blackbox_note("fs-ready");
 
 #endif /* _WIN32 */
 }

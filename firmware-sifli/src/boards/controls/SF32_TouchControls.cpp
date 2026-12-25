@@ -6,6 +6,8 @@
 
 #include "drv_touch.h"
 
+extern "C" int epd_display_scan_busy(void);
+
 /* bc_601 触摸链路诊断：由 msh tpstat 读取 */
 extern "C" {
 volatile unsigned bc601_ui_calls, bc601_ui_downs, bc601_ui_ups, bc601_ui_hits;
@@ -45,6 +47,19 @@ rt_err_t SF32_TouchControls::tp_rx_indicate(rt_device_t dev, rt_size_t size)
         static bool s_pressed = false;
         static rt_tick_t s_last_send = 0;
         static int s_last_x = 0, s_last_y = 0;
+        /* 刷屏期间 GT967 会被 EPD 驱动噪声误报；不入队，避免一次翻页变两次。 */
+        if (epd_display_scan_busy())
+        {
+            s_pressed = false;
+            return RT_EOK;
+        }
+        /* 睡眠态只认电源键：触摸既不入队也不唤醒主循环。
+         * 同时清掉按压状态，唤醒后第一下触摸仍按 DOWN 处理。 */
+        if (ui_touch_sleeping)
+        {
+            s_pressed = false;
+            return RT_EOK;
+        }
         UiTouchEvent evt;
         bool send = false;
         rt_tick_t now = rt_tick_get();
@@ -76,6 +91,7 @@ rt_err_t SF32_TouchControls::tp_rx_indicate(rt_device_t dev, rt_size_t size)
         {
             evt.x = x;
             evt.y = y;
+            evt.ms = (uint32_t)rt_tick_get_millisecond();
             if (rt_mq_send(ui_touch_queue, &evt, sizeof(evt)) == RT_EOK)
             {
                 if (evt.evt == UI_TP_DOWN)

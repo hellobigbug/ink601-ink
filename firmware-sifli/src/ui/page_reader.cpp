@@ -1,44 +1,117 @@
 #include "page_reader.h"
 
 #include <rtthread.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <dfs_posix.h>
 
-#include "EpubList/EpubReader.h"
 #include "Renderer/Renderer.h"
+#include "EpubList/EpubList.h"
+#include "reader_session.h"
 #include "epub_screen.h"
 #include "reading_settings.h"
 #include "page_reading_settings.h"
 #include "overlay_quick.h"
 #include "overlay_reader_toolbar.h"
+#include "page_reader_tools.h"
+#include "bookmarks.h"
 #include "ui_board.h"
 #include "ui_settings.h"
+#include "page_root.h"
+#include "book_progress.h"
+#include "reading_stats.h"
+
+extern "C" void ttf_font_unload(void);
+/* TF 卡自愈重挂（SF32Paper.cpp）：复位后偶发 sd0 没注册 / /sdcard 没挂上 */
+extern "C" int tf_remount(void);
 
 extern EpubListState epub_list_state;
 extern int g_last_read_index;
 extern void save_reading_progress(void);
+extern volatile int g_progress_save_pending;
 
 namespace
 {
-  EpubReader *s_active_reader = nullptr;
-  bool s_settings_changed = false;
+ReaderSession *s_active_reader = nullptr;
+bool s_settings_changed = false;
 
-  const int ID_BG = 299;
-  const int ID_PREV = 301;
-  const int ID_NEXT = 302;
-  const int ID_MENU = 303;
-  const int ID_BACK = 304;
-  const int ID_OVERLAY_BASE = 310;
-
-  /* 阅读页顶部留白。renderer 的 draw_rect/fill_rect 会把 margin_top 叠加到绘制坐标，
-   * 而 overlay_get_rect 返回的是内容坐标；控件表需屏幕坐标，故注册时补同一常量，
-   * 保证绘制与命中基于同一基准（避免魔法数字 +24 漂移）。 */
-  const int kReaderTopInset = 24;
+inline void defer_progress_save()
+{
+  g_progress_save_pending = 1;
 }
 
-EpubReader *ui_reader_active(void)
+const int ID_PREV = 301;
+const int ID_NEXT = 302;
+const int ID_MENU = 303;
+const int ID_BACK = 304;
+
+}
+
+
+/* 顶部浮动栏：返回 / 当前章节名 / 书签 · 目录。只在阅读设置浮层打开时绘制。
+ * 设计稿 x=32,y=44,w=694,h=56,rx=28，白底 2px 黑描边。 */
+void ui_draw_reader_top_bar(Renderer *r, PageReader *page)
 {
-  return s_active_reader;
+  const int x = 32, y = 44, w = 694, h = 56;
+  const int cy = y + h / 2;
+  ui_round_fill(r, x, y, w, h, h / 2, Kk::PAPER);
+  ui_round_stroke_ring(r, x, y, w, h, h / 2, 2, Kk::INK);
+
+  Kk::icon(r, Kk::IC_CHEVRON_L, x + 32, cy, 20, Kk::INK);
+  Kk::text_mid(r, x + 50, cy, "返回", 22, false, Kk::INK);
+
+  /* 当前章节名：优先用目录里对应正文的条目标题，拿不到退回「第 N 章」/ 书名。 */
+  char fallback[128];
+  const char *title = nullptr;
+  const int cur = page->currentSection();
+  const int toc_n = page->tocCount();
+  for (int i = 0; i < toc_n && !title; ++i)
+  {
+    if (page->tocSpine(i) != cur) continue;
+    const char *tt = page->tocTitle(i);
+    if (tt && tt[0]) title = tt;
+  }
+  if (!title)
+  {
+    const char *bt = page->bookTitle();
+    if (page->chapterCount() > 1 || cur > 0 || !bt || !bt[0])
+    {
+      rt_snprintf(fallback, sizeof(fallback), "第 %d 章", cur + 1);
+      title = fallback;
+    }
+    else
+    {
+      title = bt;
+    }
+  }
+  const int max_w = 380;
+  if (Kk::text_width(r, title, 22, true) <= max_w)
+    Kk::text_mid_c(r, Kk::W / 2, cy, title, 22, true, Kk::INK);
+  else
+    Kk::text_mid_fit(r, Kk::W / 2 - max_w / 2, cy, max_w, title, 22, true, Kk::INK);
+
+  /* 当前页是否已加书签：已加时「书签」加粗，前面出现直径 10 的实心黑点。 */
+  const char *path = "";
+  const int bi = page->bookIndex();
+  if (bi >= 0 && bi < epub_list_state.num_epubs) path = epub_list_state.epub_list[bi].path;
+  const bool marked =
+      bookmarks_find(path, page->currentSection(), page->currentPage(),
+                     page->chapterOffset(), (uint16_t)page->bookProgressPermille()) >= 0;
+  Kk::text_mid_r(r, x + w - 28, cy, "目录", 22, false, Kk::INK);
+  const int bm_right = x + w - 28 - 44 - 24;
+  Kk::text_mid_r(r, bm_right, cy, "书签", 22, marked, Kk::INK);
+  if (marked) r->fill_circle(bm_right - 44 - 12, cy, 5, Kk::INK);
+
+  /* 控件最后登记：控件表逆序命中，点栏内按钮不会落到下方设置页/九宫格的空白热区。 */
+  g_ui_controls.add(32, 44, 150, 56, UI_TOP_ID_BACK, UI_CTL_TAP);
+  g_ui_controls.add(536, 44, 102, 56, UI_TOP_ID_BOOKMARK, UI_CTL_TAP);
+  g_ui_controls.add(640, 44, 86, 56, UI_TOP_ID_TOC, UI_CTL_TAP);
+}
+
+bool ui_reader_active(void)
+{
+  return s_active_reader != nullptr;
 }
 
 int PageReader::fontBold() const
@@ -56,9 +129,94 @@ float PageReader::uiLineSpacing() const
   return reading_settings_get_spacing() / 10.0f;
 }
 
+/* msh: dumptext [all|字节数] 或 dumptext <offset> <字节数>
+ * 打印正文 UTF-8 十六进制，用于核对“拆字”和排版取字。 */
+static int dumptext(int argc, char **argv)
+{
+  if (!s_active_reader)
+  {
+    rt_kprintf("dumptext: no active reader\n");
+    return 0;
+  }
+  if (argc > 1 && !strcmp(argv[1], "all"))
+  {
+    int n = argc > 2 ? atoi(argv[2]) : 0x7fffffff;
+    s_active_reader->debugDumpAll(0, n > 0 ? (size_t)n : (size_t)0x7fffffff);
+  }
+  else if (argc > 2)
+  {
+    int off = atoi(argv[1]);
+    int n = atoi(argv[2]);
+    if (off < 0) off = 0;
+    s_active_reader->debugDumpAll((size_t)off, n > 0 ? (size_t)n : 480);
+  }
+  else
+  {
+    int n = argc > 1 ? atoi(argv[1]) : 480;
+    s_active_reader->debugDumpText(n > 0 ? (size_t)n : 480);
+  }
+  return 0;
+}
+MSH_CMD_EXPORT(dumptext, dump text as hex: [all|bytes] or <off> <bytes>);
+
+/* msh: bookprog
+ * 打印当前会话的全书进度（按内容位置算），用来在设备上核对进度数值。
+ * 只读不跳转：加载一章要几 KB 栈，msh 线程只有 4 KB，在这里跳转会栈溢出。 */
+static int bookprog(int argc, char **argv)
+{
+  (void)argc;
+  (void)argv;
+  if (!s_active_reader)
+  {
+    rt_kprintf("bookprog: no active reader\n");
+    return 0;
+  }
+  const int pm = s_active_reader->bookProgressPermille();
+  char pct[24];
+  book_progress_format(pct, (int)sizeof(pct), pm);
+  rt_kprintf("[bookprog] chapter=%d/%d page=%d/%d permille=%d (%s)\n",
+             s_active_reader->chapter() + 1, s_active_reader->chapterCount(),
+             s_active_reader->page() + 1, s_active_reader->pageCount(), pm, pct);
+  return 0;
+}
+MSH_CMD_EXPORT(bookprog, bookprog - print whole-book progress by content position);
+
+/* msh: glyphchk [字节数]
+ * 统计当前页正文的字形覆盖来源，打印没有任何来源的码点。
+ * 用来判断“缺字”是字体没有这个字，还是有字但没画出来。 */
+static int glyphchk(int argc, char **argv)
+{
+  if (!s_active_reader)
+  {
+    rt_kprintf("glyphchk: no active reader\n");
+    return 0;
+  }
+  const size_t n = argc > 1 ? (size_t)atoi(argv[1]) : 900;
+  s_active_reader->debugGlyphReport(n > 0 ? n : 900);
+  return 0;
+}
+MSH_CMD_EXPORT(glyphchk, glyphchk [bytes] - report glyph coverage of the current page);
+
 bool ui_reader_pending_layout(void)
 {
-  return s_active_reader && s_active_reader->has_pending_layout();
+  /* book2 排版在页面切换时同步完成，不需要主循环追后台任务。 */
+  return false;
+}
+
+static int s_prefetch_state = -1;
+
+void ui_reader_prefetch_idle(int max_ms)
+{
+  if (s_active_reader) s_prefetch_state = s_active_reader->prefetchStep(max_ms);
+  else s_prefetch_state = -1;
+}
+
+bool ui_reader_prefetch_active(void)
+{
+  /* 开始下一页预绘后，主循环缩短等待间隔直到画完（通常在一次刷屏内完成）。 */
+  /* 分片排版进行中同样要短间隔：否则每轮 8ms 的推进会被 50ms 的空闲等待拖慢好几倍。 */
+  if (s_active_reader && s_active_reader->layoutPending()) return true;
+  return s_prefetch_state == 0 && s_active_reader != nullptr;
 }
 
 void ui_reader_persist(void)
@@ -71,39 +229,28 @@ void ui_reader_persist(void)
 
 void ui_reader_quiesce(void)
 {
-  /* P0-4：可靠停排版线程（阻塞到退出信号）+ 停字体预热，
-   * 返回后后台线程不再访问文件系统，dfs_unmount 才安全。 */
+  /*
+   * 释放会话持有的 ZIP、字体与章节缓存：U 盘模式卸载文件系统、深度休眠下电前
+   * 必须先做这一步，否则悬空句柄会让 elm/dhara 在卸载后继续读写。
+   * 阅读位置在挂起前已落盘，回到阅读页时按偏移恢复。
+   */
   if (s_active_reader)
   {
-    s_active_reader->quiesce_layout();
+    save_reading_progress();
+    s_active_reader->suspend();
   }
+  /* 已离开阅读页但系统字库仍常驻时也要释放，避免卸载文件系统/下电后悬空。 */
+  ttf_font_unload();
 }
 
-static int uzones(int argc, char **argv)
+void ui_reader_mark_settings_changed(void)
 {
-  (void)argc;
-  (void)argv;
-  EpubReader *r = ui_reader_active();
-  if (!r)
-  {
-    rt_kprintf("uzones: no active reader\n");
-    return 0;
-  }
-  for (int i = 0; i < 12; i++)
-  {
-    int x, y, w, h;
-    if (!r->overlay_get_rect(i, x, y, w, h)) break;
-    rt_kprintf("zone %d: x %d..%d y %d..%d (screen +%d)\n",
-               i, x, x + w, y, y + h, kReaderTopInset);
-  }
-  return 0;
+  s_settings_changed = true;
 }
-MSH_CMD_EXPORT(uzones, print overlay control zones);
 
 PageReader::PageReader(int index)
-    : m_index(index), m_reader(nullptr), m_need_clear(true),
-      m_restore_anchor(false), m_anchor_block(0), m_anchor_line(0),
-      m_sv_valid(false), m_sv_idx(-1), m_sv_sec(0), m_sv_page(0)
+    : m_index(index), m_reader(nullptr),
+      m_sv_valid(false), m_sv_idx(-1), m_sv_sec(0), m_sv_page(0), m_sv_offset(0)
 {
   m_session_start = rt_tick_get_millisecond();
 }
@@ -112,10 +259,7 @@ PageReader::~PageReader()
 {
   if (m_reader)
   {
-    if (s_active_reader == m_reader)
-    {
-      s_active_reader = nullptr;
-    }
+    if (s_active_reader == m_reader) s_active_reader = nullptr;
     delete m_reader;
     m_reader = nullptr;
   }
@@ -124,8 +268,6 @@ PageReader::~PageReader()
 void PageReader::enter(UiApp &app)
 {
   app.resetMargins();
-  /* 进入阅读：先切到用户字体（否则排版用内置字体度量、绘制用用户字体，行高会错）。 */
-  reading_settings_use_reader_face(1);
   if (m_index < 0 || m_index >= epub_list_state.num_epubs)
   {
     rt_kprintf("[ui] reader: invalid book index %d\n", m_index);
@@ -135,95 +277,211 @@ void PageReader::enter(UiApp &app)
   g_last_read_index = m_index;
   m_session_start = rt_tick_get_millisecond();
   m_turns = 0;
+  m_wipe_turns = 0;
+  m_wipe_interval_seen = ui_settings().page_wipe;
+  m_wipe_due = false;
+  m_settle_at = 0;
+  m_wipe_completed_seen = app.renderer() ? app.renderer()->completed_page_wipes() : 0;
+  s_prefetch_state = -1;
+  m_sv_valid = false;
+  m_sv_idx = -1;
   applyReaderMargins();
-  openReader(epub_list_state.epub_list[m_index].current_section);
-  /* 记住打开时的位置：否则开书后第一次翻页会被误判成“换了章节”而做 GC16 全刷 */
-  {
-    const EpubListItem &it0 = epub_list_state.epub_list[m_index];
-    m_turn_sec = it0.current_section;
-    m_turn_page = it0.current_page;
-  }
-  /* 进入书籍直接全刷：把书架/设置留下的残影彻底清掉再显示正文 */
-  app.requestFullRefresh();
+
+  /* 打开书籍：首帧正文落位后做一次全刷，清掉“正在打开”提示页 / 上一页的残影。 */
+  m_full_after_open = true;
+  EpubListItem &item = epub_list_state.epub_list[m_index];
+  const rt_tick_t t_open = rt_tick_get_millisecond();
+  /* 新进度带章节内偏移；旧进度只有页码，偏移为 0 时退回页码定位。 */
+  if (item.current_offset > 0)
+    openReaderAtOffset(item.current_section, item.current_offset);
+  else
+    openReader(item.current_section, item.current_page);
+  rt_kprintf("[open] page enter open=%u ms\n", (unsigned)(rt_tick_get_millisecond() - t_open));
+
+  m_turn_sec = item.current_section;
+  m_turn_page = item.current_page;
+  m_turn_offset = item.current_offset;
 }
 
 void PageReader::leave(UiApp &app)
 {
   (void)app;
-  /* 回到 UI：立刻切回内置字体，避免书架/设置用 30MB 字体重绘（单次可达数秒）。 */
-  reading_settings_use_reader_face(0);
+  m_settle_at = 0;
   if (m_reader)
   {
+    syncStateFromReader();
     save_reading_progress();
-    if (s_active_reader == m_reader)
-    {
-      s_active_reader = nullptr;
-    }
+    /* 本次会话的时长和翻页数累加进累计统计并落盘 */
+    reading_stats_add(sessionMinutes(), pagesTurned());
+    if (s_active_reader == m_reader) s_active_reader = nullptr;
     delete m_reader;
     m_reader = nullptr;
   }
+  reading_settings_use_reader_face(0);
 }
 
-void PageReader::openReader(uint16_t section)
+void PageReader::openReader(int section, int page)
 {
-  Renderer *r = UiServices::renderer();
-  if (!r || m_index < 0 || m_index >= epub_list_state.num_epubs)
-  {
-    return;
-  }
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
   if (m_reader)
   {
+    if (s_active_reader == m_reader) s_active_reader = nullptr;
     delete m_reader;
     m_reader = nullptr;
   }
+
   EpubListItem &item = epub_list_state.epub_list[m_index];
-  m_reader = new EpubReader(item, r);
-  m_reader->set_state_section(section);
-  if (!m_reader->load())
+  ReaderSession *reader = new ReaderSession();
+  bool ok = reader && reader->open(item.path, section, page);
+  if (!ok && reader && !strncmp(item.path, "/sdcard", 7))
+  {
+    /* 卡没挂上时书一定打不开（书架里的条目来自内部 Flash 的缓存索引）：
+     * 先重挂一次再试，避免"看得见书却全都打不开"。 */
+    rt_kprintf("[reader] open failed, try remount TF: %s\n", item.path);
+    if (tf_remount() == 0)
+    {
+      /* 卡回来了：书架条目可能还是没挂卡时扫出来的，让它后台重扫一遍 */
+      shelf_scan_start();
+      ok = reader->open(item.path, section, page);
+    }
+  }
+  if (!ok)
   {
     rt_kprintf("[reader] load failed: %s\n", item.path);
-    delete m_reader;
-    m_reader = nullptr;
+    delete reader;
     s_active_reader = nullptr;
     return;
   }
-  s_active_reader = m_reader;
+  m_reader = reader;
+  s_active_reader = reader;
+  syncStateFromReader();
+}
+
+void PageReader::openReaderAtOffset(int section, unsigned int offset)
+{
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
+  if (m_reader)
+  {
+    if (s_active_reader == m_reader) s_active_reader = nullptr;
+    delete m_reader;
+    m_reader = nullptr;
+  }
+
+  EpubListItem &item = epub_list_state.epub_list[m_index];
+  ReaderSession *reader = new ReaderSession();
+  bool ok = reader && reader->openAt(item.path, section, offset);
+  if (!ok && reader && !strncmp(item.path, "/sdcard", 7))
+  {
+    rt_kprintf("[reader] open failed, try remount TF: %s\n", item.path);
+    if (tf_remount() == 0)
+    {
+      shelf_scan_start();
+      ok = reader->openAt(item.path, section, offset);
+    }
+  }
+  if (!ok)
+  {
+    rt_kprintf("[reader] load failed: %s\n", item.path);
+    delete reader;
+    s_active_reader = nullptr;
+    return;
+  }
+  m_reader = reader;
+  s_active_reader = reader;
+  syncStateFromReader();
+}
+
+void PageReader::syncStateFromReader()
+{
+  if (!m_reader || m_index < 0 || m_index >= epub_list_state.num_epubs) return;
+  EpubListItem &item = epub_list_state.epub_list[m_index];
+  int chapter = m_reader->chapter();
+  int page = m_reader->page();
+  int pages = m_reader->pageCount();
+  if (chapter < 0) chapter = 0;
+  if (page < 0) page = 0;
+  if (pages < 0) pages = 0;
+  item.current_section = (uint16_t)chapter;
+  item.current_page = (uint16_t)page;
+  item.pages_in_current_section = (uint16_t)pages;
+  item.current_offset = (uint32_t)m_reader->chapterOffset();
+  item.progress_permille = (uint16_t)m_reader->bookProgressPermille();
+  const int chapters = m_reader->chapterCount();
+  item.total_sections = (uint16_t)(chapters > 0 ? chapters : 0);
 }
 
 int PageReader::tocCount()
 {
-  return m_reader ? m_reader->toc_count() : 0;
+  return m_reader ? m_reader->navigationCount() : 0;
+}
+
+int PageReader::chapterCount() const
+{
+  return m_reader ? m_reader->chapterCount() : 0;
 }
 
 const char *PageReader::tocTitle(int index)
 {
-  return m_reader ? m_reader->toc_title(index) : "";
+  return m_reader ? m_reader->navigationTitle(index) : "";
 }
 
 int PageReader::tocSpine(int index)
 {
-  return m_reader ? m_reader->toc_spine(index) : -1;
+  return m_reader ? m_reader->navigationChapter(index) : -1;
+}
+
+int PageReader::tocLevel(int index)
+{
+  return m_reader ? m_reader->navigationLevel(index) : 0;
 }
 
 int PageReader::currentSection() const
 {
+  if (m_reader) return m_reader->chapter();
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
   return epub_list_state.epub_list[m_index].current_section;
 }
 
 int PageReader::currentPage() const
 {
+  if (m_reader) return m_reader->page();
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
   return epub_list_state.epub_list[m_index].current_page;
 }
 
-int PageReader::bookProgressPct() const
+int PageReader::pagesInSection() const
 {
+  if (m_reader) return m_reader->pageCount();
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
-  const EpubListItem &it = epub_list_state.epub_list[m_index];
-  if (!it.pages_in_current_section) return 0;
-  int p = (int)it.current_page * 100 / (int)it.pages_in_current_section;
-  return p < 0 ? 0 : p > 100 ? 100 : p;
+  return epub_list_state.epub_list[m_index].pages_in_current_section;
+}
+
+bool PageReader::chapterIsWindowed() const
+{
+  return m_reader && m_reader->chapterIsWindowed();
+}
+
+unsigned int PageReader::chapterOffset() const
+{
+  if (m_reader) return (unsigned int)m_reader->chapterOffset();
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
+  return epub_list_state.epub_list[m_index].current_offset;
+}
+
+int PageReader::bookProgressPermille() const
+{
+  /* 全书进度按内容位置算；大章节分段后页码不代表进度。 */
+  if (m_reader) return m_reader->bookProgressPermille();
+  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
+  return epub_list_state.epub_list[m_index].progress_permille;
+}
+
+bool PageReader::seekToBookPermille(int permille)
+{
+  if (!m_reader) return false;
+  if (!m_reader->seekToBookPermille(permille)) return false;
+  syncStateFromReader();
+  return true;
 }
 
 const char *PageReader::bookTitle() const
@@ -235,25 +493,87 @@ const char *PageReader::bookTitle() const
 void PageReader::jumpToSection(int section)
 {
   if (m_index < 0 || m_index >= epub_list_state.num_epubs || section < 0) return;
-  EpubListItem &it = epub_list_state.epub_list[m_index];
-  it.current_section = (uint16_t)section;
-  it.current_page = 0;
-  it.pages_in_current_section = 0;
-  openReader((uint16_t)section);
-  m_need_clear = true;
-  save_reading_progress();
+  if (m_reader)
+  {
+    (void)m_reader->goToChapter(section, 0);
+    if (m_reader->pageCount() <= 0)
+      openReader(section, 0);
+    else
+      syncStateFromReader();
+  }
+  else
+  {
+    openReader(section, 0);
+  }
+  EpubListItem &item = epub_list_state.epub_list[m_index];
+  m_turn_sec = item.current_section;
+  m_turn_page = item.current_page;
+  m_turn_offset = item.current_offset;
+  defer_progress_save();
 }
 
-void PageReader::jumpToBookmark(int section, int page)
+void PageReader::jumpToToc(int index)
+{
+  if (!m_reader || index < 0) return;
+  if (!m_reader->goToNavigation(index))
+  {
+    const int section = tocSpine(index);
+    if (section >= 0) openReader(section, 0);
+  }
+  else
+  {
+    syncStateFromReader();
+  }
+  EpubListItem &item = epub_list_state.epub_list[m_index];
+  m_turn_sec = item.current_section;
+  m_turn_page = item.current_page;
+  m_turn_offset = item.current_offset;
+  defer_progress_save();
+}
+
+void PageReader::jumpToBookmark(int section, int page, unsigned int offset, int permille)
 {
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
-  EpubListItem &it = epub_list_state.epub_list[m_index];
-  it.current_section = (uint16_t)(section < 0 ? 0 : section);
-  it.current_page = (uint16_t)(page < 0 ? 0 : page);
-  openReader(it.current_section);
-  if (m_reader && page > 0) m_reader->jump_to_page(page);
-  m_need_clear = true;
-  save_reading_progress();
+  /* 没有正文偏移的旧书签：按全书进度千分比跳，排版改过也不会跳错地方。 */
+  if (offset == 0 && permille > 0 && m_reader)
+  {
+    if (m_reader->seekToBookPermille(permille))
+    {
+      syncStateFromReader();
+      EpubListItem &it = epub_list_state.epub_list[m_index];
+      m_turn_sec = it.current_section;
+      m_turn_page = it.current_page;
+      m_turn_offset = it.current_offset;
+      defer_progress_save();
+      return;
+    }
+  }
+  const int target_section = section < 0 ? 0 : section;
+  const int target_page = page < 0 ? 0 : page;
+  if (m_reader)
+  {
+    const bool ok = offset > 0 ? m_reader->goToChapterOffset(target_section, offset)
+                               : m_reader->goToChapter(target_section, target_page);
+    if (!ok || m_reader->pageCount() <= 0)
+    {
+      if (offset > 0) openReaderAtOffset(target_section, offset);
+      else openReader(target_section, target_page);
+    }
+    else
+    {
+      syncStateFromReader();
+    }
+  }
+  else
+  {
+    if (offset > 0) openReaderAtOffset(target_section, offset);
+    else openReader(target_section, target_page);
+  }
+  EpubListItem &item = epub_list_state.epub_list[m_index];
+  m_turn_sec = item.current_section;
+  m_turn_page = item.current_page;
+  m_turn_offset = item.current_offset;
+  defer_progress_save();
 }
 
 int PageReader::sessionMinutes() const
@@ -268,202 +588,362 @@ int PageReader::pagesTurned() const
   return m_turns;
 }
 
-void ui_reader_mark_settings_changed(void)
-{
-  s_settings_changed = true;
-}
-
-/* 排版和显示必须用同一套边距。从设置页返回时会在绘制之前重新排版整章，
- * 而那时渲染器的边距还是设置页留下的 0，不先设好就会按“无边距”排版，
- * 回到阅读页后文字冲出右边界。 */
 void PageReader::applyReaderMargins()
 {
   Renderer *r = UiServices::renderer();
   if (!r) return;
-  r->set_margin_top(kReaderTopInset);
-  /* 左右边距由 reading_settings 统一管理（get_page_width 依赖它排版/页码居中） */
-  const int reader_margin = reading_settings_get_margin();
-  r->set_margin_left(reader_margin);
-  r->set_margin_right(reader_margin);
-  r->set_margin_bottom(40);
+  r->set_margin_top(reading_settings_get_margin_top());
+  r->set_margin_left(reading_settings_get_margin_left());
+  r->set_margin_right(reading_settings_get_margin_right());
+  r->set_margin_bottom(reading_settings_get_margin_bottom());
 }
 
 void PageReader::resume(UiApp &app)
 {
   applyReaderMargins();
-  const bool s_settings_changed_relayout = s_settings_changed;
-  if (s_settings_changed)
+  m_settle_at = 0;
+  /* 浮层/设置页返回后帧缓冲不一定是书页，先丢弃“屏幕上页”记录；
+   * 本页重新绘制后会自动恢复记录。 */
+  if (m_reader) m_reader->forgetShown();
+  if (m_reader && m_reader->isSuspended())
+  {
+    /* 从 U 盘模式、深度休眠或改设置前的挂起中恢复。 */
+    if (!m_reader->resume())
+    {
+      rt_kprintf("[reader] resume failed, reopen by saved progress\n");
+      EpubListItem &item = epub_list_state.epub_list[m_index];
+      if (item.current_offset > 0)
+        openReaderAtOffset(item.current_section, item.current_offset);
+      else
+        openReader(item.current_section, item.current_page);
+    }
+    else
+    {
+      syncStateFromReader();
+    }
+  }
+
+  if (m_reader && s_settings_changed)
   {
     s_settings_changed = false;
-    rebuildWithAnchor();
+    /* 换字体 / 排版会重排：分页落地后的第一帧强制全刷，避免新旧版面残影叠在一起。 */
+    m_full_after_layout = true;
+    const size_t offset = m_reader->partOffset();
+    if (!m_reader->refreshLayout(offset))
+    {
+      rt_kprintf("[reader] relayout failed, reopen at saved offset\n");
+      EpubListItem &item = epub_list_state.epub_list[m_index];
+      if (item.current_offset > 0)
+        openReaderAtOffset(item.current_section, item.current_offset);
+      else
+        openReader(item.current_section, item.current_page);
+    }
+    else
+    {
+      syncStateFromReader();
+    }
   }
-  else if (m_restore_anchor && m_reader)
+
+  if (m_index >= 0 && m_index < epub_list_state.num_epubs)
   {
-    m_restore_anchor = false;
     EpubListItem &item = epub_list_state.epub_list[m_index];
-    delete m_reader;
-    m_reader = new EpubReader(item, UiServices::renderer());
-    m_reader->set_state_section(item.current_section);
-    m_reader->load();
-    m_reader->restore_by_anchor(m_anchor_block, m_anchor_line);
-    s_active_reader = m_reader;
-    m_need_clear = true;
+    m_turn_sec = item.current_section;
+    m_turn_page = item.current_page;
+    m_turn_offset = item.current_offset;
+    defer_progress_save();
   }
-  /* 只有排版真的变了（改字号/边距/字体）才做 GC16 全刷清屏；
-   * 单纯从工具栏/快捷面板返回只需 GL16 把被遮住的正文补回来，快约一倍且不闪。 */
-  /* 从阅读设置回到阅读页：一律全刷，把设置页留下的残影清干净 */
-  app.requestFullRefresh();
+  if (m_full_after_layout && m_reader && !m_reader->layoutPending())
+  {
+    m_full_after_layout = false;
+    ui_refresh_request(UI_REFRESH_WHITE_FULL);
+  }
   app.markDirty();
+}
+
+void PageReader::syncWipeCompletion(Renderer *renderer)
+{
+  const uint32_t completed = renderer ? renderer->completed_page_wipes() : m_wipe_completed_seen;
+  if (completed == m_wipe_completed_seen) return;
+  m_wipe_completed_seen = completed;
+  /* 扫描期间仍可翻页；只扣除一次周期，保守保留其后的翻页。 */
+  const int period = m_wipe_interval_seen;
+  if (period > 0 && m_wipe_turns >= period) m_wipe_turns -= period;
+  m_wipe_due = period > 0 && m_wipe_turns >= period;
 }
 
 void PageReader::afterTurn()
 {
-  /* P2-2：仅书号/章节/页号实际变化才全量重写 progress.cfg，
-   * 移植 legacy sv_idx/sv_sec/sv_page 变化检测，降低 FAT 磨损与翻页延迟。
-   * 强制落盘路径（leave/USB/休眠 ui_reader_persist）不受此限制。 */
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
-  const EpubListItem &it = epub_list_state.epub_list[m_index];
-  bool sec_changed = (it.current_section != m_turn_sec);
-  if (it.current_section != m_turn_sec || it.current_page != m_turn_page)
+  syncWipeCompletion(UiServices::renderer());
+  syncStateFromReader();
+  EpubListItem &it = epub_list_state.epub_list[m_index];
+
+  if (it.current_section != m_turn_sec || it.current_page != m_turn_page ||
+      it.current_offset != m_turn_offset)
   {
     m_turn_sec = it.current_section;
     m_turn_page = it.current_page;
+    m_turn_offset = it.current_offset;
     m_turns++;
-    /* 翻页波形：默认走官方 GL16 灰阶差分（不闪、无残影），
-     * 每 N 页插一次 GC16 清屏；换章必全刷。即使设置了“极速黑白”，
-     * 阅读页也不使用 12 帧黑白波形（残影重，2026-12-12 实测）。 */
-    int period = screen_get_full_refresh_period();
-    bool need_full = sec_changed || period == 0 ||
-                     (period > 0 ? (m_turns % period == 0) : (m_turns % 10 == 0));
-    if (sec_changed)
-      ui_board_epd_request_full();         /* 换到新章节：全刷一次清残影 */
-    else if (need_full)
-      ui_board_epd_request_reinforce();   /* 周期清屏：隐形全刷，不黑屏 */
-    else if (ui_settings().official_refresh)
-      ui_board_epd_request_gl16();      /* 全局官方刷新：翻页一律用官方局刷波形 */
-    else if (period < 0 && !m_reader->current_page_has_image())
-      ui_board_epd_request_partial();   /* “极速黑白”：12 帧局刷翻页，最快 */
-    else if (period < 0)
-      ui_board_epd_request_gl16();      /* 极速模式下遇插图页：黑白波形不刷新灰色像素，改用 GL16 */
-    else
-      ui_board_epd_request_gl16();
+    const int wipe_period = ui_settings().page_wipe;
+    if (wipe_period != m_wipe_interval_seen)
+    {
+      m_wipe_interval_seen = wipe_period;
+      m_wipe_turns = 0;
+      m_wipe_due = false;
+    }
+    if (wipe_period > 0)
+    {
+      /* 封顶在周期值：一次清屏没做成（扫描忙）时只会在下一次翻页再试，
+       * 不会因为计数越滚越大而连续清屏。 */
+      if (m_wipe_turns < wipe_period) ++m_wipe_turns;
+      m_wipe_due = m_wipe_turns >= wipe_period;
+    }
+
+    /* Page content and refresh mode are evaluated once by ui_refresh_frame(). The reader
+     * only asks for every row to participate, so margins are not skipped as unchanged. */
+    ui_refresh_request(UI_REFRESH_ALL_ROWS);
+    m_settle_at = 0;
   }
-  if (m_sv_valid && m_sv_idx == m_index &&
-      m_sv_sec == it.current_section && m_sv_page == it.current_page)
+
+  if (m_sv_valid && m_sv_idx == m_index && m_sv_sec == it.current_section &&
+      m_sv_page == it.current_page && m_sv_offset == it.current_offset)
   {
     return;
   }
-  save_reading_progress();
+  defer_progress_save();
   m_sv_valid = true;
   m_sv_idx = m_index;
   m_sv_sec = it.current_section;
   m_sv_page = it.current_page;
+  m_sv_offset = it.current_offset;
+}
+
+bool PageReader::grayContent() const
+{
+  return m_reader && m_reader->currentPageHasImage();
+}
+
+void PageReader::onIdle(UiApp &app)
+{
+  /* 分片排版：主循环每轮只推进约 8ms，按键与触摸随时可以插进来。 */
+  if (m_reader && m_reader->layoutPending())
+  {
+    const int r = m_reader->layoutStep(8);
+    if (r != 0)
+    {
+      /* 排版落地（或失败）：同步阅读位置并重画这一页。 */
+      if (r < 0) rt_kprintf("[reader] staged layout failed\n");
+      syncStateFromReader();
+      afterTurn();
+      if (m_full_after_layout)
+      {
+        /* 换字体 / 排版后的新版面第一次落地：整屏全刷清掉旧版面的残影。 */
+        m_full_after_layout = false;
+        ui_refresh_request(UI_REFRESH_WHITE_FULL);
+      }
+      app.markDirty();
+    }
+    return;
+  }
+  if (!m_settle_at || !m_reader) return;
+  if (rt_tick_get() < m_settle_at) return;
+  if (ui_board_epd_scan_busy()) return;
+  if (app.renderer() && app.renderer()->flush_pending()) return;
+  m_settle_at = 0;
+  /* 帧缓冲里始终保留抗锯齿目标页，直接 GL16 一次即可恢复灰阶字缘。 */
+  app.polishGl16();
 }
 
 void PageReader::quiesceLayout()
 {
-  if (m_reader)
-  {
-    m_reader->quiesce_layout();
-  }
+  if (!m_reader) return;
+  syncStateFromReader();
+  save_reading_progress();
+  m_reader->suspend();
 }
 
 void PageReader::rebuildWithAnchor()
 {
-  if (!m_reader || m_index < 0 || m_index >= epub_list_state.num_epubs)
+  if (!m_reader) return;
+  const size_t offset = m_reader->partOffset();
+  if (m_reader->refreshLayout(offset))
   {
-    return;
+    syncStateFromReader();
   }
-  int blk = 0, line = 0;
-  m_reader->save_anchor(blk, line);
-  EpubListItem &item = epub_list_state.epub_list[m_index];
-  delete m_reader;
-  m_reader = new EpubReader(item, UiServices::renderer());
-  m_reader->set_state_section(item.current_section);
-  m_reader->load();
-  m_reader->restore_by_anchor(blk, line);
-  s_active_reader = m_reader;
-  m_need_clear = true;
 }
 
 void PageReader::onStorageExit()
 {
-  /* New-4：USB 期间 PC 可能删除正在读的书；文件不在则失效阅读器，
-   * 主循环退出守卫检测到 ui_reader_active()==null 会 popToRoot。 */
   if (m_index < 0 || m_index >= epub_list_state.num_epubs) return;
   struct stat st;
   if (stat(epub_list_state.epub_list[m_index].path, &st) != 0)
   {
+    /* PC 在 U 盘模式下删了正在读的书：会话失效，主循环据此退回书架。 */
     if (m_reader)
     {
       if (s_active_reader == m_reader) s_active_reader = nullptr;
       delete m_reader;
       m_reader = nullptr;
     }
+    return;
+  }
+  if (m_reader && m_reader->isSuspended() && !m_reader->resume())
+  {
+    rt_kprintf("[reader] resume after storage exit failed\n");
+    if (s_active_reader == m_reader) s_active_reader = nullptr;
+    delete m_reader;
+    m_reader = nullptr;
   }
 }
 
 void PageReader::startJumpOverlay()
 {
-  if (m_reader)
-  {
-    m_reader->start_overlay();
-  }
-}
-
-int PageReader::tocLevel(int index)
-{
-  EpubReader *r = ui_reader_active();
-  return r ? r->toc_level(index) : 0;
-}
-
-int PageReader::pagesInSection() const
-{
-  if (m_index < 0 || m_index >= epub_list_state.num_epubs) return 0;
-  return epub_list_state.epub_list[m_index].pages_in_current_section;
+  /* 保留旧入口供外部调用；新阅读会话不使用旧跳页覆盖层。 */
 }
 
 void PageReader::toolbarTurn(int delta)
 {
-  if (!m_reader) return;
-  for (int i = 0; i < (delta < 0 ? -delta : delta); i++)
+  if (!m_reader || delta == 0) return;
+  bool changed = false;
+  for (int i = 0; i < (delta < 0 ? -delta : delta); ++i)
   {
-    if (delta > 0) m_reader->next();
-    else m_reader->prev();
+    if (delta > 0) changed = m_reader->next() || changed;
+    else changed = m_reader->prev() || changed;
   }
-  afterTurn();
+  if (changed) afterTurn();
 }
 
 void PageReader::toolbarJump(int page)
 {
   if (!m_reader || page < 0) return;
-  m_reader->jump_to_page(page);
-  afterTurn();
+  if (m_reader->goToPage(page)) afterTurn();
 }
+
+void PageReader::jumpPages(int delta)
+{
+  if (!m_reader || delta == 0) return;
+  const int sec = m_reader->chapter();
+  const int cur = m_reader->page();
+  const int n = m_reader->pageCount();
+  const int target = cur + delta;
+  if (n > 1 && target >= 0 && target < n)
+  {
+    if (m_reader->goToPage(target)) afterTurn();
+    return;
+  }
+  const int per = n > 0 ? n : 1;
+  int chapters = ((delta < 0 ? -delta : delta) + per - 1) / per;
+  int dest = sec + (delta < 0 ? -chapters : chapters);
+  if (dest < 0) dest = 0;
+  const int total = m_reader->chapterCount();
+  if (total > 0 && dest >= total) dest = total - 1;
+  if (dest != sec) jumpToSection(dest);
+}
+
+void PageReader::turnOne(UiApp &app, int direction)
+{
+  if (!m_reader) return;
+  const bool old_image = m_reader->currentPageHasImage();
+  const int old_section = m_reader->chapter();
+  const int old_page = m_reader->page();
+  const size_t old_offset = m_reader->chapterOffset();
+  const rt_tick_t t_turn = rt_tick_get_millisecond();
+  if (!(direction > 0 ? m_reader->next() : m_reader->prev())) return;
+  const rt_tick_t t_next = rt_tick_get_millisecond();
+  const bool same_part = m_reader->chapter() == old_section &&
+                         m_reader->page() == old_page + (direction > 0 ? 1 : -1) &&
+                         (direction > 0 ? m_reader->chapterOffset() > old_offset :
+                                          m_reader->chapterOffset() < old_offset);
+  syncWipeCompletion(app.renderer());
+  if (ui_settings().page_wipe != m_wipe_interval_seen)
+  {
+    m_wipe_interval_seen = ui_settings().page_wipe;
+    m_wipe_turns = 0;
+    m_wipe_due = false;
+  }
+  /* 翻页效果：普通 / 水波纹都按翻页方向做竖条带错相揭示（像水波纹一样从一侧推到另一
+   * 侧），整屏不再同时切换，消除整屏闪烁；同时用清洁灰阶差分表（白底 5 推黑 / 9 推白
+   * 交替维护），白底每页重新落位，不会留下上一页黑字的白色痕迹。 */
+  const bool ripple_page = ui_settings().ripple_every_page != 0;
+  /* 只在屏空闲时发起错相揭示：扫描还在跑时这一页退回整屏清洁灰阶差分，下一轮空闲再扫。
+   * 「每页水波纹」同样受这道闸约束：扫描一个接一个会拖慢预绘，翻页反而更慢。 */
+  const bool display_idle = !ui_board_epd_scan_busy() &&
+                            !(app.renderer() && app.renderer()->flush_pending());
+  const bool text_turn = same_part && !old_image && !m_reader->currentPageHasImage();
+  /* 幅度 ±2：驱动层选清洁灰阶差分表（epd_wave_wipe_clean）并按符号决定扫过方向。 */
+  const bool sweep = text_turn && display_idle && app.requestPageWipe(direction * 2);
+  afterTurn();
+  if (!sweep) ui_refresh_request(UI_REFRESH_GL16_CLEAN);
+  /* 错相揭示已经完成灰阶清残影，不再追加润色。 */
+  if (sweep) m_settle_at = 0;
+  rt_kprintf("[turn] next %u ms, state %u ms\n", (unsigned)(t_next - t_turn),
+             (unsigned)(rt_tick_get_millisecond() - t_next));
+  if (sweep)
+    rt_kprintf("[wipe] sweep dir=%d every=%d clean=1\n", direction, ripple_page ? 1 : 0);
+}
+
+/* 自测：改排版设置触发重排，验证页缓存按设置哈希失效。 */
+static int rset(int argc, char **argv)
+{
+  if (argc < 3) { rt_kprintf("usage: rset <size|spacing|bold|refresh> <val>\n"); return 0; }
+  int v = atoi(argv[2]);
+  if (!strcmp(argv[1], "refresh"))
+  {
+    /* 自测切换刷新模式：0=极速黑白(period<0) 1=普通灰阶(period40) 2=官方波形。 */
+    int official = (v == 2) ? 1 : 0;
+    ui_settings().official_refresh = official;
+    ui_board_epd_set_official_only(official);
+    if (v < 2)
+    {
+      int period = (v == 0) ? -1 : 40;
+      screen_set_full_refresh_period(period);
+      ui_board_epd_set_full_refresh_period(period);
+    }
+    ui_settings_save_deferred();
+    extern volatile int ui_request_redraw;
+    ui_request_redraw = 1;
+    rt_kprintf("[rset] refresh=%d official=%d period=%d\n", v, official, screen_get_full_refresh_period());
+    return 0;
+  }
+  if (!strcmp(argv[1], "size")) reading_settings_set_size(v);
+  else if (!strcmp(argv[1], "spacing")) reading_settings_set_spacing(v);
+  else if (!strcmp(argv[1], "bold")) reading_settings_set_bold(v);
+  else { rt_kprintf("unknown key\n"); return 0; }
+  reading_settings_save_deferred();
+  s_settings_changed = true;
+  extern volatile int ui_request_redraw;
+  ui_request_redraw = 1;
+  rt_kprintf("[rset] %s=%d relayout\n", argv[1], v);
+  return 0;
+}
+MSH_CMD_EXPORT(rset, tweak reading setting to test page-cache invalidation);
+
+/* 自测：开关跨章预热（章末空闲时把下一章排好并预绘首页）。 */
+static int warm_cmd(int argc, char **argv)
+{
+  if (argc >= 2) reader_warm_set(atoi(argv[1]) ? 1 : 0);
+  rt_kprintf("[warm] enabled=%d\n", reader_warm_get());
+  return 0;
+}
+MSH_CMD_EXPORT(warm_cmd, warm <0|1> - toggle next-chapter warm-up);
 
 UiEventResult PageReader::onKey(UiApp &app, UIAction key)
 {
   if (!m_reader)
   {
-    /* 加载失败的阅读页：任意实体键都返回书架，避免用户被困在白屏。 */
     (void)key;
     app.requestPop(1);
     return UiEventResult::HANDLED;
   }
-  if (m_reader->is_overlay_active())
+  if (key == DOWN)
   {
-    return UiEventResult::IGNORED;
-  }
-  if (key == DOWN)   /* PA30 下翻页键 */
-  {
-    m_reader->next();
-    afterTurn();
+    turnOne(app, 1);
     return UiEventResult::HANDLED;
   }
-  if (key == UP)     /* PA38 上翻页键 */
+  if (key == UP)
   {
-    m_reader->prev();
-    afterTurn();
+    turnOne(app, -1);
     return UiEventResult::HANDLED;
   }
   return UiEventResult::IGNORED;
@@ -472,13 +952,11 @@ UiEventResult PageReader::onKey(UiApp &app, UIAction key)
 void PageReader::draw(UiApp &app, Renderer *renderer)
 {
   (void)app;
-  /* 沉浸全屏：无状态栏/返回栏。顶部小留白，底部留页码区。
-   * 返回与设置只在呼出工具栏时出现。 */
   applyReaderMargins();
 
   if (!m_reader)
   {
-    /* 不再只清屏留白：那会变成“白屏且退不出”。给出原因 + 全屏点击返回。 */
+    app.resetMargins();
     renderer->clear_screen();
     const int W = UiTheme::SCREEN_W, H = UiTheme::SCREEN_H;
     const char *msg = "无法打开本书";
@@ -492,113 +970,54 @@ void PageReader::draw(UiApp &app, Renderer *renderer)
     return;
   }
 
-  if (m_need_clear)
+  unsigned char *fb = renderer->raw_framebuffer();
+  /* 打开书籍后的第一帧正文：正文画出前显式要求白场全刷。
+   * （UI_REFRESH_WHITE_FULL 在画面前置位，ui_refresh_frame 选 white_full 波形。） */
+  if (m_full_after_open && !m_reader->layoutPending())
   {
+    m_full_after_open = false;
+    ui_refresh_request(UI_REFRESH_WHITE_FULL);
+    rt_kprintf("[open] first page white full\n");
+  }
+  /* 分片排版还没落地：屏幕上的旧页就是当前页，这一轮不清屏也不重画，等提交后统一重绘。 */
+  if (!m_reader->layoutPending())
+  {
+    if (fb && m_reader) m_reader->stashShown(fb);   /* 清屏前保存屏幕上的上一页 */
     renderer->clear_screen();
-    m_need_clear = false;
-  }
-
-  m_reader->render();
-
-  /* 显示时自动跳过了空白章节（没有经过翻页流程）：这里补上换章的刷新处理 */
-  if (currentSection() != m_turn_sec) afterTurn();
-
-  if (m_reader->is_overlay_active())
-  {
-    // 跳页覆盖层：点击浮层外区域关闭
-    g_ui_controls.add(0, 0, UiTheme::SCREEN_W, UiTheme::SCREEN_H, ID_BG, UI_CTL_TAP);
-    for (int i = 0; i < 12; i++)
+    if (fb)
     {
-      int x, y, w, h;
-      if (!m_reader->overlay_get_rect(i, x, y, w, h)) break;
-      if (w > 0 && h > 0)
-      {
-        g_ui_controls.add(x, y + kReaderTopInset, w, h,
-                          ID_OVERLAY_BASE + i, UI_CTL_TAP);
-      }
+      const rt_tick_t t_render = rt_tick_get_millisecond();
+      if (!m_reader->renderCached(renderer, fb))
+        m_reader->render(renderer, fb);
+      const rt_tick_t render_ms = rt_tick_get_millisecond() - t_render;
+      if (render_ms > 30) rt_kprintf("[turn] render %u ms\n", (unsigned)render_ms);
+      applyReaderMargins();
     }
-    return;
+
+    if (currentSection() != m_turn_sec) afterTurn();
+
   }
 
-  // 页码由 EpubReader 统一绘制（"x页/y页"，位于版心内）。
-  // 此处不再重复画页码：旧实现画在 SCREEN_H-34 叠加 margin_top 后被底部裁切。
-
-  /* 点击分区：
-   *   上面 2/3 —— 左 / 中 / 右三栏：左=上一页，中=阅读设置，右=下一页；
-   *   下面 1/3 —— 整条只按左右两半划分：左半=上一页，右半=下一页（没有中间区）。 */
   const int w = UiTheme::SCREEN_W;
   const int h = UiTheme::SCREEN_H;
-  const int split = h * 2 / 3;
-  g_ui_controls.add(0, 0, w / 3, split, ID_PREV, UI_CTL_TAP);
-  g_ui_controls.add(w / 3, 0, w / 3, split, ID_MENU, UI_CTL_TAP);
-  g_ui_controls.add(w * 2 / 3, 0, w - w * 2 / 3, split, ID_NEXT, UI_CTL_TAP);
-  g_ui_controls.add(0, split, w / 2, h - split, ID_PREV, UI_CTL_TAP);
-  g_ui_controls.add(w / 2, split, w - w / 2, h - split, ID_NEXT, UI_CTL_TAP);
-}
+  /* 九宫格：上两行左翻页 / 中间呼出菜单 / 右翻页；第三行左右二等分，全是翻页。
+   * 屏幕下半部分不再有菜单区，避免想翻页却误触呼出工具栏。 */
+  const int col = w / 3;
+  const int row = h / 3;
+  const bool swap = ui_settings().flip_left_next != 0;
+  const int prev_id = swap ? ID_NEXT : ID_PREV;
+  const int next_id = swap ? ID_PREV : ID_NEXT;
+  for (int r = 0; r < 2; r++)
+  {
+    const int y = r * row;
+    g_ui_controls.add(0, y, col, row, prev_id, UI_CTL_TAP);
+    g_ui_controls.add(col, y, col, row, ID_MENU, UI_CTL_TAP);
+    g_ui_controls.add(col * 2, y, w - col * 2, row, next_id, UI_CTL_TAP);
+  }
+  const int half = w / 2;
+  g_ui_controls.add(0, row * 2, half, h - row * 2, prev_id, UI_CTL_TAP);
+  g_ui_controls.add(half, row * 2, w - half, h - row * 2, next_id, UI_CTL_TAP);
 
-void PageReader::handleOverlay(UiApp &app, int button)
-{
-  if (!m_reader)
-  {
-    return;
-  }
-
-  switch (button)
-  {
-  case 0:
-    screen_cycle_full_refresh_period(false);
-    ui_board_epd_set_full_refresh_period(screen_get_full_refresh_period());
-    screen_save_full_refresh_period();
-    break;
-  case 1:
-  case 2:
-    screen_cycle_full_refresh_period(true);
-    ui_board_epd_set_full_refresh_period(screen_get_full_refresh_period());
-    screen_save_full_refresh_period();
-    break;
-  case 3:
-    m_reader->overlay_adjust_target_page(-5);
-    break;
-  case 4:
-    m_reader->overlay_adjust_target_page(-1);
-    break;
-  case 6:
-    m_reader->overlay_adjust_target_page(1);
-    break;
-  case 7:
-    m_reader->overlay_adjust_target_page(5);
-    break;
-  case 8:
-  {
-    int target = m_reader->overlay_get_target_page();
-    if (target < 1)
-    {
-      target = 1;
-    }
-    epub_list_state.epub_list[m_index].current_page = (uint16_t)(target - 1);
-    m_reader->jump_to_page(target - 1);
-    m_reader->overlay_reset_jump();
-    m_reader->stop_overlay();
-    afterTurn();
-    break;
-  }
-  case 9:
-    // 目录：Phase 3 接入
-    m_reader->stop_overlay();
-    break;
-  case 10:
-    m_reader->stop_overlay();
-    app.requestPop(1);
-    break;
-  case 11:
-    m_reader->save_anchor(m_anchor_block, m_anchor_line);
-    m_restore_anchor = true;
-    m_reader->stop_overlay();
-    app.push(new ReadingSettingsPage(reading_settings_get_size()));
-    break;
-  default:
-    break;
-  }
 }
 
 UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -624,41 +1043,18 @@ UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x
   }
   if (id == ID_PREV)
   {
-    m_reader->prev();
-    afterTurn();
+    turnOne(app, -1);
     return UiEventResult::HANDLED;
   }
   if (id == ID_NEXT)
   {
-    m_reader->next();
-    afterTurn();
+    turnOne(app, 1);
     return UiEventResult::HANDLED;
   }
   if (id == ID_MENU)
   {
-    if (m_reader->is_overlay_active())
-    {
-      m_reader->stop_overlay();
-    }
-    else
-    {
-      /* 上半部分中间：直接进入阅读设置（工具栏仍可用“上滑”呼出） */
-      app.push(new ReadingSettingsPage(reading_settings_get_size()));
-    }
-    return UiEventResult::HANDLED;
-  }
-  if (id == ID_BG)
-  {
-    if (m_reader->is_overlay_active())
-    {
-      m_reader->stop_overlay();
-      return UiEventResult::HANDLED;
-    }
-    return UiEventResult::IGNORED;
-  }
-  if (id >= ID_OVERLAY_BASE && id < ID_OVERLAY_BASE + 12)
-  {
-    handleOverlay(app, id - ID_OVERLAY_BASE);
+    /* 中间轻触直接打开阅读设置 v2：底部 排版 / 翻页 / 显示 / 更多，点哪个展开哪个。 */
+    app.push(new ReaderToolbarPage(this));
     return UiEventResult::HANDLED;
   }
   return UiEventResult::IGNORED;
@@ -666,23 +1062,13 @@ UiEventResult PageReader::onControl(UiApp &app, int id, UiGesture gesture, int x
 
 UiEventResult PageReader::onInput(UiApp &app, const UiInput &input)
 {
-  (void)input;
   if (!m_reader)
   {
     app.requestPop(1);
     return UiEventResult::HANDLED;
   }
 
-  if (m_reader->is_overlay_active())
-  {
-    if (input.gesture == UiGesture::SWIPE_DOWN)
-    {
-      m_reader->stop_overlay();
-      return UiEventResult::HANDLED;
-    }
-    return UiEventResult::IGNORED;
-  }
-
+  const UiSettingsData &set = ui_settings();
   if (input.gesture == UiGesture::SWIPE_DOWN && input.start_y < 60)
   {
     app.push(new QuickPanelPage(reading_settings_get_size()));
@@ -692,17 +1078,39 @@ UiEventResult PageReader::onInput(UiApp &app, const UiInput &input)
   switch (input.gesture)
   {
   case UiGesture::SWIPE_LEFT:
-    m_reader->next();
-    afterTurn();
+    turnOne(app, 1);
     return UiEventResult::HANDLED;
   case UiGesture::SWIPE_RIGHT:
-    m_reader->prev();
-    afterTurn();
+    turnOne(app, -1);
     return UiEventResult::HANDLED;
   case UiGesture::SWIPE_UP:
+    /* 竖向滑动在阅读页不再是一个手势。
+     *
+     * 原来"从下往上滑呼出阅读菜单、从边缘往上滑返回书库"。问题出在滑动阈值：
+     * 手势识别把竖向位移超过 72 像素的按压都算成滑动，而翻页区在屏幕下半部分，
+     * 手指按下去稍微往上带一点就过阈值了。用户想翻页，结果把阅读设置喊了出来。
+     *
+     * 现在阅读菜单只能从屏幕上两行的中间一列点出来。这里把上滑按起点还原成一次
+     * 普通点击：起点落在翻页区就照旧翻页，落在别处就什么都不做。 */
+    {
+      const int id = g_ui_controls.hit(input.start_x, input.start_y, UI_CTL_TAP);
+      if (id >= 0) return onControl(app, id, UiGesture::TAP, input.start_x, input.start_y);
+    }
+    return UiEventResult::IGNORED;
+  case UiGesture::SWIPE_DOWN:
+    if (set.vert_swipe_page)
+    {
+      turnOne(app, -1);
+      return UiEventResult::HANDLED;
+    }
+    return UiEventResult::IGNORED;
   case UiGesture::LONG:
-    app.push(new ReaderToolbarPage(this));
-    return UiEventResult::HANDLED;
+    if (set.long_press_menu)
+    {
+      app.push(new ReaderToolbarPage(this));
+      return UiEventResult::HANDLED;
+    }
+    return UiEventResult::IGNORED;
   default:
     return UiEventResult::IGNORED;
   }
