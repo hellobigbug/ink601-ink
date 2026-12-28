@@ -924,7 +924,7 @@ void ui_draw_status_bar(Renderer *renderer)
 }
 
 /* 实验版全局底栏：左侧 452×64 三段胶囊（书架 / 文件 / 设置，选中段黑底白字），
- * x=496 细竖线，右侧 196×60 上下翻页胶囊。与 design/global-ui-v2.svg 对齐。 */
+ * 两胶囊空隙中线 x=507 细竖线，右侧 196×60 上下翻页胶囊（右缘 726）。 */
 static const int NAV_X = 32, NAV_Y = 948, NAV_W = 452, NAV_H = 64, NAV_SEG = 150;
 static const int PAGER_CX = 628, PAGER_W = 196, PAGER_H = 60;   /* 右缘 726 = 内容右边界 */
 

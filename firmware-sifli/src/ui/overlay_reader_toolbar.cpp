@@ -590,8 +590,8 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *r)
 }
 
 /* 实验版阅读设置面板（design/global-ui-v2）：
- * 面板 16..742 × 150..1008，圆角 30；grabber、标题行（四段胶囊 tab + 收起按钮）、下划线；
- * 默认展开「翻页」分栏（m_tab 默认 3）；点 tab 切换分栏，点「收起」保存并关闭浮层。 */
+ * 面板 32..726 × 150..1008（与顶部返回栏同边距），圆角 30；grabber、标题行（四段胶囊 tab +
+ * 收起按钮）、下划线；默认展开「翻页」分栏（m_tab 默认 3）；点 tab 切换分栏，点「收起」保存并关闭。 */
 void ReaderToolbarPage::drawSettings(Renderer *r)
 {
   static const char *kTabs[4] = {"字体", "排版", "显示", "翻页"};
