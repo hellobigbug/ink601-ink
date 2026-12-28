@@ -97,15 +97,16 @@ const int TOP_Y = 880;             // 阅读工具栏底栏
 const int TOP_H = 128;
 
 /* 实验版阅读设置（design/global-ui-v2）：
- * 面板 x=16..742、顶 150、底 1008（圆角 30）；面板内左右留白 40 → 内容 56..702；
+ * 面板与顶部返回栏左右对齐：x=32..726（同一对边距）、顶 150、底 1008（圆角 30）；
+ * 面板内左右留白 40 → 内容 72..686（回落到全局 40 的清单内边距）；
  * 标题行（四段胶囊 tab + 收起按钮）在 y=190..236，下划线 252；
  * 行从 260 起、行高 64。字号二级面板仍用原来的底部药丸导航。 */
 const int TAB_X = 99, TAB_Y = 924, TAB_W = 560, TAB_H = 72;
-const int SHEET_X = 16, SHEET_W = 726, SHEET_R = 30;
+const int SHEET_X = Kk::MARGIN, SHEET_W = Kk::CONTENT_W, SHEET_R = 30;   // 32..726
 const int SHEET_TOP = 150, SHEET_BOTTOM_NEW = 1008;
 const int PANEL_PAD = 40;
-const int PANEL_X0 = SHEET_X + PANEL_PAD;              // 56
-const int PANEL_X1 = SHEET_X + SHEET_W - PANEL_PAD;    // 702
+const int PANEL_X0 = SHEET_X + PANEL_PAD;              // 72
+const int PANEL_X1 = SHEET_X + SHEET_W - PANEL_PAD;    // 686
 const int TABROW_Y = 190, TABROW_H = 46;
 const int ROW_Y0 = SHEET_TOP + 110;                    // 260
 const int SHEET_BOTTOM = 908;      // 字号二级面板底边（下方留 16 给药丸导航）

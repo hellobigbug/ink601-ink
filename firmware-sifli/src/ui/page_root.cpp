@@ -1472,7 +1472,8 @@ public:
     if (dir > 0 && canNext()) { m_page++; app.requestPageSwitch(1); app.markDirty(); return true; }
     return false;
   }
-  static int gridX(int c) { return 32 + c * 179; }
+  static const int GRID_W = 163, GRID_GAP = 14;   /* 4×163 + 3×14 = 694，恰好 32..726 */
+  static int gridX(int c) { return 32 + c * (GRID_W + GRID_GAP); }
   static int gridY(int r) { return (r == 0) ? 142 : 410; }
 
   void draw(UiApp &app, Renderer *renderer)
@@ -1563,7 +1564,7 @@ public:
       const EpubListItem &it = epub_list_state.epub_list[k];
       const int c = shown % 4, row = shown / 4;
       const int x = gridX(c), y = gridY(row);
-      const int cw = 161, ch = 228;
+      const int cw = GRID_W, ch = 228;
       draw_cover_new(r, k, it, x, y, cw, ch);
       ui_round_stroke_ring(r, x, y, cw, ch, 8, 2, Kk::INK);
       draw_title_fit_c(r, x + cw / 2, y + ch + 4, cw, book_title(it), 17, true, Kk::INK);
@@ -3163,7 +3164,7 @@ private:
       }
       char sub[32];
       if (!e.dir) fmt_size((e.size + 1023) / 1024, sub, sizeof(sub));
-      int size_right = 726 - 28;
+      int size_right = 726 - 26;   /* 让开右侧箭头（箭头右缘贴 726） */
       if (!e.dir && sub[0])
       {
         Kk::text_mid_r(r, size_right, cy, sub, 18, false, Kk::INK);
@@ -3273,7 +3274,7 @@ public:
       if (i > 0) hair_rule(r, 32, y, 694);
       Kk::icon(r, ics[i], 32 + 22, cy, 26, Kk::INK);
       int tx = 32 + 60;
-      const int val_right = 726 - 30;
+      const int val_right = 726 - 26;   /* 让开右侧箭头（箭头右缘贴 726） */
       int label_max = 380;
       if (values[i] && values[i][0])
       {
