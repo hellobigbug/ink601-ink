@@ -236,7 +236,7 @@ void show_opening_hint(UiApp &app, const char *title)
   const int ID_BTHIST_NEXT = 5034;
   const int ID_BTHIST_ROW_BASE = 5040;       // 0..6
   /* 设置页前光滑条：给右侧百分比留出位置（与 670 宽的设置行对齐） */
-  const int LIGHT_BAR_X = 192, LIGHT_BAR_W = 424;
+  const int LIGHT_BAR_X = 180, LIGHT_BAR_W = 420;   /* 与 draw() 中的 SU_BAR_X/W 一致 */
   /* 列表 / 设置行统一几何：宽度 670，左右留白 44，行高 92，箭头 28。 */
   const int LX = Kk::LIST_MARGIN;          // 44
   const int LW = Kk::LIST_W;               // 670
@@ -5323,7 +5323,7 @@ void SettingsSubPage::applyLight(int id, int x)
   }
   else
   {
-    const int pct = Kk::level_bar_value_at(180, 420, x);   /* 与 draw() 中的 SU_BAR_X/W 一致 */
+    const int pct = Kk::level_bar_value_at(LIGHT_BAR_X, LIGHT_BAR_W, x);
     if (pct < 0) return;
     *value = pct;
   }

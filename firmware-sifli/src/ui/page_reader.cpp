@@ -872,8 +872,12 @@ void PageReader::turnOne(UiApp &app, int direction)
                             !(app.renderer() && app.renderer()->flush_pending());
   const bool text_turn = same_part && !old_image && !m_reader->currentPageHasImage();
   /* 翻页效果：水波纹（ripple_every_page=1，默认）每页都做错相揭示；
-   * 普通（=0）只在「全刷间隔」page_wipe 周期到（m_wipe_due）时强制清屏一次，其余页退回整屏 GL16。 */
-  const bool want_sweep = text_turn && display_idle && (ripple_page || m_wipe_due);
+   * 普通（=0）只在「全刷间隔」page_wipe 周期到（m_wipe_turns+1 达到周期）时强制清屏一次，
+   * 其余页退回整屏 GL16。注意 afterTurn() 在下面才给 m_wipe_turns 计数，这里要按"翻完这一页
+   * 之后的计数"来判断，不能读上一轮留下的 m_wipe_due（否则周期 1 页时会隔页才清一次）。 */
+  const int wipe_period = ui_settings().page_wipe;
+  const bool period_due = wipe_period > 0 && (m_wipe_turns + 1 >= wipe_period);
+  const bool want_sweep = text_turn && display_idle && (ripple_page || period_due);
   /* 幅度 ±2：驱动层选清洁灰阶差分表（epd_wave_wipe_clean）并按符号决定扫过方向。 */
   const bool sweep = want_sweep && app.requestPageWipe(direction * 2);
   afterTurn();
