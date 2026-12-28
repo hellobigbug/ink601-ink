@@ -284,19 +284,20 @@ void new_row_divider(Renderer *r, int y)
   r->fill_rect(PANEL_X0, y - 1, PANEL_X1 - PANEL_X0, 2, Kk::INK);
 }
 
-/* 圆形加减步进器：两圆直径 44，右圆右沿贴 702，值居中 */
+/* 圆形加减步进器：＋ 在左、− 在右；减号圆右沿贴 PANEL_X1（702，与开关右缘对齐），
+ * 两圆关于中间的数值对称（直径 44，圆心到数值中心各 110）。 */
 void new_stepper(Renderer *r, int cy, const char *value, int minus_id, int plus_id)
 {
-  const int d = 44, gap = 110;
-  const int px = PANEL_X1 - d / 2;
-  const int mx = px - d - gap;
+  const int d = 44, half = 110;
+  const int mx = PANEL_X1 - d / 2;   /* 减号圆（右）中心 680，右缘 702 */
+  const int px = mx - 2 * half;      /* 加号圆（左）中心 460 */
+  const int cx[2] = {px, mx};
   for (int i = 0; i < 2; ++i)
   {
-    const int cx = (i == 0) ? mx : px;
-    r->fill_circle(cx, cy, d / 2, Kk::PAPER);
-    ui_round_stroke_ring(r, cx - d / 2, cy - d / 2, d, d, d / 2, 2, Kk::INK);
-    r->fill_rect(cx - 6, cy - 1, 12, 2, Kk::INK);
-    if (i == 1) r->fill_rect(cx - 1, cy - 6, 2, 12, Kk::INK);
+    r->fill_circle(cx[i], cy, d / 2, Kk::PAPER);
+    ui_round_stroke_ring(r, cx[i] - d / 2, cy - d / 2, d, d, d / 2, 2, Kk::INK);
+    r->fill_rect(cx[i] - 6, cy - 1, 12, 2, Kk::INK);
+    if (i == 0) r->fill_rect(cx[i] - 1, cy - 6, 2, 12, Kk::INK);
   }
   Kk::text_mid_c(r, (mx + px) / 2, cy, value, 21, true, Kk::INK);
   if (minus_id > 0) g_ui_controls.add(mx - 24, cy - 24, 48, 48, minus_id, UI_CTL_TAP);
