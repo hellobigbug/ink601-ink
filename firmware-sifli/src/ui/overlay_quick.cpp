@@ -53,8 +53,15 @@ namespace
   const int SLIDER_KNOB_R = 16;
 
   const int ACTION_Y = 820, ACTION_H = 84, ACTION_GAP = 12;
-  const int ACTION_W = (TILE_W - ACTION_GAP * 3) / 4;
   const int ACTION_R = 24;
+  /* 4 个按钮在 694 内均分（每格 176.5）：x_i = TILE_X + i*(TILE_W+GAP)/4，最后一个右缘贴 726 */
+  int action_x(int i) { return TILE_X + (i * (TILE_W + ACTION_GAP)) / 4; }
+  int action_w(int i)
+  {
+    const int x0 = action_x(i);
+    const int x1 = (i == 3) ? (TILE_X + TILE_W) : action_x(i + 1) - ACTION_GAP;
+    return x1 - x0;
+  }
   const int HINT_Y = 946;
 
   int clamp_pct(int v)
@@ -187,20 +194,20 @@ namespace
     g_ui_controls.add(SLIDER_X - 12, cy - 26, SLIDER_W + 24, 52, bar_id, UI_CTL_TAP);
   }
 
-  void draw_action_button(Renderer *r, int x, const char *label, bool filled, int id)
+  void draw_action_button(Renderer *r, int x, int w, const char *label, bool filled, int id)
   {
     if (filled)
     {
-      ui_round_fill(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, Kk::INK);
-      Kk::text_mid_crisp_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 22, true, Kk::PAPER);
+      ui_round_fill(r, x, ACTION_Y, w, ACTION_H, ACTION_R, Kk::INK);
+      Kk::text_mid_crisp_c(r, x + w / 2, ACTION_Y + ACTION_H / 2, label, 22, true, Kk::PAPER);
     }
     else
     {
-      ui_round_fill(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, Kk::PAPER);
-      ui_round_stroke_ring(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, 2, Kk::INK);
-      Kk::text_mid_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 22, true, Kk::INK);
+      ui_round_fill(r, x, ACTION_Y, w, ACTION_H, ACTION_R, Kk::PAPER);
+      ui_round_stroke_ring(r, x, ACTION_Y, w, ACTION_H, ACTION_R, 2, Kk::INK);
+      Kk::text_mid_c(r, x + w / 2, ACTION_Y + ACTION_H / 2, label, 22, true, Kk::INK);
     }
-    g_ui_controls.add(x, ACTION_Y, ACTION_W, ACTION_H, id, UI_CTL_TAP);
+    g_ui_controls.add(x, ACTION_Y, w, ACTION_H, id, UI_CTL_TAP);
   }
 }
 
@@ -300,8 +307,7 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
     const int kIds[4] = {ID_ACT_REFRESH, ID_ACT_REBOOT, ID_ACT_SHUTDOWN, ID_ACT_SLEEP};
     for (int i = 0; i < 4; i++)
     {
-      const int x = TILE_X + i * (ACTION_W + ACTION_GAP);
-      draw_action_button(r, x, kActs[i], i == 3, kIds[i]);
+      draw_action_button(r, action_x(i), action_w(i), kActs[i], i == 3, kIds[i]);
     }
   }
   Kk::text_mid_c(r, Kk::W / 2, HINT_Y, "上滑收起", 19, false, Kk::INK);

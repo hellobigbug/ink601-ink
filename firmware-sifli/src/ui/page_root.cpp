@@ -3196,21 +3196,23 @@ private:
     const int rh = Kk::LIST_ROW_H;
     const int LY = 168;
     const int rows = m_count - m_page * FILES_ROWS > FILES_ROWS ? FILES_ROWS : m_count - m_page * FILES_ROWS;
-    Kk::panel(r, LX, LY, LW, rh * rows, 30, Kk::G_CARD);
+    /* 与文件首页一致：32..726（不再用旧的 44..714 卡片） */
+    const int PX = 32, PW = 694, PR = 726;
+    Kk::panel(r, PX, LY, PW, rh * rows, 30, Kk::G_CARD);
     for (int i = 0; i < rows; i++)
     {
       Entry &e = m_entries[m_page * FILES_ROWS + i];
       const int ry = LY + i * rh;
       const int cy = ry + rh / 2;
-      Kk::icon(r, e.dir ? Kk::IC_FILES : Kk::IC_BOOK, LX + 48, cy, 28, Kk::INK);
+      Kk::icon(r, e.dir ? Kk::IC_FILES : Kk::IC_BOOK, PX + 40, cy, 28, Kk::INK);
       char sub[32];
       if (e.dir) rt_snprintf(sub, sizeof(sub), "文件夹");
       else fmt_size((e.size + 1023) / 1024, sub, sizeof(sub));
-      Kk::text_mid_fit(r, LX + 86, cy - 13, 500, e.name, 22, true, Kk::INK);
-      Kk::text_mid(r, LX + 86, cy + 15, sub, 20, false, Kk::G_MUTE);
-      Kk::icon(r, Kk::IC_CHEVRON_R, LRC, cy, LCH, Kk::INK);
-      if (i < rows - 1) Kk::rule_full(r, LX, ry + rh - 1, LW, Kk::G_RULE);
-      g_ui_controls.add(LX, ry, LW, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
+      Kk::text_mid_fit(r, PX + 76, cy - 13, 500, e.name, 22, true, Kk::INK);
+      Kk::text_mid(r, PX + 76, cy + 15, sub, 20, false, Kk::G_MUTE);
+      Kk::icon(r, Kk::IC_CHEVRON_R, PR - 4, cy, 20, Kk::INK);
+      if (i < rows - 1) hair_rule(r, PX, ry + rh - 1, PW);
+      g_ui_controls.add(PX, ry, PW, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
     }
   }
 
