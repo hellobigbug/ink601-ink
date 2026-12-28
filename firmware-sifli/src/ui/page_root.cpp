@@ -1459,6 +1459,7 @@ public:
     return m_shelf ? 12 : 8;
   }
   int pageStep() const { return ui_settings().shelf_list != 0 ? 7 : 12; }
+  int pageCountFor(int n) const { const int step = pageStep(); return (n + step - 1) / step; }
   int perOnPage(int p) const { return p <= 0 ? firstPer() : pageStep(); }
   int pageStart(int p) const
   {
@@ -1627,7 +1628,7 @@ public:
       if (m_filter == 2 && started) continue;
       list[n++] = k;
     }
-    const int pages = (n + 11) / 12;
+    const int pages = pageCountFor(n);
     if (m_page >= pages) m_page = pages > 0 ? pages - 1 : 0;
     if (m_page < 0) m_page = 0;
     /* 行高 216：封面 170 + 书名 24 + 间距 22，给底部翻页按钮腾出一行。 */
@@ -1728,7 +1729,7 @@ public:
         if (m_filter == 2 && started) continue;
         kept++;
       }
-      const int pages = (kept + 11) / 12;
+      const int pages = pageCountFor(kept);
       if (id == ID_LIB_PREV && m_page > 0) m_page--;
       else if (id == ID_LIB_NEXT && m_page + 1 < pages) m_page++;
       app.requestReinforce();
@@ -1792,7 +1793,7 @@ public:
       if (m_filter == 2 && started) continue;
       kept++;
     }
-    int pages = (kept + 11) / 12;
+    int pages = pageCountFor(kept);
     if (pages < 1) pages = 1;
     if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages)
     {
