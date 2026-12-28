@@ -423,13 +423,13 @@ void ReaderToolbarPage::openFontPicker(UiApp &app)
 void ReaderToolbarPage::openWipePicker(UiApp &app)
 {
   static const UiChoiceOption opts[] = {
-      {"每 5 页", nullptr}, {"每 10 页", nullptr}, {"每 20 页", nullptr},
+      {"每 1 页", nullptr}, {"每 5 页", nullptr}, {"每 10 页", nullptr}, {"每 20 页", nullptr},
       {"每 30 页", nullptr}, {"不强制", nullptr}};
-  static const int vals[] = {5, 10, 20, 30, 0};
-  int sel = 4;
-  for (int i = 0; i < 5; ++i)
+  static const int vals[] = {1, 5, 10, 20, 30, 0};
+  int sel = 5;
+  for (int i = 0; i < 6; ++i)
     if (vals[i] == ui_settings().page_wipe) sel = i;
-  app.push(new UiChoicePage("全刷间隔", "每隔多少页做一次整屏清理", opts, 5, sel,
+  app.push(new UiChoicePage("全刷间隔", "每隔多少页做一次整屏清理", opts, 6, sel,
                             [](int pick) {
                               ui_settings().page_wipe = vals[pick];
                               ui_settings_save_deferred();

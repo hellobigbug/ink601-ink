@@ -69,9 +69,9 @@ const UiChoiceOption kEdgeOptions[] = {
     {"浓墨", nullptr}, {"标准", nullptr}, {"锐利", nullptr}};
 const UiChoiceOption kReadingLineOptions[] = {
     {"无", nullptr}, {"虚线", nullptr}, {"点线", nullptr}};
-const int kPageWipeValues[] = {5, 10, 20, 30, 0};
+const int kPageWipeValues[] = {1, 5, 10, 20, 30, 0};
 const UiChoiceOption kPageWipeOptions[] = {
-    {"每 5 页", nullptr}, {"每 10 页", nullptr}, {"每 20 页", nullptr},
+    {"每 1 页", nullptr}, {"每 5 页", nullptr}, {"每 10 页", nullptr}, {"每 20 页", nullptr},
     {"每 30 页", nullptr}, {"永不", nullptr}};
 
 void apply_bold_choice(int pick) { reading_settings_set_bold(pick); }
@@ -83,7 +83,7 @@ int page_wipe_choice_index(void)
   const int current = ui_settings().page_wipe;
   for (int i = 0; i < (int)(sizeof(kPageWipeValues) / sizeof(kPageWipeValues[0])); ++i)
     if (kPageWipeValues[i] == current) return i;
-  return 4;
+  return 5;
 }
 
 void apply_page_wipe_choice(int pick)
@@ -769,7 +769,7 @@ UiEventResult ReadingSettingsPage::onControl(UiApp &app, int id, UiGesture gestu
     return UiEventResult::HANDLED;
   case ID_PAGE_WIPE_CHOICE:
     app.push(new UiChoicePage("水波纹清屏", "选择每隔多少页清理一次残影",
-                              kPageWipeOptions, 5, page_wipe_choice_index(),
+                              kPageWipeOptions, 6, page_wipe_choice_index(),
                               apply_page_wipe_choice));
     return UiEventResult::HANDLED;
   case ID_READING_LINE_CHOICE:
