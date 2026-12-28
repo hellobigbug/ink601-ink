@@ -1,4 +1,4 @@
-# INK601 自制固件 · 构建与刷写
+# 第三方测试固件 · 构建与刷写
 
 目标设备：OBOOK BC-601（SiFli SF32LB52X，128MB SPI NAND，16MB PSRAM，YZC085 758×1024 墨水屏）。
 源码在 `firmware-sifli/`，本目录放可直接刷写的二进制。

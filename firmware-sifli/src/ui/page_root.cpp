@@ -5486,7 +5486,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     row(168, LROW, "型号", "ink601", nullptr, false, 0, -1, true);
     row(168 + LROW, LROW, "屏幕", "6 寸 · 16 灰阶", nullptr, false, 0, -1, true);
     row(168 + LROW * 2, LROW, "存储卡", stor, nullptr, false, 0, -1, false);
-    Kk::text(r, LX + 32, 394, "自研固件 · RT-Thread · SiFli SF32LB52X", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 394, "第三方测试固件 · RT-Thread · SiFli SF32LB52X", 20, false, Kk::G_SUB);
   }
   else if (m_kind == 4)
   {
