@@ -18,7 +18,7 @@ struct UiSettingsData
   int ui_gray_aa;        // 界面灰阶抗锯齿（1=开：更细腻但每次刷新慢一倍以上）
   char shelf_path[96];  // 书架扫描目录（用户指定）
   int official_refresh; // 1 = 所有刷新一律用官方波形（含阅读翻页，不用极速黑白）
-  int page_wipe;        // 水波纹清屏周期：5/10/20/30，0 永不
+  int page_wipe;        // 全刷间隔（水波纹清屏周期）：1/5/10/20/30，0 永不；默认 1（每页一次）
   int light_on;         // 前光总开关（0 关闭背光与暖色）
   int theme;            // 界面主题：0 灰阶面板（默认），1 纯黑白
   int flip_left_next;   // 点击左侧翻到下一页：0 左侧上一页（默认），1 左侧下一页（左右手切换）

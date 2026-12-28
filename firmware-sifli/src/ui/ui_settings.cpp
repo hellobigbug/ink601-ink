@@ -9,7 +9,7 @@
 #define UI_CFG_PATH "/ui.cfg"
 #define UI_CFG_BUF  1024
 
-static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, 0, "/sdcard/Documents", 0, 30, 1, 0, 0, 1, 1, 0, 0, 480, 1, 1, 0, 1, 0, 1, 1, 0, 8};
+static UiSettingsData s_settings = {30, 0, 40, 40, 0, 0, 0, 0, 0, 5, 0, 0, 0, "/sdcard/Documents", 0, 1, 1, 0, 0, 1, 1, 0, 0, 480, 1, 1, 0, 1, 0, 1, 1, 0, 8};
 static char s_cfg_buf[UI_CFG_BUF];
 
 UiSettingsData &ui_settings(void)
@@ -90,7 +90,7 @@ void ui_settings_load(void)
       else if (!strcmp(key, "ui_gray_aa")) s_settings.ui_gray_aa = val ? 1 : 0;
       else if (!strcmp(key, "official_refresh")) s_settings.official_refresh = val ? 1 : 0;
       else if (!strcmp(key, "page_wipe_interval")) {
-        if (val == 0 || val == 5 || val == 10 || val == 20 || val == 30) s_settings.page_wipe = val;
+        if (val == 0 || val == 1 || val == 5 || val == 10 || val == 20 || val == 30) s_settings.page_wipe = val;
       }
       /* 旧实验开关 0/1 不改变新默认周期；只有明确设定的周期需要迁移。 */
       else if (!strcmp(key, "page_wipe") && val > 1) {
