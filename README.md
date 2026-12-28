@@ -1,16 +1,28 @@
-# INK601「墨芯」—— OBOOK BC-601 自研墨水屏固件
+# OBOOK BC-601 第三方测试固件
 
-面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶墨水屏 / 128 MB SPI NAND / 16 MB PSRAM）的自研电子书阅读器固件：可编译烧录的源码工程、界面设计稿与开发文档。
+面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶墨水屏 / 128 MB SPI NAND / 16 MB PSRAM）的第三方测试固件：可编译烧录的源码工程、界面设计稿与开发文档。
 
 固件基于 [OpenSiFli/EPD_Reader](https://github.com/OpenSiFli/EPD_Reader)（epdiy-epub，MIT）与 SiFli SDK 适配，并完成板级驱动、EPD 刷新波形、EPUB 排版/缓存、蓝牙与一系列界面改造。
+
+## 分支
+
+| 分支 | 内容 |
+|---|---|
+| `main` | 稳定版：四标签底栏（首页 / 书架 / 文件 / 设置）与旧版界面，已真机验证 |
+| `ui-experiment` | **UI 变更实验**（未在真机验证）：按 `design/global-ui-v2` 改版的全局 UI |
+
+> `ui-experiment` 覆盖了 `main` 的界面：三段胶囊底栏 + 翻页胶囊、书架首页（正在阅读卡 + 4×2 书封）、文件页直接列根目录、快捷设置/阅读设置新布局。`main` 不受影响。
 
 ---
 
 ## 主要功能
 
-- 首页「数字先行」：三格统计（累计阅读 / 书架 / 书签）+ 继续阅读大卡 + 最近在读。
+- 书架首页（`ui-experiment`）：正在阅读卡（封面 + 书名/章节/已读/进度条 + 继续阅读按钮）+ 4×2 书封；底栏 ∧ 进入下一页 4×3 书封（`main`：首页「数字先行」）。
+- 底栏（`ui-experiment`）：三段胶囊（书架 / 文件 / 设置，选中黑底白字）+ 细竖线 + 上下翻页胶囊（`main`：四标签底栏）。
 - 阅读页：正常阅读全屏沉浸；翻页采用**清洁灰阶差分 + 水波纹式竖条带错相揭示**（32 条竖带按 1–32 步扫过，默认 8 步，按翻页方向从一侧推到另一侧），白底每页重新落位，无明显黑闪与白字浮影。
-- 阅读设置（呼出时顶部出现浮动栏：返回 / 章节名 / 书签 · 目录）：底部 **字体 / 排版 / 显示 / 翻页** 四栏，点击展开。
+- 阅读设置（呼出时顶部出现浮动栏：返回 / 章节名 / 书签 · 目录）：
+  - `ui-experiment`：整块圆角面板，标题行是 **字体 / 排版 / 显示 / 翻页** 四段胶囊 + 收起按钮，默认展开「翻页」，行高 64
+  - `main`：底部四栏胶囊，点击展开对应分栏
   - 字体：字号、阅读字体、字重、抗锯齿、笔画微调
   - 排版：行距、段距、段首缩进、左右边距、边距模式、原书样式、阅读线
   - 显示：书内图片、全屏沉浸
@@ -61,9 +73,9 @@ $env:SIFLI_RTT_EXEC_PATH = "C:\path\to\arm-none-eabi-gcc\bin"
 .\build.ps1
 ```
 
-编译产物会同步到 `release/`。手动 scons 步骤见 `release/BUILD.md`。
+编译产物会同步到 `release/`，同时生成字体外置暂存镜像（黑体 `release/fontstage.bin`，随固件一起刷到 NAND fontstage 区）。手动 scons 步骤见 `release/BUILD.md`。
 
-### 刷写自研固件
+### 刷写第三方测试固件
 
 ```powershell
 # sftool 通过环境变量 SIFLI_SFTOOL 或 -Sftool 指定
@@ -83,7 +95,7 @@ $env:SIFLI_SFTOOL = "C:\path\to\sftool.exe"
 .\firmware-sifli\restore-factory.ps1 -Port COMx -WithResources
 ```
 
-> 恢复官方固件会覆盖 NAND，自研固件、书签、进度与设置会被清除，书籍请先备份 TF 卡。
+> 恢复官方固件会覆盖 NAND，第三方测试固件、书签、进度与设置会被清除，书籍请先备份 TF 卡。
 > 详细调试、完整恢复与深度救砖步骤见 `docs/14_调试_救砖与恢复官方.md`。
 
 ---
@@ -101,6 +113,6 @@ $env:SIFLI_SFTOOL = "C:\path\to\sftool.exe"
 
 ## 许可
 
-- 本项目源码采用 MIT License，见根目录 `LICENSE`。
+- 本项目源码采用 **MIT License + NO CLAUDE**，见根目录 `LICENSE`：MIT 授予常规使用、修改、再分发权限；**NO CLAUDE 附加条款禁止将本软件（包括任何片段、修改版或衍生版）用于训练、微调、评估或构建任何人工智能/机器学习模型（包括 Anthropic Claude 及任何其他 AI/LLM/模型）**。
 - `firmware-sifli/LICENSE` 为上游 epdiy-epub 的 MIT 许可（Copyright (c) 2021 Chris Greening）。
 - 字体：思源宋体 / 思源黑体（SIL OFL 1.1）、DroidSansFallback 等，许可见各字体目录内声明；其余第三方组件见 `THIRD_PARTY_NOTICES.md`。
