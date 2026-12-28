@@ -1,6 +1,6 @@
-# INK601「墨芯」—— OBOOK BC-601 自研墨水屏固件
+# OBOOK BC-601 第三方测试固件
 
-面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶墨水屏 / 128 MB SPI NAND / 16 MB PSRAM）的自研电子书阅读器固件：可编译烧录的源码工程、界面设计稿与开发文档。
+面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶墨水屏 / 128 MB SPI NAND / 16 MB PSRAM）的第三方测试固件：可编译烧录的源码工程、界面设计稿与开发文档。
 
 固件基于 [OpenSiFli/EPD_Reader](https://github.com/OpenSiFli/EPD_Reader)（epdiy-epub，MIT）与 SiFli SDK 适配，并完成板级驱动、EPD 刷新波形、EPUB 排版/缓存、蓝牙与一系列界面改造。
 
@@ -63,7 +63,7 @@ $env:SIFLI_RTT_EXEC_PATH = "C:\path\to\arm-none-eabi-gcc\bin"
 
 编译产物会同步到 `release/`。手动 scons 步骤见 `release/BUILD.md`。
 
-### 刷写自研固件
+### 刷写第三方测试固件
 
 ```powershell
 # sftool 通过环境变量 SIFLI_SFTOOL 或 -Sftool 指定
@@ -83,7 +83,7 @@ $env:SIFLI_SFTOOL = "C:\path\to\sftool.exe"
 .\firmware-sifli\restore-factory.ps1 -Port COMx -WithResources
 ```
 
-> 恢复官方固件会覆盖 NAND，自研固件、书签、进度与设置会被清除，书籍请先备份 TF 卡。
+> 恢复官方固件会覆盖 NAND，第三方测试固件、书签、进度与设置会被清除，书籍请先备份 TF 卡。
 > 详细调试、完整恢复与深度救砖步骤见 `docs/14_调试_救砖与恢复官方.md`。
 
 ---

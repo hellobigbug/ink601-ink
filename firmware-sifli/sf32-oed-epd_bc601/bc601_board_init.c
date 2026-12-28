@@ -1,6 +1,6 @@
 /* bc601_board_init.c — 带阶段标记的 rt_hw_board_init（覆盖 SDK 的 RT_WEAK 版本）
  *
- * 目的：精确定位自研固件启动卡在哪一步。
+ * 目的：精确定位第三方测试固件启动卡在哪一步。
  * 手段：每完成一步就往 RTC 备份寄存器 BKP7R(0x500cb04c) 写阶段码。BKP 跨复位保持、
  *       不依赖 UART。刷回官方固件后用 msh 读：regop unlock 0000 ; regop read 500cb04c 1
  *

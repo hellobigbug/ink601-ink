@@ -154,9 +154,9 @@ msh> cp /sd0/tiny55_orig.ttf /fonts/_tiny55_full.ttf     # 8,479,864 B
 
 ---
 
-## 四、官方刷新策略与波形 CSV（与自研固件对比）
+## 四、官方刷新策略与波形 CSV（与第三方测试固件对比）
 
-要点（2026-12-12 对比，此后自研固件刷新策略已有较大调整，见 `docs/13`）：
+要点（2026-12-12 对比，此后第三方测试固件刷新策略已有较大调整，见 `docs/13`）：
 
 ### 4.1 波形
 
@@ -164,7 +164,7 @@ msh> cp /sd0/tiny55_orig.ttf /fonts/_tiny55_full.ttf     # 8,479,864 B
   波形文件在 `/epdui/epdui_config/waveform/`（如 `epd_waveform.csv`、`epd_waveform_partial32.csv`，日志 `frames=32 bytes=8192`）。
 - 波形选择：`epd_wave_table_get_frames @0x1008f6b0` 按温度精确匹配
   **12→partial12、24→partial24、45→partial45、其他→partial32**；`epd_wave_table_fill_lut @0x1008f650` 填 LUT；槽名表 `0x1027259c`。
-- 官方 CSV 的 0→15 净驱动为 **+15 个推白脉冲**；自研内置 30 帧旧表只有 +10，差异集中在 16/256 个 new=15 转移（每个少 1–5 个脉冲）——这是清晰度/残影差异的首因。
+- 官方 CSV 的 0→15 净驱动为 **+15 个推白脉冲**；第三方测试固件内置 30 帧旧表只有 +10，差异集中在 16/256 个 new=15 转移（每个少 1–5 个脉冲）——这是清晰度/残影差异的首因。
 
 ### 4.2 刷新路径
 
@@ -172,9 +172,9 @@ msh> cp /sd0/tiny55_orig.ttf /fonts/_tiny55_full.ttf     # 8,479,864 B
 - UI 渲染：LVGL + **EPIC GPU 渲染任务**（`drv_epic_render_msg_commit @0x2004fe88`、`drv_epic_init @0x2004f34c`）+ **脏矩形 flush**
   （`lcd_flush_new_api @0x20052340 → partial_done_cb @0x200544b0 → drv_lcd_fb_write_send @0x200505d8`），驱动只转换脏区。
 
-### 4.3 与自研固件的主要差异
+### 4.3 与第三方测试固件的主要差异
 
-| 维度 | 官方 | 自研 |
+| 维度 | 官方 | 第三方测试固件 |
 |---|---|---|
 | 波形 | CSV，32 帧，温度分档 | 内置 30 帧旧表（与官方 bin 逐值相同但缺 2 帧） |
 | 全刷 | 单遍 32 帧 | **双 pass 2×30=60 帧**，且掩码把 old/new 弄反（`epd_display.c:708`），二次整屏闪 |
@@ -182,13 +182,13 @@ msh> cp /sd0/tiny55_orig.ttf /fonts/_tiny55_full.ttf     # 8,479,864 B
 | 全刷周期 | `FULL_REFRESH_PAGE_COUNT=40` | 默认 10（界面选项 5/10/20/0） |
 | 局部相位 | 末尾 2 帧零驱动 settle | 相位后移 2 帧，末尾无 settle（源码自己记录了行末残影） |
 
-### 4.4 改造优先级（当时对自研固件的结论）
+### 4.4 改造优先级（当时对第三方测试固件的结论）
 
 1. full/partial 表换成官方 CSV full + partial32（32 帧）；
 2. 删除全刷 `clear_pass` 双 pass，改单遍真实 old→new，帧数 60→32；
 3. 全刷周期调大；partial 表前移 2 帧恢复末尾 settle。
 
-（以上为 2026-12-12 时的结论；后续自研固件的波形、清洁灰阶差分与水波纹翻页见 `docs/13`。）
+（以上为 2026-12-12 时的结论；后续第三方测试固件的波形、清洁灰阶差分与水波纹翻页见 `docs/13`。）
 ---
 
 ## 五、部署与回滚（官方固件，msh over CH340）
