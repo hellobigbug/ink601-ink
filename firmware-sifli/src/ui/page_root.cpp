@@ -236,7 +236,7 @@ void show_opening_hint(UiApp &app, const char *title)
   const int ID_BTHIST_NEXT = 5034;
   const int ID_BTHIST_ROW_BASE = 5040;       // 0..6
   /* 设置页前光滑条：给右侧百分比留出位置（与 670 宽的设置行对齐） */
-  const int LIGHT_BAR_X = 180, LIGHT_BAR_W = 420;   /* 与 draw() 中的 SU_BAR_X/W 一致 */
+  const int LIGHT_BAR_X = 192, LIGHT_BAR_W = 424;
   /* 列表 / 设置行统一几何：宽度 670，左右留白 44，行高 92，箭头 28。 */
   const int LX = Kk::LIST_MARGIN;          // 44
   const int LW = Kk::LIST_W;               // 670
@@ -5335,13 +5335,6 @@ void SettingsSubPage::applyLight(int id, int x)
 
 void SettingsSubPage::draw(UiApp &app, Renderer *r)
 {
-  /* 子页统一 32..726，与主设置页 / 顶栏内容边距对齐 */
-  const int SU_X = 32, SU_W = 694, SU_R = 726;
-  const int SU_TX = SU_X + 40;        // 72：行内文字左边
-  const int SU_RV = SU_R - 26;        // 700：右值右边缘（与主设置页一致）
-  const int SU_RC = SU_R - 4;         // 722：箭头中心（箭头右缘贴 726）
-  const int SU_RV_CH = SU_R - 26;     // 700：有箭头时右值右边缘（与主设置页一致）
-  const int SU_BAR_X = 180, SU_BAR_W = 420;
   (void)app;
   r->set_margin_top(0);
   r->set_margin_left(0);
@@ -5359,36 +5352,36 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     if (sub && sub[0])
     {
       /* 两行：标题墨迹中心 cy-15，说明 cy+15，整块仍然以行中心为准 */
-      Kk::text_mid(r, SU_TX, cy - 15, label, 22, true, Kk::INK);
-      Kk::text_mid(r, SU_TX, cy + 15, sub, 20, false, Kk::G_SUB);
+      Kk::text_mid(r, LTX, cy - 15, label, 22, true, Kk::INK);
+      Kk::text_mid(r, LTX, cy + 15, sub, 20, false, Kk::G_SUB);
     }
-    else Kk::text_mid(r, SU_TX, cy, label, 22, true, Kk::INK);
+    else Kk::text_mid(r, LTX, cy, label, 22, true, Kk::INK);
     if (toggle_state >= 0)
     {
-      Kk::toggle(r, SU_RV, cy, toggle_state != 0);
+      Kk::toggle(r, LRV, cy, toggle_state != 0);
     }
     else
     {
       if (value && value[0])
-        text_mid_right_fit(r, chevron ? SU_RV_CH : SU_RV, cy, 380, value, 22, false, Kk::G_MUTE);
-      if (chevron) Kk::icon(r, Kk::IC_CHEVRON_R, SU_RC, cy, LCH, Kk::INK);
+        text_mid_right_fit(r, chevron ? LRV_CH : LRV, cy, 380, value, 22, false, Kk::G_MUTE);
+      if (chevron) Kk::icon(r, Kk::IC_CHEVRON_R, LRC, cy, LCH, Kk::INK);
     }
-    if (rule) Kk::rule_full(r, SU_X, y + h - 1, SU_W, Kk::G_RULE);
-    if (id) g_ui_controls.add(SU_X, y, SU_W, h, id, UI_CTL_TAP);
+    if (rule) Kk::rule_full(r, LX, y + h - 1, LW, Kk::G_RULE);
+    if (id) g_ui_controls.add(LX, y, LW, h, id, UI_CTL_TAP);
   };
 
   if (m_kind == 0)
   {
     UiSettingsData &s = ui_settings();
     Kk::text_c(r, Kk::W / 2, 136, "阅读与书架", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 168, SU_W, LROW * 2, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 168, LW, LROW * 2, 30, Kk::G_CARD);
     row(168, LROW, "阅读设置", "字体 · 排版 · 翻页", nullptr, true,
         ID_SET_OPEN_READING, -1, true);
     row(168 + LROW, LROW, "书架管理", "管理书籍与进度", nullptr, true,
         ID_SET_OPEN_SHELF, -1, false);
 
     Kk::text_c(r, Kk::W / 2, 330, "前光", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 362, SU_W, LROW * 3, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 362, LW, LROW * 3, 30, Kk::G_CARD);
     row(362, LROW, "灯光开关", nullptr, nullptr, false, ID_SET_LIGHT,
         s.light_on ? 1 : 0, true);
     struct { const char *label; int value; int minus; int plus; int bar; } sl[2] = {
@@ -5397,20 +5390,20 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     for (int i = 0; i < 2; i++)
     {
       const int y = 362 + (i + 1) * LROW, bar_cy = y + LROW / 2;
-      Kk::text_mid(r, SU_TX, bar_cy, sl[i].label, 24, true, Kk::INK);
+      Kk::text_mid(r, LTX, bar_cy, sl[i].label, 24, true, Kk::INK);
       char vb[16];
       rt_snprintf(vb, sizeof(vb), "%d%%", sl[i].value);
-      Kk::text_mid_r(r, SU_RV, bar_cy, vb, 22, true, Kk::G_MUTE);
-      Kk::level_bar(r, SU_BAR_X, bar_cy, SU_BAR_W, sl[i].value, sl[i].minus, sl[i].plus,
+      Kk::text_mid_r(r, LRV, bar_cy, vb, 22, true, Kk::G_MUTE);
+      Kk::level_bar(r, LIGHT_BAR_X, bar_cy, LIGHT_BAR_W, sl[i].value, sl[i].minus, sl[i].plus,
                     sl[i].bar, Kk::PAPER);
-      if (i == 0) Kk::rule_full(r, SU_X, y + LROW - 1, SU_W, Kk::G_RULE);
+      if (i == 0) Kk::rule_full(r, LX, y + LROW - 1, LW, Kk::G_RULE);
     }
     Kk::text_c(r, Kk::W / 2, 594, "屏幕", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 626, SU_W, LROW, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 626, LW, LROW, 30, Kk::G_CARD);
     row(626, LROW, "刷新模式", refresh_mode_text(), nullptr, true, ID_SET_REFRESH, -1, false);
     /* Manual full refresh is kept in the quick panel, where it is an immediate action. */
-    Kk::text(r, SU_X + 32, 712, "灰阶适合日常阅读；极速更快；官方模式用于排查刷新异常。", 19, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 746, "临时清除残影请从顶部下拉栏点“立即刷新”。", 19, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 712, "灰阶适合日常阅读；极速更快；官方模式用于排查刷新异常。", 19, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 746, "临时清除残影请从顶部下拉栏点“立即刷新”。", 19, false, Kk::G_SUB);
   }
   else if (m_kind == 1)
   {
@@ -5424,22 +5417,22 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                              pan_connected ? "已联网" :
                              phone_connected ? "点击连接" : "等待配对";
     Kk::text_c(r, Kk::W / 2, 136, "手机网络共享", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 168, SU_W, LROW * 2, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 168, LW, LROW * 2, 30, Kk::G_CARD);
     row(168, LROW, "蓝牙", nullptr, nullptr, false, ID_SET_BT,
         bluetooth_ui_enabled ? 1 : 0, true);
     row(168 + LROW, LROW, "蓝牙联网", pan_action, nullptr, can_connect,
         can_connect ? ID_SET_PAN : 0, -1, false);
     if (bluetooth_start_failed)
-      Kk::text(r, SU_X + 32, 320, "蓝牙核心未就绪，系统已自动关闭蓝牙以避免反复重启。", 20, false, Kk::G_SUB);
+      Kk::text(r, LX + 32, 320, "蓝牙核心未就绪，系统已自动关闭蓝牙以避免反复重启。", 20, false, Kk::G_SUB);
     else
     {
-      Kk::text(r, SU_X + 32, 320, "打开蓝牙后，在手机列表中选择 EPD_Reader 配对。", 20, false, Kk::G_SUB);
-      Kk::text(r, SU_X + 32, 354, "开启手机“蓝牙网络共享”，再点“蓝牙联网”。",
+      Kk::text(r, LX + 32, 320, "打开蓝牙后，在手机列表中选择 EPD_Reader 配对。", 20, false, Kk::G_SUB);
+      Kk::text(r, LX + 32, 354, "开启手机“蓝牙网络共享”，再点“蓝牙联网”。",
                20, false, Kk::G_SUB);
     }
 
     Kk::text_c(r, Kk::W / 2, 392, "设备与记录", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 424, SU_W, LROW * 2, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 424, LW, LROW * 2, 30, Kk::G_CARD);
     char peer[64] = {0};
     if (bluetooth_ui_enabled && pan_service_is_bt_connected())
       pan_service_peer_name(peer, sizeof(peer));
@@ -5447,10 +5440,10 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     row(424 + LROW, LROW, "连接与传输记录", "查看", nullptr, true, ID_SET_BTHIST, -1, false);
 
     Kk::text_c(r, Kk::W / 2, 584, "传输", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 616, SU_W, LROW, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 616, LW, LROW, 30, Kk::G_CARD);
     row(616, LROW, "文件传输", "无线传书 · 蓝牙传文件", nullptr, true, ID_SET_OPEN_XFER, -1, false);
-    Kk::text(r, SU_X + 32, 704, "点“当前设备”可断开连接、切换已配对设备或搜索附近设备。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 738, "连接与传输记录保存在存储卡 logs 目录。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 704, "点“当前设备”可断开连接、切换已配对设备或搜索附近设备。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 738, "连接与传输记录保存在存储卡 logs 目录。", 20, false, Kk::G_SUB);
   }
   else if (m_kind == 2)
   {
@@ -5458,7 +5451,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     int ls = ui_settings().lock_style;
     if (ls < 0 || ls > 3) ls = 0;
     Kk::text_c(r, Kk::W / 2, 136, "锁屏", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 168, SU_W, LROW, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 168, LW, LROW, 30, Kk::G_CARD);
     row(168, LROW, "锁屏样式", kLockStyles[ls], nullptr, true, ID_SET_LOCK_STYLE, -1, false);
 
     Battery *b = UiServices::battery();
@@ -5471,12 +5464,12 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     }
     else rt_snprintf(batt, sizeof(batt), "—");
     Kk::text_c(r, Kk::W / 2, 254, "电源", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 286, SU_W, LROW * 2, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 286, LW, LROW * 2, 30, Kk::G_CARD);
     row(286, LROW, "自动熄屏", sleep_text(screen_get_timeout_shutdown_minutes()), nullptr, true,
         ID_SET_SLEEP, -1, true);
     row(286 + LROW, LROW, "电池", batt, nullptr, true, ID_SET_OPEN_BATT, -1, false);
-    Kk::text(r, SU_X + 32, 440, "锁屏画面样式在上方选择；息屏后按电源键唤醒。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 474, "点“电池”查看电量曲线与处理器频率。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 440, "锁屏画面样式在上方选择；息屏后按电源键唤醒。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 474, "点“电池”查看电量曲线与处理器频率。", 20, false, Kk::G_SUB);
   }
   else if (m_kind == 3)
   {
@@ -5489,41 +5482,41 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                   (unsigned long)((uint64_t)st.f_blocks * st.f_bsize / 1048576));
     else rt_snprintf(stor, sizeof(stor), "未插入存储卡");
     Kk::text_c(r, Kk::W / 2, 136, "设备", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 168, SU_W, LROW * 3, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 168, LW, LROW * 3, 30, Kk::G_CARD);
     row(168, LROW, "型号", "ink601", nullptr, false, 0, -1, true);
     row(168 + LROW, LROW, "屏幕", "6 寸 · 16 灰阶", nullptr, false, 0, -1, true);
     row(168 + LROW * 2, LROW, "存储卡", stor, nullptr, false, 0, -1, false);
-    Kk::text(r, SU_X + 32, 394, "第三方测试固件 · RT-Thread · SiFli SF32LB52X", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 394, "第三方测试固件 · RT-Thread · SiFli SF32LB52X", 20, false, Kk::G_SUB);
   }
   else if (m_kind == 4)
   {
     const UiSettingsData &s = ui_settings();
     Kk::text_c(r, Kk::W / 2, 136, "实验功能", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 168, SU_W, LROW * 5, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 168, LW, LROW * 5, 30, Kk::G_CARD);
     row(168, LROW, "省电模式", nullptr, nullptr, false, ID_SET_EXP_POWER, s.exp_power ? 1 : 0, true);
     row(168 + LROW, LROW, "刷屏电源常驻", nullptr, nullptr, false, ID_SET_EXP_HOLD, s.exp_epd_hold ? 1 : 0, true);
     row(168 + LROW * 2, LROW, "水波纹错相清屏", nullptr, nullptr, false, ID_SET_EXP_RIPPLE, s.exp_ripple_wipe ? 1 : 0, true);
     row(168 + LROW * 3, LROW, "灰阶推白增强", nullptr, nullptr, false, ID_SET_EXP_WHITE, s.exp_white_boost ? 1 : 0, true);
     row(168 + LROW * 4, LROW, "照片灰阶标定", nullptr, nullptr, false, ID_SET_EXP_PHOTOCAL, s.exp_photo_cal ? 1 : 0, false);
-    Kk::text(r, SU_X + 32, 532, "省电模式：没有操作时降低处理器速度和电压。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 568, "电源常驻：翻页更快，可能影响触摸，异常请关闭。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 604, "错相清屏：水波纹沿翻页方向逐步切换，不整屏刷白。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 640, "推白增强：加强白底残影清理，需对比灰度与残影。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 676, "照片标定：补偿面板灰阶不均，减少照片硬色带。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 724, "实验功能可能不稳定，出现异常时请关闭。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 760, "GPU 加速还在适配中，暂时不提供。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 532, "省电模式：没有操作时降低处理器速度和电压。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 568, "电源常驻：翻页更快，可能影响触摸，异常请关闭。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 604, "错相清屏：水波纹沿翻页方向逐步切换，不整屏刷白。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 640, "推白增强：加强白底残影清理，需对比灰度与残影。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 676, "照片标定：补偿面板灰阶不均，减少照片硬色带。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 724, "实验功能可能不稳定，出现异常时请关闭。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 760, "GPU 加速还在适配中，暂时不提供。", 20, false, Kk::G_SUB);
   }
   else
   {
     Kk::text_c(r, Kk::W / 2, 136, "发送与接收文件", 20, true, Kk::G_SUB);
-    Kk::panel(r, SU_X, 168, SU_W, LROW * 3, 30, Kk::G_CARD);
+    Kk::panel(r, LX, 168, LW, LROW * 3, 30, Kk::G_CARD);
     row(168, LROW, "无线传书", web_upload_running() ? "运行中" : "已关闭",
         nullptr, true, ID_SET_WEBUP, -1, true);
     row(168 + LROW, LROW, "蓝牙传文件", ui_settings().bt_file_enabled ? "允许接收" : "已关闭",
         nullptr, true, ID_SET_BTFILE, -1, true);
     row(168 + LROW * 2, LROW, "传输记录", "查看", nullptr, true, ID_SET_BTFHIST, -1, false);
-    Kk::text(r, SU_X + 32, 392, "无线传书：在同一个蓝牙网络里用浏览器打开设备地址上传。", 20, false, Kk::G_SUB);
-    Kk::text(r, SU_X + 32, 426, "蓝牙传文件使用 SPP 发送工具；U 盘模式在文件页。",
+    Kk::text(r, LX + 32, 392, "无线传书：在同一个蓝牙网络里用浏览器打开设备地址上传。", 20, false, Kk::G_SUB);
+    Kk::text(r, LX + 32, 426, "蓝牙传文件使用 SPP 发送工具；U 盘模式在文件页。",
              20, false, Kk::G_SUB);
   }
   ui_gray_end();
