@@ -51,7 +51,7 @@ private:
 
   PageReader *m_page;
   int m_view = VIEW_SETTINGS;
-  int m_tab = -1;      // -1 收起（只显示底栏） 0 字体 1 排版 2 显示 3 翻页
+  int m_tab = 3;       // 0 字体 1 排版 2 显示 3 翻页（实验版默认展开翻页）
   int m_size_pick = 36; // 字号二级选项里的临时选择
 };
 

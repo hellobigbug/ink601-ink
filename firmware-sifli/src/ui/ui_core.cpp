@@ -923,12 +923,16 @@ void ui_draw_status_bar(Renderer *renderer)
   }
 }
 
+/* 实验版全局底栏：左侧 452×64 三段胶囊（书架 / 文件 / 设置，选中段黑底白字），
+ * x=496 细竖线，右侧 196×60 上下翻页胶囊。与 design/global-ui-v2.svg 对齐。 */
+static const int NAV_X = 32, NAV_Y = 948, NAV_W = 452, NAV_H = 64, NAV_SEG = 150;
+static const int PAGER_CX = 614, PAGER_W = 196, PAGER_H = 60;
+
 static void ui_bottom_nav_cell(int index, int &x, int &w, int &cx)
 {
   const int i = index < 0 ? 0 : (index >= UiTheme::TAB_COUNT ? UiTheme::TAB_COUNT - 1 : index);
-  const int bx = 99, bw = 560;   /* 导航条 560 × 72，四等分 */
-  const int x0 = bx + bw * i / UiTheme::TAB_COUNT;
-  const int x1 = bx + bw * (i + 1) / UiTheme::TAB_COUNT;
+  const int x0 = NAV_X + i * NAV_SEG;
+  const int x1 = (i == UiTheme::TAB_COUNT - 1) ? (NAV_X + NAV_W) : (x0 + NAV_SEG);
   x = x0;
   w = x1 - x0;
   cx = (x0 + x1) / 2;
@@ -938,33 +942,54 @@ void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h)
 {
   int cx = 0;
   ui_bottom_nav_cell(index, x, w, cx);
-  y = Kk::TAB_Y - 14;
-  h = Kk::TAB_H + 28;
+  y = NAV_Y - 10;
+  h = NAV_H + 20;
 }
 
-void ui_draw_bottom_nav(Renderer *renderer, int selected)
+void ui_get_pager_rect(int half, int &x, int &y, int &w, int &h)
 {
-  static const char *kLabels[UiTheme::TAB_COUNT] = {"首页", "书架", "文件", "设置"};
-  renderer->set_margin_top(0);
-  renderer->set_margin_left(0);
-  renderer->set_margin_right(0);
-  renderer->set_margin_bottom(0);
+  w = PAGER_W / 2;
+  h = PAGER_H + 20;
+  x = PAGER_CX - PAGER_W / 2 + (half == 0 ? 0 : w);
+  y = NAV_Y + NAV_H / 2 - h / 2;
+}
 
-  /* 560 × 72 的圆角矩形，四个文字标签；当前项是黑色胶囊反白，文字 26 号常规 */
-  const int bx = 99, by = Kk::TAB_Y, bw = 560, bh = Kk::TAB_H;
-  Kk::fill(renderer, bx, by, bw, bh, 36, Kk::G_CARD);
+void ui_draw_bottom_nav(Renderer *renderer, int selected, bool up, bool down)
+{
+  static const char *kLabels[UiTheme::TAB_COUNT] = {"书架", "文件", "设置"};
+  Renderer *renderer_ = renderer;
+  renderer_->set_margin_top(0);
+  renderer_->set_margin_left(0);
+  renderer_->set_margin_right(0);
+  renderer_->set_margin_bottom(0);
+
+  const int cy = NAV_Y + NAV_H / 2;
+  ui_round_fill(renderer_, NAV_X, NAV_Y, NAV_W, NAV_H, NAV_H / 2, Kk::PAPER);
+  ui_round_stroke_ring(renderer_, NAV_X, NAV_Y, NAV_W, NAV_H, NAV_H / 2, 2, Kk::INK);
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
     int cell_x = 0, cell_w = 0, cx = 0;
     ui_bottom_nav_cell(i, cell_x, cell_w, cx);
     const bool sel = (i == selected);
     if (sel)
-      Kk::fill(renderer, cell_x + 8, by + 8, cell_w - 16, bh - 16, 28, Kk::INK);
+      ui_round_fill(renderer_, cell_x + 4, NAV_Y + 6, cell_w - 8, NAV_H - 12, 26, Kk::INK);
     if (sel)
-      Kk::text_mid_crisp_c(renderer, cx, by + bh / 2, kLabels[i], 28, false, Kk::PAPER);
+      Kk::text_mid_crisp_c(renderer_, cx, cy, kLabels[i], 21, true, Kk::PAPER);
     else
-      Kk::text_mid_c(renderer, cx, by + bh / 2, kLabels[i], 28, false, Kk::INK);
+      Kk::text_mid_c(renderer_, cx, cy, kLabels[i], 21, true, Kk::INK);
   }
+  /* 细竖线 */
+  renderer_->fill_rect(496, NAV_Y + 6, 2, NAV_H - 12, Kk::INK);
+
+  /* 翻页胶囊：白底描边，竖线平分左右，左 ∧ 右 ∨；不可用侧灰色（纯黑白：虚线） */
+  const int px = PAGER_CX - PAGER_W / 2, py = cy - PAGER_H / 2;
+  ui_round_fill(renderer_, px, py, PAGER_W, PAGER_H, PAGER_H / 2, Kk::PAPER);
+  ui_round_stroke_ring(renderer_, px, py, PAGER_W, PAGER_H, PAGER_H / 2, 2, Kk::INK);
+  renderer_->fill_rect(PAGER_CX - 1, py + 2, 2, PAGER_H - 4, Kk::INK);
+  const int ux = PAGER_CX - PAGER_W / 4, dx = PAGER_CX + PAGER_W / 4;
+  /* 纯黑白主题：可用侧粗箭头（28），禁用侧细箭头（22），不加灰 */
+  Kk::icon(renderer_, Kk::IC_CHEVRON_U, ux, cy, up ? 28 : 22, Kk::INK);
+  Kk::icon(renderer_, Kk::IC_CHEVRON_D, dx, cy, down ? 28 : 22, Kk::INK);
 }
 
 // ---- 状态栏 / 标签栏像素缓存：内容没变时直接整块拷回，省掉每帧约 28ms 的重绘 ----
@@ -995,7 +1020,7 @@ static void fb_region_load(uint8_t *fb, const uint8_t *src, int y0, int y1)
   }
 }
 
-void ui_draw_chrome(Renderer *renderer, int selected)
+void ui_draw_chrome(Renderer *renderer, int selected, bool up, bool down)
 {
   /* 电池图标的底边会略微超出状态栏高度，缓存区多留几行，否则底边会随机消失 */
   const int status_h = Kk::STATUS_H + 4;
@@ -1013,7 +1038,7 @@ void ui_draw_chrome(Renderer *renderer, int selected)
                  ((uint32_t)(pct + 1) << 8) ^ ((b && b->is_charging()) ? 0x80u : 0u) ^
                  ((bluetooth_ui_enabled ? 1u : 0u) << 6) ^ ((g_bluetooth_connected ? 1u : 0u) << 5) ^
                  ((ui_settings().batt_pct ? 1u : 0u) << 4) ^ (Kk::is_bw() ? 1u : 0u) ^
-                 (Kk::themeBw() ? (1u << 3) : 0u);
+                 (Kk::themeBw() ? (1u << 3) : 0u) ^ ((up ? 1u : 0u) << 12) ^ ((down ? 1u : 0u) << 13);
   if (fb && s_chrome_status && s_chrome_tabs && key == s_chrome_key)
   {
     fb_region_load(fb, s_chrome_status, 0, status_h);
@@ -1021,7 +1046,7 @@ void ui_draw_chrome(Renderer *renderer, int selected)
     return;
   }
   ui_draw_status_bar(renderer);
-  ui_draw_bottom_nav(renderer, selected);
+  ui_draw_bottom_nav(renderer, selected, up, down);
   if (fb && s_chrome_status && s_chrome_tabs)
   {
     fb_region_save(s_chrome_status, fb, 0, status_h);

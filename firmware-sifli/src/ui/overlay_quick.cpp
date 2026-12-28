@@ -34,24 +34,28 @@ namespace
    *  刷新模式 / 息屏时间单行：标题左 + 右侧分段胶囊。
    *  操作行：立即刷新 / 重启 / 关机 / 息屏（92 高、圆角 26，同分段胶囊）。 */
   const int TILE_X = 32, TILE_W = 694;
-  const int SPLIT_W = 339, SPLIT_GAP = 16;
-  const int ROW1_Y = 100, ROW1_H = 118;
-  const int BRIGHT_Y = 234;
-  const int WARM_Y = 362;
-  const int REFRESH_Y = 490;
-  const int TIMEOUT_Y = 618;
-  const int SINGLE_H = 112;
-  const int SEG_Y_OFF = 30, SEG_H = 52;
-  const int REFRESH_SEG_X = 404, REFRESH_SEG_W = 290;
-  const int TIMEOUT_SEG_X = 168, TIMEOUT_SEG_W = 526;
+  const int SPLIT_W = 338, SPLIT_GAP = 20;
+  const int ROW1_Y = 100, ROW1_H = 110;
+  const int BRIGHT_Y = 228;
+  const int WARM_Y = 344;
+  const int REFRESH_Y = 460;
+  const int TIMEOUT_Y = 576;
+  const int SINGLE_H = 108;
+  const int SEG_Y_OFF = 31, SEG_H = 46;
+  const int REFRESH_SEG_W = 300;
+  const int REFRESH_SEG_X = 726 - 24 - REFRESH_SEG_W;
+  const int TIMEOUT_SEG_W = 506;
+  const int TIMEOUT_SEG_X = 726 - 24 - TIMEOUT_SEG_W;
 
-  const int SLIDER_MINUS_CX = 150, SLIDER_PLUS_CX = 626;
-  const int SLIDER_X = 192, SLIDER_W = 392, SLIDER_H = 22;
+  /* 滑条几何（design/global-ui-v2）：− 圆 cx=176，轨道 bx=218 w=330 h=22，＋ 圆 cx=592，百分比右侧 702 */
+  const int SLIDER_MINUS_CX = 176, SLIDER_PLUS_CX = 218 + 330 + 44;
+  const int SLIDER_X = 218, SLIDER_W = 330, SLIDER_H = 22;
   const int SLIDER_KNOB_R = 16;
 
-  const int ACTION_Y = 746, ACTION_H = 92, ACTION_W = 164, ACTION_GAP = 12;
-  const int ACTION_R = 26;
-  const int HINT_Y = 894;
+  const int ACTION_Y = 820, ACTION_H = 84, ACTION_GAP = 12;
+  const int ACTION_W = (TILE_W - ACTION_GAP * 3) / 4;
+  const int ACTION_R = 24;
+  const int HINT_Y = 946;
 
   int clamp_pct(int v)
   {
@@ -86,32 +90,32 @@ namespace
     }
   }
 
-  /* 胶囊开关 60×40：开=黑底白钮（偏右），关=白底黑环黑钮（偏左） */
+  /* 胶囊开关 62×38（design/global-ui-v2）：开=黑底白钮（偏右），关=白底黑环黑钮（偏左） */
   void draw_toggle_at(Renderer *r, int x, int cy, bool on)
   {
-    const int w = 60, h = 40, rad = 20;
+    const int w = 62, h = 38, rad = 19;
     const int y = cy - h / 2;
     if (on)
     {
       ui_round_fill(r, x, y, w, h, rad, Kk::INK);
-      r->fill_circle(x + w - 20, cy, 13, Kk::PAPER);
+      r->fill_circle(x + w - 19, cy, 12, Kk::PAPER);
     }
     else
     {
       ui_round_fill(r, x, y, w, h, rad, Kk::PAPER);
       ui_round_stroke_ring(r, x, y, w, h, rad, 2, Kk::INK);
-      r->fill_circle(x + 20, cy, 13, Kk::INK);
+      r->fill_circle(x + 19, cy, 12, Kk::INK);
     }
   }
 
   /* 分段胶囊：白底 2px 环，选中黑底白字。 */
   void draw_segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int n,
-                      int sel, int id_base)
+                      int sel, int id_base, int px = 22)
   {
     if (n <= 0) return;
     draw_box(r, x, y, w, h, h / 2, false);
     const int cell = w / n;
-    const int pad = 6;
+    const int pad = 5;
     if (sel >= 0 && sel < n)
       ui_round_fill(r, x + sel * cell + pad, y + pad, cell - pad * 2, h - pad * 2,
                     (h - pad * 2) / 2, Kk::INK);
@@ -119,9 +123,9 @@ namespace
     {
       const int cx = x + cell * i + cell / 2;
       if (i == sel)
-        Kk::text_mid_crisp_c(r, cx, y + h / 2, labels[i], 22, true, Kk::PAPER);
+        Kk::text_mid_crisp_c(r, cx, y + h / 2, labels[i], px, true, Kk::PAPER);
       else
-        Kk::text_mid_c(r, cx, y + h / 2, labels[i], 22, false, Kk::INK);
+        Kk::text_mid_c(r, cx, y + h / 2, labels[i], px, false, Kk::INK);
       if (id_base > 0) g_ui_controls.add(x + cell * i, y, cell, h, id_base + i, UI_CTL_TAP);
     }
   }
@@ -160,12 +164,12 @@ namespace
   void draw_toggle_card(Renderer *r, int x, const char *label, const char *status, bool on,
                         Kk::Icon ic, int id)
   {
-    draw_box(r, x, ROW1_Y, SPLIT_W, ROW1_H, 30, false);
+    draw_box(r, x, ROW1_Y, SPLIT_W, ROW1_H, 28, false);
     const int cy = ROW1_Y + ROW1_H / 2;
-    Kk::icon(r, ic, x + 46, cy, 36, Kk::INK);
-    Kk::text_mid(r, x + 84, cy - 14, label, 24, true, Kk::INK);
-    Kk::text_mid(r, x + 84, cy + 20, status, 20, false, Kk::INK);
-    draw_toggle_at(r, x + SPLIT_W - 24 - 60, cy, on);
+    Kk::icon(r, ic, x + 46, cy, 34, Kk::INK);
+    Kk::text_mid(r, x + 84, cy - 12, label, 24, true, Kk::INK);
+    Kk::text_mid(r, x + 84, cy + 20, status, 18, false, Kk::INK);
+    draw_toggle_at(r, x + SPLIT_W - 24 - 62, cy, on);
     g_ui_controls.add(x, ROW1_Y, SPLIT_W, ROW1_H, id, UI_CTL_TAP);
   }
 
@@ -173,13 +177,13 @@ namespace
   void draw_slider_row(Renderer *r, int y, const char *label, int pct, const char *value,
                        int minus_id, int plus_id, int bar_id)
   {
-    draw_box(r, TILE_X, y, TILE_W, SINGLE_H, 30, false);
+    draw_box(r, TILE_X, y, TILE_W, SINGLE_H, 28, false);
     const int cy = y + SINGLE_H / 2;
-    Kk::text_mid(r, 56, cy, label, 24, true, Kk::INK);
+    Kk::text_mid(r, TILE_X + 24, cy, label, 24, true, Kk::INK);
     draw_minus_plus(r, SLIDER_MINUS_CX, cy, false, minus_id);
     draw_slider_track(r, cy, pct);
     draw_minus_plus(r, SLIDER_PLUS_CX, cy, true, plus_id);
-    Kk::text_mid_r(r, 702, cy, value, 22, false, Kk::INK);
+    Kk::text_mid_r(r, 726 - 24, cy, value, 21, true, Kk::INK);
     g_ui_controls.add(SLIDER_X - 12, cy - 26, SLIDER_W + 24, 52, bar_id, UI_CTL_TAP);
   }
 
@@ -188,13 +192,13 @@ namespace
     if (filled)
     {
       ui_round_fill(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, Kk::INK);
-      Kk::text_mid_crisp_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 24, true, Kk::PAPER);
+      Kk::text_mid_crisp_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 22, true, Kk::PAPER);
     }
     else
     {
       ui_round_fill(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, Kk::PAPER);
       ui_round_stroke_ring(r, x, ACTION_Y, ACTION_W, ACTION_H, ACTION_R, 2, Kk::INK);
-      Kk::text_mid_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 24, true, Kk::INK);
+      Kk::text_mid_c(r, x + ACTION_W / 2, ACTION_Y + ACTION_H / 2, label, 22, true, Kk::INK);
     }
     g_ui_controls.add(x, ACTION_Y, ACTION_W, ACTION_H, id, UI_CTL_TAP);
   }
@@ -232,19 +236,19 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   /* 全屏兜底热区：点空白/底部空闲区收起 */
   g_ui_controls.add(0, 0, Kk::W, Kk::H, ID_BG, UI_CTL_TAP);
 
-  int hh = -1, mm = 0, mon = 0, day = 0, wday = 0;
-  ui_get_clock(&hh, &mm);
+  int mon = 0, day = 0, wday = 0;
   ui_get_date(&mon, &day, &wday);
-  char clock[16];
-  if (hh >= 0) rt_snprintf(clock, sizeof(clock), "%d:%02d", hh, mm);
-  else rt_snprintf(clock, sizeof(clock), "--:--");
-  Kk::text_mid(r, 32, 54, clock, 44, true, Kk::INK);
+  /* 实验版快捷设置：时间已在状态栏，这里只放日期（右对齐）；没有 RTC 时退化为「快捷设置」 */
   if (mon > 0)
   {
     static const char *kWeek[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
     char date[32];
     rt_snprintf(date, sizeof(date), "%d月%d日 %s", mon, day, kWeek[wday % 7]);
     Kk::text_mid_r(r, 726, 54, date, 22, false, Kk::INK);
+  }
+  else
+  {
+    Kk::text_mid_r(r, 726, 54, "快捷设置", 22, false, Kk::INK);
   }
 
   /* 第一排两块：蓝牙 / 背光 */
@@ -253,7 +257,7 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
     draw_toggle_card(r, TILE_X, "蓝牙", bt_on ? "已开启" : "已关闭", bt_on, Kk::IC_BT, ID_BT);
     const int bx = TILE_X + SPLIT_W + SPLIT_GAP;
     const bool light_on = s.light_on != 0;
-    draw_toggle_card(r, bx, "背光", light_on ? "开" : "关", light_on, Kk::IC_SUN, ID_LIGHT);
+    draw_toggle_card(r, bx, "背光", light_on ? "已开启" : "已关闭", light_on, Kk::IC_SUN, ID_LIGHT);
   }
 
   /* 亮度 / 色温：单行（标题 + − 滑条 ＋ + 当前值 %） */
@@ -271,36 +275,36 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   {
     static const char *kRefresh[3] = {"灰阶", "极速", "官方"};
     const int refresh_sel = s.official_refresh ? 2 : (refresh_mode_index() == 0 ? 1 : 0);
-    draw_box(r, TILE_X, REFRESH_Y, TILE_W, SINGLE_H, 30, false);
-    Kk::text_mid(r, 56, REFRESH_Y + SINGLE_H / 2, "刷新模式", 24, true, Kk::INK);
+    draw_box(r, TILE_X, REFRESH_Y, TILE_W, SINGLE_H, 28, false);
+    Kk::text_mid(r, TILE_X + 24, REFRESH_Y + SINGLE_H / 2, "刷新模式", 24, true, Kk::INK);
     draw_segmented(r, REFRESH_SEG_X, REFRESH_Y + SEG_Y_OFF, REFRESH_SEG_W, SEG_H,
-                   kRefresh, 3, refresh_sel, ID_REFRESH_BASE);
+                   kRefresh, 3, refresh_sel, ID_REFRESH_BASE, 19);
   }
 
-  /* 息屏时间：与刷新模式同款单行卡，选项加宽到 526 */
+  /* 息屏时间：与刷新模式同款单行卡，选项加宽到 506 */
   {
     static const char *kTimeout[5] = {"1 分钟", "2 分钟", "5 分钟", "15 分钟", "永不"};
     const int cur_timeout = screen_get_timeout_shutdown_minutes();
     int timeout_sel = -1;
     for (int i = 0; i < TIMEOUT_OPT_COUNT; i++)
       if (kTimeoutOpts[i] == cur_timeout) timeout_sel = i;
-    draw_box(r, TILE_X, TIMEOUT_Y, TILE_W, SINGLE_H, 30, false);
-    Kk::text_mid(r, 56, TIMEOUT_Y + SINGLE_H / 2, "息屏时间", 24, true, Kk::INK);
+    draw_box(r, TILE_X, TIMEOUT_Y, TILE_W, SINGLE_H, 28, false);
+    Kk::text_mid(r, TILE_X + 24, TIMEOUT_Y + SINGLE_H / 2, "息屏时间", 24, true, Kk::INK);
     draw_segmented(r, TIMEOUT_SEG_X, TIMEOUT_Y + SEG_Y_OFF, TIMEOUT_SEG_W, SEG_H,
-                   kTimeout, TIMEOUT_OPT_COUNT, timeout_sel, ID_TIMEOUT_BASE);
+                   kTimeout, TIMEOUT_OPT_COUNT, timeout_sel, ID_TIMEOUT_BASE, 18);
   }
 
-  /* 底部操作：立即刷新 / 重启 / 关机 / 息屏（92 高、圆角 26、文字 24 粗体） */
+  /* 底部操作：立即刷新 / 重启 / 关机 / 息屏（84 高、圆角 24、文字 22 粗体） */
   {
     static const char *kActs[4] = {"立即刷新", "重启", "关机", "息屏"};
     const int kIds[4] = {ID_ACT_REFRESH, ID_ACT_REBOOT, ID_ACT_SHUTDOWN, ID_ACT_SLEEP};
     for (int i = 0; i < 4; i++)
     {
-      const int x = TILE_X + 1 + i * (ACTION_W + ACTION_GAP);
+      const int x = TILE_X + i * (ACTION_W + ACTION_GAP);
       draw_action_button(r, x, kActs[i], i == 3, kIds[i]);
     }
   }
-  Kk::text_mid_c(r, Kk::W / 2, HINT_Y, "上滑收起", 20, false, Kk::INK);
+  Kk::text_mid_c(r, Kk::W / 2, HINT_Y, "上滑收起", 19, false, Kk::INK);
 
   ui_gray_end();
 }

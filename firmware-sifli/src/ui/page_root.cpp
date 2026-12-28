@@ -1443,28 +1443,20 @@ public:
   {
     (void)app;
     ensureLoaded();
-    /* 第一页始终展示继续阅读；书籍入口仍位于全部图书里。 */
     m_page = 0;
   }
 
-  /* 首页带“继续阅读”卡片：网格放 4×2 = 8 本；后续“全部图书”整页放 4×3 = 12 本。
-   * 列表模式每行信息多，仍保持首页 4 行、后续页 8 行。 */
-  bool hasLast() const { int last = g_last_read_index; return last >= 0 && last < bookCount(); }
-  /* 书架标签：整页 4×3 = 12 本（列表模式 7 行）；首页标签不翻页。 */
-  void setShelf(bool shelf) { if (m_shelf != shelf) { m_shelf = shelf; m_page = 0; } }
-  int firstPer() const
+  /* 实验版书架（design/global-ui-v2）：
+   * 首页 = 正在阅读卡（x 32..726，y 142..370）+ 4×2 书封（8 本，跳过在读书）；
+   * 第 2 页起 = 4×3 书封（12 本）。翻页由底栏右侧胶囊控制。 */
+  static const int PAGE_MAX = 12;
+  bool hasLast() const
   {
-    const bool list_view = ui_settings().shelf_list != 0;
-    if (list_view) return 7;
-    return m_shelf ? 12 : 8;
+    const int last = g_last_read_index;
+    return last >= 0 && last < bookCount() && book_started(epub_list_state.epub_list[last]);
   }
-  int pageStep() const { return ui_settings().shelf_list != 0 ? 7 : 12; }
-  int perOnPage(int p) const { return p <= 0 ? firstPer() : pageStep(); }
-  int pageStart(int p) const
-  {
-    const int first = firstPer(), step = pageStep();
-    return p <= 0 ? 0 : first + (p - 1) * step;
-  }
+  int firstPer() const { return ui_settings().shelf_list != 0 ? 7 : 8; }
+  int pageStep() const { return ui_settings().shelf_list != 0 ? 7 : PAGE_MAX; }
   int pageCount() const
   {
     const int count = bookCount();
@@ -1472,6 +1464,16 @@ public:
     if (count <= first) return 1;
     return 1 + (count - first + step - 1) / step;
   }
+  bool canPrev() const { return m_page > 0; }
+  bool canNext() const { return m_page + 1 < pageCount(); }
+  bool turnPage(UiApp &app, int dir)
+  {
+    if (dir < 0 && canPrev()) { m_page--; app.requestPageSwitch(-1); app.markDirty(); return true; }
+    if (dir > 0 && canNext()) { m_page++; app.requestPageSwitch(1); app.markDirty(); return true; }
+    return false;
+  }
+  static int gridX(int c) { return 32 + c * 179; }
+  static int gridY(int r) { return (r == 0) ? 142 : 410; }
 
   void draw(UiApp &app, Renderer *renderer)
   {
@@ -1484,194 +1486,90 @@ public:
     renderer->set_margin_bottom(0);
     Renderer *r = renderer;
     const int count = bookCount();
+    const int pages = pageCount();
+    if (m_page < 0) m_page = 0;
+    if (m_page > pages - 1) m_page = pages - 1;
 
-    if (!m_shelf)
+    /* 标题行：书架 + 共 N 本 */
+    Kk::text_mid(r, 32, 72, "书架", 34, true, Kk::INK);
+    char cnt[32];
+    rt_snprintf(cnt, sizeof(cnt), "共 %d 本", count);
+    Kk::text_mid_r(r, 726, 72, cnt, 20, false, Kk::INK);
+    /* 点"共 N 本"进书库管理（原"管理"入口） */
+    g_ui_controls.add(560, 48, 170, 48, ID_LIB_MANAGE, UI_CTL_TAP);
+
+    int last = g_last_read_index;
+    /* 只有真正翻过页的书才显示为"正在阅读"，否则卡片先空着（提示选书） */
+    const bool has_card = (m_page == 0) && last >= 0 && last < count &&
+                          book_started(epub_list_state.epub_list[last]);
+
+    if (m_page == 0)
     {
-      /* ---------- 首页 v2（数字先行）：标题 + 日期 → 三格数字块 → 继续阅读卡 → 最近在读无框列表 ---------- */
-      root_title(r, "首页");
-      {
-        int mon = 0, day = 0, wday = 0;
-        ui_get_date(&mon, &day, &wday);
-        if (mon > 0)
-        {
-          static const char *kWeek[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
-          char dt[32];
-          rt_snprintf(dt, sizeof(dt), "%d月%d日 %s", mon, day, kWeek[wday % 7]);
-          Kk::text_mid_r(r, LR, 88, dt, 22, false, Kk::INK);
-        }
-      }
-
-      /* 手机通知横幅：有未读通知时显示在标题和数字块之间，点一下清掉 */
-      const bool has_banner = ble_notify_count() > 0;
-      if (has_banner)
-      {
-        const char *nt = ble_notify_title(0);
-        const char *nm = ble_notify_message(0);
-        char line[176];
-        rt_snprintf(line, sizeof(line), "%s%s%s", nt ? nt : "",
-                    (nt && nt[0] && nm && nm[0]) ? " · " : "", nm ? nm : "");
-        Kk::fill(r, LX, 104, LW, 40, 20, Kk::PAPER);
-        ui_round_stroke(r, LX, 104, LW, 40, 20, 2, Kk::INK);
-        Kk::text_mid_fit(r, LX + 20, 124, LW - 40, line, 22, true, Kk::INK);
-        g_ui_controls.add(LX, 104, LW, 40, ID_HOME_NOTIFY, UI_CTL_TAP);
-      }
-      const int dy = has_banner ? 28 : 0;
-
-      /* 三格数字块：累计阅读 / 书架 / 书签（每格 214×148，圆角 30，2px 黑描边） */
-      {
-        const int tile_y = 136 + dy, tile_w = 214, tile_h = 148, gap = 14;
-        char v0[32], v1[32], v2[32];
-        rt_snprintf(v0, sizeof(v0), "%d 分钟", reading_stats_minutes());
-        rt_snprintf(v1, sizeof(v1), "%d 本", count);
-        rt_snprintf(v2, sizeof(v2), "%d 个", bookmarks_count());
-        static const char *kTiles[3] = {"累计阅读", "书架", "书签"};
-        const char *vals[3] = {v0, v1, v2};
-        for (int i = 0; i < 3; ++i)
-        {
-          const int x = LX + i * (tile_w + gap);
-          Kk::fill(r, x, tile_y, tile_w, tile_h, 30, Kk::PAPER);
-          ui_round_stroke_ring(r, x, tile_y, tile_w, tile_h, 30, 2, Kk::INK);
-          Kk::text_mid_c(r, x + tile_w / 2, tile_y + 58, vals[i], 38, true, Kk::INK);
-          Kk::text_mid_c(r, x + tile_w / 2, tile_y + 112, kTiles[i], 22, false, Kk::INK);
-        }
-      }
-
-      /* 继续阅读卡：封面 + 书名/章节/进度条 + 继续阅读 CTA */
-      const int card_y = 304 + dy, card_h = 284;
-      int last = g_last_read_index;
-      if (last < 0 || last >= count) last = -1;
-      if (last >= 0)
+      const int cardX = 32, cardY = 142, cardW = 694, cardH = 228, boxR = 14;
+      if (has_card)
       {
         const EpubListItem &it = epub_list_state.epub_list[last];
-        Kk::fill(r, LX, card_y, LW, card_h, 30, Kk::PAPER);
-        ui_round_stroke_ring(r, LX, card_y, LW, card_h, 30, 2, Kk::INK);
-        /* 封面 >= 170×210 才能命中锁屏级原图缓存（ui_cover_blit_cover_cached），否则退回生成封面 */
-        draw_cover_new(r, last, it, LX + 24, card_y + 24, 174, 224);
-        const int TX = LX + 24 + 174 + 24;
-        const int TW = LR - 24 - TX;
-        Kk::text_fit(r, TX, card_y + 34, TW, book_title(it), 36, true, Kk::INK);
-        char place[24], pct[24], sub[64];
-        rt_snprintf(sub, sizeof(sub), "%s · 已读 %s", book_place_text(it, place, sizeof(place)),
-                    book_pct_text(it, pct, sizeof(pct)));
-        Kk::text_fit(r, TX, card_y + 86, TW, sub, 22, false, Kk::INK);
-        thin_bar(r, TX, card_y + 132, TW, book_pct(it) / 10, 14);
-        Kk::text_mid_r(r, LR - 24, card_y + 236, "继续阅读 ›", 24, true, Kk::INK);
-        g_ui_controls.add(LX, card_y, LW, card_h, ID_HOME_CONTINUE, UI_CTL_TAP);
+        /* 封面 174×224（>=170×210 才能命中锁屏级原图缓存，保证封面清晰） */
+        const int covW = 176, covH = 228;
+        Kk::fill(r, cardX, cardY, cardW, cardH, boxR, Kk::PAPER);
+        ui_round_stroke_ring(r, cardX, cardY, cardW, cardH, boxR, 2, Kk::INK);
+        draw_cover_new(r, last, it, cardX + 1, cardY + 1, covW - 2, covH - 2);
+        ui_round_stroke_ring(r, cardX + 1, cardY + 1, covW - 2, covH - 2, 8, 2, Kk::INK);
+
+        const int ix = cardX + covW + 26;
+        const int iw = cardX + cardW - 24 - ix;
+        Kk::text_fit(r, ix, cardY + 34, iw, book_title(it), 34, true, Kk::INK);
+        char place[24], pct[24];
+        book_place_text(it, place, sizeof(place));
+        book_pct_text(it, pct, sizeof(pct));
+        const int cy1 = cardY + 92;
+        Kk::text_mid(r, ix, cy1, place, 20, false, Kk::INK);
+        r->fill_rect(ix + 92, cy1 - 12, 2, 24, Kk::INK);
+        char rd[32];
+        rt_snprintf(rd, sizeof(rd), "已读 %s", pct);
+        Kk::text_mid(r, ix + 108, cy1, rd, 20, false, Kk::INK);
+        const int barY = cardY + 116, barH = 10;
+        Kk::fill(r, ix, barY, iw, barH, barH / 2, Kk::PAPER);
+        ui_round_stroke_ring(r, ix, barY, iw, barH, barH / 2, 2, Kk::INK);
+        {
+          const int fw = (iw - 4) * book_pct(it) / 1000;
+          if (fw > 0) Kk::fill(r, ix + 2, barY + 2, fw < 6 ? 6 : fw, barH - 4, (barH - 4) / 2, Kk::INK);
+        }
+        const int bw = 156, bh = 48, br = 24;
+        const int bx = ix + iw - bw, by = cardY + cardH - 24 - bh;
+        Kk::fill(r, bx, by, bw, bh, br, Kk::INK);
+        Kk::text_mid_crisp_c(r, bx + 66, by + bh / 2, "继续阅读", 20, true, Kk::PAPER);
+        Kk::icon(r, Kk::IC_CHEVRON_R, bx + bw - 24, by + bh / 2, 14, Kk::PAPER);
+        g_ui_controls.add(cardX, cardY, cardW, cardH, ID_HOME_CONTINUE, UI_CTL_TAP);
       }
       else
       {
-        Kk::fill(r, LX, card_y, LW, card_h, 30, Kk::PAPER);
-        ui_round_stroke_ring(r, LX, card_y, LW, card_h, 30, 2, Kk::INK);
-        Kk::text_mid(r, LX + 28, card_y + 120, "还没有在读的书", 30, true, Kk::INK);
-        Kk::text_mid(r, LX + 28, card_y + 164, "到书架里选一本开始读吧", 22, false, Kk::INK);
+        Kk::fill(r, cardX, cardY, cardW, cardH, boxR, Kk::PAPER);
+        ui_round_stroke_ring(r, cardX, cardY, cardW, cardH, boxR, 2, Kk::INK);
+        Kk::text_mid(r, cardX + 28, cardY + 104, count > 0 ? "还没有在读的书" : "书架是空的", 30, true, Kk::INK);
+        Kk::text_mid(r, cardX + 28, cardY + 146,
+                     count > 0 ? "长按封面可以管理书架" : "用蓝牙或 U 盘传书到存储卡", 20, false, Kk::INK);
       }
-
-      /* 最近在读：最多 3 本，无框列表（书名 + 右对齐 章节 · 百分比），保留呼吸感 */
-      int picks[3];
-      int np = 0;
-      for (int pass = 0; pass < 2 && np < 3; pass++)
-        for (int k = 0; k < count && np < 3; k++)
-        {
-          if (k == last) continue;
-          if ((pass == 0) == book_started(epub_list_state.epub_list[k])) picks[np++] = k;
-        }
-      m_home_n = np;
-      for (int k = 0; k < np; k++) m_home_map[k] = picks[k];
-      const int head_cy = 632 + dy;
-      Kk::text_mid(r, LX, head_cy, "最近在读", 24, true, Kk::INK);
-      char more[32];
-      rt_snprintf(more, sizeof(more), "全部 %d 本 ›", count);
-      Kk::text_mid_r(r, LR, head_cy, more, 22, false, Kk::INK);
-      g_ui_controls.add(LR - 180, head_cy - 28, 180, 56, ID_LIB_VIEW, UI_CTL_TAP);
-      for (int k = 0; k < np; k++)
-      {
-        const EpubListItem &b = epub_list_state.epub_list[picks[k]];
-        const int cy = 682 + dy + k * 60;
-        Kk::text_mid_fit(r, LX, cy, 430, book_title(b), 24, false, Kk::INK);
-        char ch[32], pb[16], val[48];
-        book_place_text(b, ch, sizeof(ch));
-        book_pct_text(b, pb, sizeof(pb));
-        rt_snprintf(val, sizeof(val), "%s · %s", ch, pb);
-        Kk::text_mid_r(r, LR, cy, val, 22, false, Kk::INK);
-        g_ui_controls.add(LX, cy - 28, LW, 56, ID_LIB_ROW_BASE + k, UI_CTL_TAP | UI_CTL_LONG);
-      }
-      for (int k = 0; k < count; k++) ui_cover_prefetch(k);
-      ui_gray_end();
-      return;
     }
 
-    /* ---------- 书架：标题 + 管理 + 三个筛选标签 + 4×3 封面 ---------- */
-    Kk::text(r, 40, 56, "书架", 40, true, Kk::INK);
-    Kk::text_mid_r(r, LR, 92, "管理", 22, false, Kk::INK);
-    g_ui_controls.add(LR - 120, 60, 120, 60, ID_LIB_MANAGE, UI_CTL_TAP);
-
-    int n_read = 0;
-    for (int k = 0; k < count; k++) if (book_started(epub_list_state.epub_list[k])) n_read++;
-    char c0[32], c1[32], c2[32];
-    rt_snprintf(c0, sizeof(c0), "全部 %d", count);
-    rt_snprintf(c1, sizeof(c1), "在读 %d", n_read);
-    rt_snprintf(c2, sizeof(c2), "未读 %d", count - n_read);
-    /* 筛选标签收窄到 132（原来是 150），间距保持 14。 */
-    const int chip_w = 132, chip_gap = 14;
-    chip(r, LX, 132, chip_w, 52, c0, m_filter == 0, ID_LIB_FILTER);
-    chip(r, LX + chip_w + chip_gap, 132, chip_w, 52, c1, m_filter == 1, ID_LIB_FILTER + 1);
-    chip(r, LX + (chip_w + chip_gap) * 2, 132, chip_w, 52, c2, m_filter == 2, ID_LIB_FILTER + 2);
-
-    /* 当前筛选下的书 */
-    int list[64];
-    int n = 0;
-    for (int k = 0; k < count && n < 64; k++)
+    /* 书封网格：首页 8 本（跳过在读书），后续页 12 本 */
+    const int per = (m_page == 0) ? (ui_settings().shelf_list != 0 ? 7 : 8)
+                                  : (ui_settings().shelf_list != 0 ? 7 : PAGE_MAX);
+    const int start = (m_page == 0) ? 0 : firstPer() + (m_page - 1) * (ui_settings().shelf_list != 0 ? 7 : PAGE_MAX);
+    int shown = 0;
+    for (int k = start; k < count && shown < per; k++)
     {
-      const bool started = book_started(epub_list_state.epub_list[k]);
-      if (m_filter == 1 && !started) continue;
-      if (m_filter == 2 && started) continue;
-      list[n++] = k;
-    }
-    const int pages = (n + 11) / 12;
-    if (m_page >= pages) m_page = pages > 0 ? pages - 1 : 0;
-    if (m_page < 0) m_page = 0;
-    /* 行高 216：封面 170 + 书名 24 + 间距 22，给底部翻页按钮腾出一行。 */
-    for (int i = 0; i < 12; i++)
-    {
-      const int k = m_page * pageStep() + i;
-      if (k >= n) break;
-      const int index = list[k];
-      const EpubListItem &it = epub_list_state.epub_list[index];
-      const int x = LX + (i % 4) * 179, y = 196 + (i / 4) * 216;
-      /* 4 列：3×187 + 133 = 694，恰好铺满内容宽，左右边距对称 */
-      draw_cover_new(r, index, it, x, y, 133, 170);
-      draw_progress_bookmark(r, it, x, y, 133);
-      /* 进度已经在封面标签上，书名在封面下方居中，不再重复显示在读/未读。 */
-      draw_title_fit_c(r, x + 133 / 2, y + 170, 133, book_title(it), 21, true, Kk::INK);
-      g_ui_controls.add(x - 6, y - 6, 145, 212, ID_LIB_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
-    }
-    {
-      /* 分页行（方案 10）：左对齐「共 N 本」+ 小页码；右侧两枚 160×52 描边胶囊（上一页 / 下一页）。
-       * 只有 1 页时左右按钮灰显禁用，不注册点击热区。 */
-      const int pager_y = 844, pager_h = 52, btn_w = 160;
-      const int cy = pager_y + pager_h / 2;
-      const uint8_t dis = 120;   /* 禁用灰：纯黑白主题下的中灰 */
-      char cnt[32], pg[24];
-      rt_snprintf(cnt, sizeof(cnt), "共 %d 本", n);
-      rt_snprintf(pg, sizeof(pg), "第 %d / %d 页", m_page + 1, pages > 0 ? pages : 1);
-      Kk::text_mid(r, LX, cy, cnt, 24, true, Kk::INK);
-      Kk::text_mid(r, LX + Kk::text_width(r, cnt, 24, true) + 24, cy, pg, 20, false, dis);
-      const bool on[2] = {m_page > 0, m_page + 1 < pages};
-      static const char *kPagerLabel[2] = {"上一页", "下一页"};
-      for (int i = 0; i < 2; i++)
-      {
-        const int x = LR - (2 - i) * btn_w - (i == 0 ? 12 : 0);
-        ui_round_fill(r, x, pager_y, btn_w, pager_h, pager_h / 2, Kk::PAPER);
-        ui_round_stroke_ring(r, x, pager_y, btn_w, pager_h, pager_h / 2, 2, on[i] ? Kk::INK : dis);
-        const int tw = Kk::text_width(r, kPagerLabel[i], 21, true);
-        const int text_cx = x + btn_w / 2 + (i == 0 ? 8 : -8);
-        const int chev_cx = i == 0 ? (x + btn_w / 2 - tw / 2 - 10) : (x + btn_w / 2 + tw / 2 + 10);
-        Kk::icon(r, i == 0 ? Kk::IC_CHEVRON_L : Kk::IC_CHEVRON_R, chev_cx, cy, 18,
-                 on[i] ? Kk::INK : dis);
-        Kk::text_mid_c(r, text_cx, cy, kPagerLabel[i], 21, true, on[i] ? Kk::INK : dis);
-        if (on[i])
-          g_ui_controls.add(x, pager_y, btn_w, pager_h, i == 0 ? ID_LIB_PREV : ID_LIB_NEXT, UI_CTL_TAP);
-      }
+      if (m_page == 0 && has_card && k == last) continue;
+      const EpubListItem &it = epub_list_state.epub_list[k];
+      const int c = shown % 4, row = shown / 4;
+      const int x = gridX(c), y = gridY(row);
+      const int cw = 161, ch = 228;
+      draw_cover_new(r, k, it, x, y, cw, ch);
+      ui_round_stroke_ring(r, x, y, cw, ch, 8, 2, Kk::INK);
+      draw_title_fit_c(r, x + cw / 2, y + ch + 4, cw, book_title(it), 17, true, Kk::INK);
+      g_ui_controls.add(x - 4, y - 4, cw + 8, ch + 8, ID_LIB_ROW_BASE + shown,
+                        UI_CTL_TAP | UI_CTL_LONG);
+      shown++;
     }
     for (int k = 0; k < count; k++) ui_cover_prefetch(k);
     ui_gray_end();
@@ -1680,63 +1578,20 @@ public:
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
   {
     (void)x; (void)y;
-    int count = bookCount();
-    if (id == ID_HOME_NOTIFY)
-    {
-      ble_notify_clear();   /* 点过就算看过了 */
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
-    if (id == ID_LIB_RESCAN)
-    {
-      if (s_scan_phase != 1)
-      {
-        ui_covers_invalidate();
-        shelf_scan_start();
-        m_page = 0;
-      }
-      return UiEventResult::HANDLED;
-    }
-    if (id == ID_LIB_VIEW)
-    {
-      m_shelf = true;   /* 首页的“全部 N 本”跳到书架 */
-      m_filter = 0;
-      m_page = 0;
-      if (UiPage *root = app.top()) root->onControl(app, ID_NAV_BASE + 1, gesture, x, y);
-      return UiEventResult::HANDLED;
-    }
+    const int count = bookCount();
     if (id == ID_LIB_MANAGE)
     {
       app.push(new ShelfManagePage());
       return UiEventResult::HANDLED;
     }
-    if (id >= ID_LIB_FILTER && id <= ID_LIB_FILTER + 2)
+    if (id == ID_LIB_PREV || id == ID_LIB_NEXT)
     {
-      m_filter = id - ID_LIB_FILTER;
-      m_page = 0;
-      app.requestPageSwitch();
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
-    if (m_shelf && (id == ID_LIB_PREV || id == ID_LIB_NEXT))
-    {
-      int kept = 0;
-      for (int k = 0; k < count; k++)
-      {
-        const bool started = book_started(epub_list_state.epub_list[k]);
-        if (m_filter == 1 && !started) continue;
-        if (m_filter == 2 && started) continue;
-        kept++;
-      }
-      const int pages = (kept + 11) / 12;
-      if (id == ID_LIB_PREV && m_page > 0) m_page--;
-      else if (id == ID_LIB_NEXT && m_page + 1 < pages) m_page++;
-      app.requestReinforce();
+      turnPage(app, id == ID_LIB_PREV ? -1 : 1);
       return UiEventResult::HANDLED;
     }
     if (id == ID_HOME_CONTINUE)
     {
-      int last = g_last_read_index;
+      const int last = g_last_read_index;
       if (last >= 0 && last < count)
       {
         epub_list_state.selected_item = last;
@@ -1745,27 +1600,20 @@ public:
       }
       return UiEventResult::HANDLED;
     }
-    if (id >= ID_LIB_ROW_BASE && id < ID_LIB_ROW_BASE + ID_LIB_ROWS)
+    if (id >= ID_LIB_ROW_BASE && id < ID_LIB_ROW_BASE + PAGE_MAX)
     {
+      const int row = id - ID_LIB_ROW_BASE;
+      const int per = (m_page == 0) ? (ui_settings().shelf_list != 0 ? 7 : 8)
+                                    : (ui_settings().shelf_list != 0 ? 7 : PAGE_MAX);
+      if (row < 0 || row >= per) return UiEventResult::HANDLED;
+      const int start = (m_page == 0) ? 0 : firstPer() + (m_page - 1) * (ui_settings().shelf_list != 0 ? 7 : PAGE_MAX);
       int index = -1;
-      if (m_shelf)
+      int seen = 0;
+      for (int k = start; k < count; k++)
       {
-        int list[64];
-        int n = 0;
-        for (int k = 0; k < count && n < 64; k++)
-        {
-          const bool started = book_started(epub_list_state.epub_list[k]);
-          if (m_filter == 1 && !started) continue;
-          if (m_filter == 2 && started) continue;
-          list[n++] = k;
-        }
-        const int k = m_page * pageStep() + (id - ID_LIB_ROW_BASE);
-        if (k >= 0 && k < n) index = list[k];
-      }
-      else
-      {
-        const int row = id - ID_LIB_ROW_BASE;
-        if (row >= 0 && row < m_home_n) index = m_home_map[row];
+        if (m_page == 0 && hasLast() && k == g_last_read_index) continue;
+        if (seen == row) { index = k; break; }
+        seen++;
       }
       if (index < 0) return UiEventResult::HANDLED;
       if (gesture == UiGesture::LONG)
@@ -1783,27 +1631,10 @@ public:
 
   UiEventResult onInput(UiApp &app, const UiInput &input)
   {
-    if (!m_shelf) return UiEventResult::IGNORED;
-    int kept = 0;
-    for (int k = 0; k < bookCount(); k++)
+    if (input.gesture == UiGesture::SWIPE_UP && canNext()) { turnPage(app, 1); return UiEventResult::HANDLED; }
+    if ((input.gesture == UiGesture::SWIPE_DOWN || input.gesture == UiGesture::SWIPE_RIGHT) && canPrev())
     {
-      const bool started = book_started(epub_list_state.epub_list[k]);
-      if (m_filter == 1 && !started) continue;
-      if (m_filter == 2 && started) continue;
-      kept++;
-    }
-    int pages = (kept + 11) / 12;
-    if (pages < 1) pages = 1;
-    if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages)
-    {
-      m_page++;
-      app.requestReinforce();
-      return UiEventResult::HANDLED;
-    }
-    if ((input.gesture == UiGesture::SWIPE_DOWN || input.gesture == UiGesture::SWIPE_RIGHT) && m_page > 0)
-    {
-      m_page--;
-      app.requestReinforce();
+      turnPage(app, -1);
       return UiEventResult::HANDLED;
     }
     return UiEventResult::IGNORED;
@@ -1820,16 +1651,12 @@ private:
   void ensureLoaded()
   {
     if (m_loaded) return;
-    shelf_cache_ensure();   // 开机只读索引缓存；扫描只由用户手动触发
+    shelf_cache_ensure();
     m_loaded = true;
   }
 
   int m_page = 0;
   bool m_loaded = false;
-  bool m_shelf = false;            /* false = 首页标签，true = 书架标签 */
-  int m_filter = 0;                /* 书架筛选：0 全部 1 在读 2 未读 */
-  int m_home_map[4] = {0, 0, 0, 0};
-  int m_home_n = 0;
 };
 
 // ===========================================================================
@@ -3008,6 +2835,22 @@ public:
     refresh_stats();
   }
 
+  /* 翻页胶囊状态：首页（存储卡列表）按条数分页；子目录浏览同样分页 */
+  int listRows() const { return m_mode == 0 ? FILE_ROWS : FILES_ROWS; }
+  int listPages() const
+  {
+    const int pages = (m_count + listRows() - 1) / listRows();
+    return pages < 1 ? 1 : pages;
+  }
+  bool canPrev() const { return m_page > 0; }
+  bool canNext() const { return m_page + 1 < listPages(); }
+  bool turnPage(UiApp &app, int dir)
+  {
+    if (dir < 0 && canPrev()) { m_page--; app.markDirty(); return true; }
+    if (dir > 0 && canNext()) { m_page++; app.markDirty(); return true; }
+    return false;
+  }
+
   void draw(UiApp &app, Renderer *renderer)
   {
     (void)app;
@@ -3055,10 +2898,7 @@ public:
     }
     if (id == ID_FILES_PREV || id == ID_FILES_NEXT)
     {
-      const int pages = (m_count + FILES_ROWS - 1) / FILES_ROWS;
-      if (id == ID_FILES_PREV && m_page > 0) m_page--;
-      else if (id == ID_FILES_NEXT && m_page + 1 < pages) m_page++;
-      app.markDirty();
+      turnPage(app, id == ID_FILES_PREV ? -1 : 1);
       return UiEventResult::HANDLED;
     }
     if (id == ID_FILES_ALBUM) { app.push(new PageAlbum()); return UiEventResult::HANDLED; }
@@ -3068,9 +2908,9 @@ public:
       if (!bluetooth_ui_enabled) bluetooth_pending_toggle = true;
       return UiEventResult::HANDLED;
     }
-    if (id >= ID_FILES_ROW_BASE && id < ID_FILES_ROW_BASE + FILES_ROWS)
+    if (id >= ID_FILES_ROW_BASE && id < ID_FILES_ROW_BASE + FILE_ROWS)
     {
-      int index = m_page * FILES_ROWS + (id - ID_FILES_ROW_BASE);
+      int index = m_page * listRows() + (id - ID_FILES_ROW_BASE);
       if (index >= 0 && index < m_count)
       {
         Entry &e = m_entries[index];
@@ -3104,25 +2944,21 @@ public:
   {
     (void)app;
     if (m_mode != 1) return UiEventResult::IGNORED;
-    if (input.gesture == UiGesture::SWIPE_RIGHT || input.gesture == UiGesture::SWIPE_DOWN)
+    if (input.gesture == UiGesture::SWIPE_RIGHT)
     {
-      if (input.gesture == UiGesture::SWIPE_RIGHT)
-      {
-        if (strcmp(m_path, kFilesRoot) != 0) goParentDir();
-        else m_mode = 0;
-        app.requestPageSwitch();
-        return UiEventResult::HANDLED;
-      }
+      if (strcmp(m_path, kFilesRoot) != 0) goParentDir();
+      else m_mode = 0;
+      app.requestPageSwitch();
+      return UiEventResult::HANDLED;
     }
-    int pages = (m_count + FILES_ROWS - 1) / FILES_ROWS;
-    if (pages < 1) pages = 1;
-    if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages) { m_page++; return UiEventResult::HANDLED; }
+    if (input.gesture == UiGesture::SWIPE_UP && canNext()) { m_page++; return UiEventResult::HANDLED; }
     if (input.gesture == UiGesture::SWIPE_DOWN && m_page > 0) { m_page--; return UiEventResult::HANDLED; }
     return UiEventResult::IGNORED;
   }
 
 private:
   static const int FILES_ROWS = 9;
+  static const int FILE_ROWS = 10;
   static const int MAX_ENTRIES = 96;
   struct Entry
   {
@@ -3278,52 +3114,69 @@ private:
     }
   }
 
+  /* 实验版文件页（design/global-ui-v2）：标题 + 右侧「存储卡 · x GB」，
+   * 下面直接是存储卡根目录列表，行高 68、整行可点（长按操作）；
+   * 文件夹带小图标，文件名不带图标；大小右对齐、箭头在最右。 */
+  static const int FILE_ROW_H = 68;
   void draw_launcher(Renderer *renderer)
   {
     Renderer *r = renderer;
-    Kk::text(r, 40, 56, "文件", 40, true, Kk::INK);
-
-    /* 文件页与设置页共用同一张通栏卡片：上边框一致，下边框贴近底部导航。 */
-    const int CARD_Y = PAGE_CARD_Y;
-    const int CARD_H = PAGE_CARD_BOTTOM - CARD_Y;
-    Kk::panel(r, LX, CARD_Y, LW, CARD_H, 30, Kk::G_CARD);
-
-    /* 存储空间 */
-    Kk::text(r, LX + 40, CARD_Y + 18, "存储空间", 22, false, Kk::INK);
-    int pct = 0;
+    Kk::text_mid(r, 32, 72, "文件", 34, true, Kk::INK);
+    char cap[48];
     if (m_total_kb)
     {
-      const uint32_t used_kb = m_free_kb < m_total_kb ? m_total_kb - m_free_kb : 0;
-      char used[32], total[32];
-      fmt_size(used_kb, used, sizeof(used));
-      fmt_size(m_total_kb, total, sizeof(total));
-      char line[64];
-      rt_snprintf(line, sizeof(line), "已用 %s", used);
-      Kk::text_fit(r, LX + 40, CARD_Y + 54, 460, line, 40, true, Kk::INK);
-      rt_snprintf(line, sizeof(line), "共 %s", total);
-      Kk::text_mid_r(r, LRV, CARD_Y + 80, line, 22, false, Kk::INK);
-      pct = (int)((uint64_t)used_kb * 100 / m_total_kb);
+      char tmp[24];
+      fmt_size(m_total_kb, tmp, sizeof(tmp));
+      rt_snprintf(cap, sizeof(cap), "存储卡 · %s", tmp);
     }
-    else
+    else rt_snprintf(cap, sizeof(cap), "存储卡不可用");
+    Kk::text_mid_r(r, 726, 72, cap, 20, false, Kk::INK);
+
+    if (m_no_card)
     {
-      Kk::text(r, LX + 40, CARD_Y + 54, "存储卡不可用", 40, true, Kk::INK);
+      Kk::text_c(r, Kk::W / 2, 480, "存储卡不可用", 28, true, Kk::INK);
+      return;
     }
-    thin_bar(r, LX + 40, CARD_Y + 120, LW - 80, pct, 12);
-    g_ui_controls.add(LX, CARD_Y, LW, 160, ID_FILES_BROWSE, UI_CTL_TAP);
-    hair_rule(r, LX + 40, CARD_Y + 164, LW - 80);
-
-    /* 浏览文件 / 相册 */
-    char nb[48];
-    rt_snprintf(nb, sizeof(nb), "%d 项", m_count > 0 ? m_count : 0);
-    value_row(r, 334, Kk::LIST_ROW_H, "浏览文件", m_count > 0 ? nb : "", Kk::IC_FILES, ID_FILES_BROWSE);
-    hair_rule(r, LX + 40, 404, LW - 80);
-    value_row(r, 404, Kk::LIST_ROW_H, "相册", "查看图片", Kk::IC_IMAGE, ID_FILES_ALBUM);
-    hair_rule(r, LX + 40, 826, LW - 80);
-
-    /* U 盘模式放到卡片底部 */
-    value_row(r, 826, Kk::LIST_ROW_H, "U 盘模式", "连接电脑传输文件", Kk::IC_USB, ID_FILES_USB);
+    if (m_count == 0)
+    {
+      Kk::text_c(r, Kk::W / 2, 480, "存储卡是空的", 28, true, Kk::INK);
+      return;
+    }
+    const int rh = FILE_ROW_H;
+    int pages = (m_count + FILE_ROWS - 1) / FILE_ROWS;
+    if (pages < 1) pages = 1;
+    if (m_page >= pages) m_page = pages - 1;
+    if (m_page < 0) m_page = 0;
+    const int y0 = 112;
+    const int rows = m_count - m_page * FILE_ROWS > FILE_ROWS ? FILE_ROWS : m_count - m_page * FILE_ROWS;
+    for (int i = 0; i < rows; i++)
+    {
+      Entry &e = m_entries[m_page * FILE_ROWS + i];
+      const int ry = y0 + i * rh;
+      const int cy = ry + rh / 2;
+      int tx = 32 + 72;
+      if (e.dir)
+      {
+        /* 小文件夹图标：24 栅格，落在 x 36..62 */
+        Kk::icon(r, Kk::IC_FILES, 32 + 22, cy, 26, Kk::INK);
+        tx = 32 + 72;
+      }
+      char sub[32];
+      if (!e.dir) fmt_size((e.size + 1023) / 1024, sub, sizeof(sub));
+      int size_right = 726 - 28;
+      if (!e.dir && sub[0])
+      {
+        Kk::text_mid_r(r, size_right, cy, sub, 18, false, Kk::INK);
+        size_right -= Kk::text_width(r, sub, 18, false) + 14;
+      }
+      Kk::text_mid_fit(r, tx, cy, size_right - tx - 10, e.name, 21, e.dir != 0, Kk::INK);
+      Kk::icon(r, Kk::IC_CHEVRON_R, 726 - 12, cy, 20, Kk::INK);
+      if (i < rows - 1) hair_rule(r, 32, ry + rh - 1, 694);
+      g_ui_controls.add(24, ry, 710, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
+    }
   }
 
+  /* 子目录浏览页：导航栏 + 列表；翻页胶囊（root_pager_state 用 canPrev/canNext） */
   void draw_browser(Renderer *renderer)
   {
     Renderer *r = renderer;
@@ -3357,17 +3210,6 @@ private:
       if (i < rows - 1) Kk::rule_full(r, LX, ry + rh - 1, LW, Kk::G_RULE);
       g_ui_controls.add(LX, ry, LW, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
     }
-    if (pages > 1)
-    {
-      const int PY = 820, PH = 56;
-      Kk::button(r, LX, PY, 220, PH, "上一页", false);
-      Kk::button(r, LR - 220, PY, 220, PH, "下一页", false);
-      char pg[24];
-      rt_snprintf(pg, sizeof(pg), "第 %d / %d 页", m_page + 1, pages);
-      Kk::text_mid_c(r, Kk::W / 2, PY + PH / 2, pg, 22, false, Kk::G_MUTE);
-      if (m_page > 0) g_ui_controls.add(LX, PY, 220, PH, ID_FILES_PREV, UI_CTL_TAP);
-      if (m_page + 1 < pages) g_ui_controls.add(LR - 220, PY, 220, PH, ID_FILES_NEXT, UI_CTL_TAP);
-    }
   }
 
   Entry m_entries[MAX_ENTRIES];
@@ -3391,6 +3233,8 @@ UiPage *make_battery_page();
 class SettingsTab
 {
 public:
+  /* 实验版设置页（design/global-ui-v2）：6 行、行高 88，图标 + 标题 + 右值 + 箭头，整行可点。
+   * 条目沿用原 6 个入口（显示与刷新 / 蓝牙与联网 / 日期与时间 / 锁屏与电源 / 关于本机 / 高级实验）。 */
   void draw(Renderer *renderer)
   {
     Renderer *r = renderer;
@@ -3399,35 +3243,52 @@ public:
     r->set_margin_left(0);
     r->set_margin_right(0);
     r->set_margin_bottom(0);
-    Kk::text(r, 40, 56, "设置", 40, true, Kk::INK);
+    Kk::text_mid(r, 32, 72, "设置", 34, true, Kk::INK);
 
-    /* 设置项全部用点击进入二级页面，首页不滚动、不做上下翻页。 */
-    const int RH = Kk::LIST_ROW_H;
-    const int Y1 = 170;
-    Kk::text_c(r, Kk::W / 2, 136, "常用", 20, true, Kk::G_SUB);
-    rows_card(r, Y1, 4, RH);
-    value_row(r, Y1 + RH * 0, RH, "显示与刷新", "阅读 · 书架 · 前光", Kk::IC_SUN, ID_SET_ROW_BASE + 0);
-    value_row(r, Y1 + RH * 1, RH, "蓝牙与联网", bluetooth_status_label(), Kk::IC_BT, ID_SET_ROW_BASE + 1);
+    const int RH = 88;
+    const int Y0 = 112;
     int hh = 0, mm = 0;
     time_sync_get_local(nullptr, nullptr, nullptr, &hh, &mm);
     char clock[16];
     rt_snprintf(clock, sizeof(clock), "%02d:%02d", hh, mm);
-    value_row(r, Y1 + RH * 2, RH, "日期与时间", clock, Kk::IC_CLOCK, ID_SET_ROW_BASE + 2);
     static const char *lock_styles[4] = {"票根", "书封", "拼贴", "纯色"};
     const int lock_style = ui_settings().lock_style >= 0 && ui_settings().lock_style < 4
                                ? ui_settings().lock_style : 0;
     char lock_value[48];
     rt_snprintf(lock_value, sizeof(lock_value), "%s · %s", lock_styles[lock_style],
                 sleep_text(screen_get_timeout_shutdown_minutes()));
-    value_row(r, Y1 + RH * 3, RH, "锁屏与电源", lock_value, Kk::IC_LOCK, ID_SET_ROW_BASE + 3);
-
-    const int Y2 = Y1 + RH * 4 + 48;
-    Kk::text_c(r, Kk::W / 2, Y2 - 34, "系统", 20, true, Kk::G_SUB);
-    rows_card(r, Y2, 2, RH);
-    value_row(r, Y2 + RH * 0, RH, "关于本机", "INK601 · BC-601", Kk::IC_INFO, ID_SET_ROW_BASE + 4);
-    value_row(r, Y2 + RH * 1, RH, "高级实验", "性能与灰阶调试", Kk::IC_SETTINGS, ID_SET_ROW_BASE + 5);
-    Kk::text(r, 84, Y2 + RH * 2 + 24, "点任意一项进入下一页；所有设置都在二级页面里完成。",
-             20, false, Kk::G_SUB);
+    const char *labels[6] = {"蓝牙与联网", "显示与刷新", "日期与时间", "锁屏与电源", "高级实验", "关于本机"};
+    const char *values[6] = {bluetooth_status_label(), "阅读 · 书架 · 前光", clock, lock_value,
+                             "性能与灰阶调试", "INK601 · BC-601"};
+    const Kk::Icon ics[6] = {Kk::IC_BT, Kk::IC_SUN, Kk::IC_CLOCK, Kk::IC_LOCK, Kk::IC_SETTINGS,
+                             Kk::IC_INFO};
+    /* 每个 index 对应的控件 id：与原 SettingsTab 一致 */
+    static const int ids[6] = {ID_SET_ROW_BASE + 1, ID_SET_ROW_BASE + 0, ID_SET_ROW_BASE + 2,
+                               ID_SET_ROW_BASE + 3, ID_SET_ROW_BASE + 5, ID_SET_ROW_BASE + 4};
+    for (int i = 0; i < 6; i++)
+    {
+      const int y = Y0 + i * RH;
+      const int cy = y + RH / 2;
+      if (i > 0) hair_rule(r, 32, y, 694);
+      Kk::icon(r, ics[i], 32 + 22, cy, 26, Kk::INK);
+      int tx = 32 + 60;
+      const int val_right = 726 - 30;
+      int label_max = 380;
+      if (values[i] && values[i][0])
+      {
+        const int vw = Kk::text_width(r, values[i], 18, false);
+        const int room = val_right - tx - 20;
+        if (vw <= room / 2)
+        {
+          Kk::text_mid_r(r, val_right, cy, values[i], 18, false, Kk::INK);
+          label_max = val_right - vw - 16 - tx;
+        }
+      }
+      if (label_max < 120) label_max = 120;
+      Kk::text_mid_fit(r, tx, cy, label_max, labels[i], 24, true, Kk::INK);
+      Kk::icon(r, Kk::IC_CHEVRON_R, 726 - 8, cy, 22, Kk::INK);
+      g_ui_controls.add(24, y, 710, RH, ids[i], UI_CTL_TAP);
+    }
     ui_gray_end();
   }
 
@@ -3505,19 +3366,25 @@ void RootPage::switchTab(UiApp &app, int tab)
   const bool changed = (tab != m_tab);
   const int prev_tab = m_tab;
   m_tab = tab;
-  if (tab <= 1)
+  if (tab == 0)
   {
-    m_lib->setShelf(tab == 1);
-    m_lib->enter(app);   /* 再次点击当前标签也回到第一页 */
+    m_lib->enter(app);   /* 再次点击书架标签也回到第 1 页 */
   }
-  else if (tab == 2)
+  else if (tab == 1)
   {
     if (changed) m_files->enter(app);
     else m_files->goHome();
   }
-  /* 切回主页 / 回到书库首页同样强制全刷 */
   app.requestPageSwitch(tab >= prev_tab ? 1 : -1);   /* 切到右侧标签向后翻，左侧向前翻 */
   app.markDirty();
+}
+
+/* 当前标签页的翻页胶囊可用状态 */
+static void root_pager_state(int tab, LibraryTab *lib, FilesTab *files, bool &up, bool &down)
+{
+  if (tab == 0) { up = lib->canPrev(); down = lib->canNext(); }
+  else if (tab == 1) { up = files->canPrev(); down = files->canNext(); }
+  else { up = false; down = false; }
 }
 
 void RootPage::draw(UiApp &app, Renderer *renderer)
@@ -3531,20 +3398,23 @@ void RootPage::draw(UiApp &app, Renderer *renderer)
 
   switch (m_tab)
   {
-  case 0: m_lib->setShelf(false); m_lib->draw(app, renderer); break;
-  case 1: m_lib->setShelf(true); m_lib->draw(app, renderer); break;
-  case 2: m_files->draw(app, renderer); break;
+  case 0: m_lib->draw(app, renderer); break;
+  case 1: m_files->draw(app, renderer); break;
   default: m_settings->draw(renderer); break;
   }
 
   ui_gray_end();
-  ui_draw_chrome(renderer, m_tab);
+  bool up = false, down = false;
+  root_pager_state(m_tab, m_lib, m_files, up, down);
+  ui_draw_chrome(renderer, m_tab, up, down);
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
     int x, y, w, h;
     ui_get_bottom_nav_rect(i, x, y, w, h);
     g_ui_controls.add(x, y, w, h, ID_NAV_BASE + i, UI_CTL_TAP);
   }
+  if (up) { int x, y, w, h; ui_get_pager_rect(0, x, y, w, h); g_ui_controls.add(x, y, w, h, ID_LIB_PREV, UI_CTL_TAP); }
+  if (down) { int x, y, w, h; ui_get_pager_rect(1, x, y, w, h); g_ui_controls.add(x, y, w, h, ID_LIB_NEXT, UI_CTL_TAP); }
 }
 
 UiEventResult RootPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -3554,11 +3424,17 @@ UiEventResult RootPage::onControl(UiApp &app, int id, UiGesture gesture, int x, 
     switchTab(app, id - ID_NAV_BASE);
     return UiEventResult::HANDLED;
   }
+  if (id == ID_LIB_PREV || id == ID_LIB_NEXT)
+  {
+    const int dir = (id == ID_LIB_PREV) ? -1 : 1;
+    if (m_tab == 0) m_lib->turnPage(app, dir);
+    else if (m_tab == 1) m_files->turnPage(app, dir);
+    return UiEventResult::HANDLED;
+  }
   switch (m_tab)
   {
-  case 0:
-  case 1: return m_lib->onControl(app, id, gesture, x, y);
-  case 2: return m_files->onControl(app, id, gesture, x, y);
+  case 0: return m_lib->onControl(app, id, gesture, x, y);
+  case 1: return m_files->onControl(app, id, gesture, x, y);
   default: return m_settings->onControl(app, id, gesture, x, y);
   }
 }
@@ -3573,9 +3449,8 @@ UiEventResult RootPage::onInput(UiApp &app, const UiInput &input)
   UiEventResult own = UiEventResult::IGNORED;
   switch (m_tab)
   {
-  case 0:
-  case 1: own = m_lib->onInput(app, input); break;
-  case 2: own = m_files->onInput(app, input); break;
+  case 0: own = m_lib->onInput(app, input); break;
+  case 1: own = m_files->onInput(app, input); break;
   default: break;
   }
   if (own != UiEventResult::IGNORED) return own;

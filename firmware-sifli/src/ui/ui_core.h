@@ -16,7 +16,7 @@ namespace UiTheme
   const int SCREEN_H = Kk::H;
   const int STATUS_H = 44;          // 顶部状态栏
   const int MARGIN = Kk::MARGIN;    // 页面左右留白，别名到 Kk
-  const int TAB_COUNT = 4;          // 首页 / 书架 / 文件 / 设置
+  const int TAB_COUNT = 3;          // 书架 / 文件 / 设置（实验：三段胶囊底栏）
   const uint8_t BLACK = 0;
   const uint8_t GRAY_TEXT = 0;      // ui_text_gray 默认前景（纯黑）
 }
@@ -202,8 +202,10 @@ void ui_get_date(int *mon, int *day, int *wday);
 // 顶部状态栏（绝对坐标）。左右图标，中间暂不画文字（全局字体尺寸可变）。
 void ui_draw_status_bar(Renderer *renderer);
 
-// 底栏 4 Tab 绘制（绝对坐标）；返回各 Tab 的矩形便于注册控件
-void ui_draw_bottom_nav(Renderer *renderer, int selected);
+// 底栏（实验：三段胶囊 + 细竖线 + 上下翻页胶囊）绘制（绝对坐标）
+void ui_draw_bottom_nav(Renderer *renderer, int selected, bool up = false, bool down = false);
 void ui_get_bottom_nav_rect(int index, int &x, int &y, int &w, int &h);
-// 状态栏 + 标签栏；内容不变时复用上次的像素
-void ui_draw_chrome(Renderer *renderer, int selected);
+// 翻页胶囊左右两半的热区（id 由调用方给：上一页 / 下一页）
+void ui_get_pager_rect(int half, int &x, int &y, int &w, int &h);
+// 状态栏 + 底栏；内容不变时复用上次的像素
+void ui_draw_chrome(Renderer *renderer, int selected, bool up = false, bool down = false);
