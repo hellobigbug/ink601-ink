@@ -1,6 +1,6 @@
 # OBOOK BC-601 第三方测试固件
 
-面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶墨水屏 / 128 MB SPI NAND / 16 MB PSRAM）的第三方测试固件：可编译烧录的源码工程、界面设计稿与开发文档。
+面向 **OBOOK bc_601**（SiFli SF32LB52X 双核 Cortex-M33 / YZC085 758×1024 16 灰阶墨水屏 / 128 MB SPI NAND / 16 MB PSRAM）的第三方测试固件：可编译烧录的源码工程与开发文档。
 
 固件基于 [OpenSiFli/EPD_Reader](https://github.com/OpenSiFli/EPD_Reader)（epdiy-epub，MIT）与 SiFli SDK 适配，并完成板级驱动、EPD 刷新波形、EPUB 排版/缓存、蓝牙与一系列界面改造。
 
@@ -9,9 +9,21 @@
 | 分支 | 内容 |
 |---|---|
 | `main` | 稳定版：四标签底栏（首页 / 书架 / 文件 / 设置）与旧版界面，已真机验证 |
-| `ui-experiment` | **UI 变更实验**（未在真机验证）：按 `design/global-ui-v2` 改版的全局 UI |
+| `ui-experiment` | **UI 变更实验**（未在真机验证）：新版全局 UI（三段胶囊底栏 + 翻页胶囊、新阅读设置面板等） |
 
 > `ui-experiment` 覆盖了 `main` 的界面：三段胶囊底栏 + 翻页胶囊、书架首页（正在阅读卡 + 4×2 书封）、文件页直接列根目录、快捷设置/阅读设置新布局。`main` 不受影响。
+
+---
+
+## 界面预览
+
+**main（稳定版）**（首页数字先行、四标签底栏）
+
+![main UI](docs/images/ui-main.png)
+
+**ui-experiment（UI 变更实验版）**（书架首页 + 三段胶囊底栏 + 翻页胶囊、新阅读设置面板）
+
+![ui-experiment UI](docs/images/ui-experiment.png)
 
 ---
 
@@ -38,7 +50,7 @@
 
 ```
 ink601/
-├── docs/                     开发与调试文档（10–14，见文末「文档」）
+├── docs/                     开发与调试文档（10–14，见文末「文档」）与界面预览图（docs/images/）
 ├── firmware-sifli/           固件工程（scons + SiFli SDK，BC-601 板级适配，可编译烧录）
 ├── release/                  最新可刷写固件（main.bin / bootloader.bin / ftab.bin / fontstage.bin）与构建刷写说明
 ├── official-firmware/        官方固件 NAND 整包与恢复脚本/工具（刷回原厂 / 救砖用；版权归原厂，仅用于恢复自有设备）
