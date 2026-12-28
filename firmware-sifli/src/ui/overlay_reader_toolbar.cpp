@@ -345,12 +345,13 @@ void new_toggle(Renderer *r, int cy, bool on)
   }
 }
 
-/* 带箭头行：右对齐值 21 + 箭头 20（右端 702） */
+/* 带箭头行：值右对齐 + 箭头；箭头图形右缘贴 PANEL_X1（702），值右缘让开箭头 32 */
 void new_link_value(Renderer *r, int cy, const char *value)
 {
-  const int val_right = PANEL_X1 - 34;
+  const int val_right = PANEL_X1 - 32;
   text_mid_right_fit(r, val_right, cy, 240, value, 21, false, Kk::INK);
-  Kk::icon(r, Kk::IC_CHEVRON_R, PANEL_X1 - 10, cy, 20, Kk::INK);
+  /* 图标 20：24 栅格内右尖在 x=16，右缘 = cx + (16-12)*20/24 = cx + 3.3 → cx = 702 - 3 */
+  Kk::icon(r, Kk::IC_CHEVRON_R, PANEL_X1 - 3, cy, 20, Kk::INK);
 }
 
 /* 阅读设置 / 字号二级面板的全局 sheet 外壳（底部 908，下方留给药丸导航）。 */

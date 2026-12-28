@@ -3170,7 +3170,8 @@ private:
         size_right -= Kk::text_width(r, sub, 18, false) + 14;
       }
       Kk::text_mid_fit(r, tx, cy, size_right - tx - 10, e.name, 21, e.dir != 0, Kk::INK);
-      Kk::icon(r, Kk::IC_CHEVRON_R, 726 - 12, cy, 20, Kk::INK);
+      /* 箭头 20：右缘贴 726 → 中心 726 - 3 */
+      Kk::icon(r, Kk::IC_CHEVRON_R, 726 - 4, cy, 20, Kk::INK);
       if (i < rows - 1) hair_rule(r, 32, ry + rh - 1, 694);
       g_ui_controls.add(24, ry, 710, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
     }
@@ -3286,7 +3287,7 @@ public:
       }
       if (label_max < 120) label_max = 120;
       Kk::text_mid_fit(r, tx, cy, label_max, labels[i], 24, true, Kk::INK);
-      Kk::icon(r, Kk::IC_CHEVRON_R, 726 - 8, cy, 22, Kk::INK);
+      Kk::icon(r, Kk::IC_CHEVRON_R, 726 - 4, cy, 22, Kk::INK);
       g_ui_controls.add(24, y, 710, RH, ids[i], UI_CTL_TAP);
     }
     ui_gray_end();

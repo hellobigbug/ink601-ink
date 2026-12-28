@@ -34,7 +34,7 @@ namespace
    *  刷新模式 / 息屏时间单行：标题左 + 右侧分段胶囊。
    *  操作行：立即刷新 / 重启 / 关机 / 息屏（92 高、圆角 26，同分段胶囊）。 */
   const int TILE_X = 32, TILE_W = 694;
-  const int SPLIT_W = 338, SPLIT_GAP = 20;
+  const int SPLIT_W = 337, SPLIT_GAP = 20;
   const int ROW1_Y = 100, ROW1_H = 110;
   const int BRIGHT_Y = 228;
   const int WARM_Y = 344;
