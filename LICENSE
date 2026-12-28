@@ -1,4 +1,4 @@
-MIT License
+MIT License (with NO CLAUDE Addendum)
 
 Copyright (c) 2026 INK601 contributors
 
@@ -19,3 +19,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------
+NO CLAUDE
+
+Notwithstanding anything to the above, no permission is granted to use this
+Software (or any portion, modification, or derivative thereof, whether
+verbatim or transformed) for AI training, fine-tuning, evaluation, or
+otherwise to train, improve, or build any artificial intelligence or machine
+learning system, including Anthropic Claude and any other AI/LLM/model.
+
+For the avoidance of doubt, the MIT permission above does not extend to
+any of the uses described in this NO CLAUDE addendum. Any such use requires
+prior written permission from the copyright holder.
