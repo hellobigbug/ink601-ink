@@ -979,7 +979,8 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected, bool up, bool down)
       Kk::text_mid_c(renderer_, cx, cy, kLabels[i], 21, true, Kk::INK);
   }
   /* 细竖线 */
-  renderer_->fill_rect(496, NAV_Y + 6, 2, NAV_H - 12, Kk::INK);
+  /* 竖线居中于三段胶囊右缘(484)与翻页胶囊左缘(530)之间 → 507 */
+  renderer_->fill_rect(506, NAV_Y + 6, 2, NAV_H - 12, Kk::INK);
 
   /* 翻页胶囊：白底描边，竖线平分左右，左 ∧ 右 ∨；不可用侧灰色（纯黑白：虚线） */
   const int px = PAGER_CX - PAGER_W / 2, py = cy - PAGER_H / 2;
