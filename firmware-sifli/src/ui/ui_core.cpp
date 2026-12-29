@@ -1024,11 +1024,13 @@ static void fb_region_load(uint8_t *fb, const uint8_t *src, int y0, int y1)
 void ui_draw_chrome(Renderer *renderer, int selected, bool up, bool down)
 {
   /* 电池图标的底边会略微超出状态栏高度，缓存区多留几行，否则底边会随机消失 */
+  /* 底栏胶囊下缘 y=1012（948+64），描边会压到 1013 附近；缓存必须包到 H，否则底部描边被截掉。 */
   const int status_h = Kk::STATUS_H + 4;
+  const int cache_bottom = Kk::H;
   if (!s_chrome_status)
   {
     s_chrome_status = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * (status_h / 2));
-    s_chrome_tabs = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * ((Kk::SAFE_BOTTOM - CHROME_TAB_Y0) / 2 + 1));
+    s_chrome_tabs = (uint8_t *)epub_mem_malloc(EPD_HEIGHT * ((cache_bottom - CHROME_TAB_Y0) / 2 + 1));
   }
   int hh = -1, mm = 0;
   chrome_time(&hh, &mm);
@@ -1043,7 +1045,7 @@ void ui_draw_chrome(Renderer *renderer, int selected, bool up, bool down)
   if (fb && s_chrome_status && s_chrome_tabs && key == s_chrome_key)
   {
     fb_region_load(fb, s_chrome_status, 0, status_h);
-    fb_region_load(fb, s_chrome_tabs, CHROME_TAB_Y0, Kk::SAFE_BOTTOM);
+    fb_region_load(fb, s_chrome_tabs, CHROME_TAB_Y0, cache_bottom);
     return;
   }
   ui_draw_status_bar(renderer);
@@ -1051,7 +1053,7 @@ void ui_draw_chrome(Renderer *renderer, int selected, bool up, bool down)
   if (fb && s_chrome_status && s_chrome_tabs)
   {
     fb_region_save(s_chrome_status, fb, 0, status_h);
-    fb_region_save(s_chrome_tabs, fb, CHROME_TAB_Y0, Kk::SAFE_BOTTOM);
+    fb_region_save(s_chrome_tabs, fb, CHROME_TAB_Y0, cache_bottom);
     s_chrome_key = key;
   }
 }

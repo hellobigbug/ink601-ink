@@ -218,6 +218,7 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
   UiFrame d = {1, 0, 0, 0};
   if (f) d = *f;
   s_frames++;
+
   s_gray_content = d.gray_exact != 0;
 
   const int wipe_dir = s_wipe_dir;
@@ -328,7 +329,10 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
   }
   else if (d.fast_page)
   {
-    /* 纯黑白界面走 12 帧快速局刷；每 16 次插一次隐形全刷清残影。 */
+    /* 快速页（纯黑白 UI 页，无灰阶内容）：每次点击都把白底/黑字号灯重新维护，
+     * 与 gl16_clean 同表；此前走 request_partial()（white_boost 表）只给"变白的像素"推白，
+     * 没变化的白底不驱动，点来点去残影越积越重。
+     * 极速黑白模式仍保留 12 帧快表（那是用户主动选的极速档）。 */
     if (++s_fast_count >= 16)
     {
       s_fast_count = 0;
@@ -336,11 +340,17 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
       ui_board_epd_request_reinforce();
       wave = "reinforce";
     }
-    else
+    else if (ui_board_epd_fast_mode_active())
     {
       ui_board_epd_request_partial();
       s_gray_pending = false;
       wave = "partial";
+    }
+    else
+    {
+      ui_board_epd_request_gl16_clean();
+      s_gray_pending = false;
+      wave = "gl16_clean";
     }
   }
   else if (d.gray)

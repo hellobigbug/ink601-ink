@@ -1491,11 +1491,12 @@ public:
     if (dir > 0 && canNext()) { m_page++; app.requestPageSwitch(1); app.markDirty(); return true; }
     return false;
   }
-  static const int GRID_W = 163, GRID_GAP = 14;   /* 4×163 + 3×14 = 694，恰好 32..726 */
+  /* 4×152 + 3×28.67≈4×152+3×28 = 692（按 28.67 均分）：封面缩小到 152×210，行距 236，首页不再挤。 */
+  static const int GRID_W = 152, GRID_GAP = 28;   /* 4×152 + 3×28 = 692，右缘 724（留 2 余量） */
   static int gridX(int c) { return 32 + c * (GRID_W + GRID_GAP); }
   /* 第 1 页（m_page==0）顶部有「正在阅读」卡（y 142..370），书封从 410 起；第 2 页起从 142 起。
    * 行距 268（封面 228 + 书名 30 + 间距 10）。 */
-  static int gridY(int r, bool first_page) { return (first_page ? 410 : 142) + r * 268; }
+  static int gridY(int r, bool first_page) { return (first_page ? 352 : 142) + r * 236; }
 
   void draw(UiApp &app, Renderer *renderer)
   {
@@ -1527,49 +1528,50 @@ public:
 
     if (m_page == 0)
     {
-      const int cardX = 32, cardY = 142, cardW = 694, cardH = 228, boxR = 14;
+      const int cardX = 32, cardY = 142, cardW = 694, cardH = 196, boxR = 14;
       if (has_card)
       {
         const EpubListItem &it = epub_list_state.epub_list[last];
         /* 封面 174×224（>=170×210 才能命中锁屏级原图缓存，保证封面清晰） */
-        const int covW = 176, covH = 228;
+        const int covW = 150, covH = 194;
         Kk::fill(r, cardX, cardY, cardW, cardH, boxR, Kk::PAPER);
         ui_round_stroke_ring(r, cardX, cardY, cardW, cardH, boxR, 2, Kk::INK);
         draw_cover_new(r, last, it, cardX + 1, cardY + 1, covW - 2, covH - 2);
+        /* 卡片封面 148×192（>=140×180 命中锁屏级缓存） */
         ui_round_stroke_ring(r, cardX + 1, cardY + 1, covW - 2, covH - 2, 8, 2, Kk::INK);
 
-        const int ix = cardX + covW + 26;
+        const int ix = cardX + covW + 24;
         const int iw = cardX + cardW - 24 - ix;
-        Kk::text_fit(r, ix, cardY + 34, iw, book_title(it), 34, true, Kk::INK);
+        Kk::text_fit(r, ix, cardY + 26, iw, book_title(it), 32, true, Kk::INK);
         char place[24], pct[24];
         book_place_text(it, place, sizeof(place));
         book_pct_text(it, pct, sizeof(pct));
-        const int cy1 = cardY + 92;
+        const int cy1 = cardY + 78;
         Kk::text_mid(r, ix, cy1, place, 20, false, Kk::INK);
         r->fill_rect(ix + 92, cy1 - 12, 2, 24, Kk::INK);
         char rd[32];
         rt_snprintf(rd, sizeof(rd), "已读 %s", pct);
         Kk::text_mid(r, ix + 108, cy1, rd, 20, false, Kk::INK);
-        const int barY = cardY + 116, barH = 10;
+        const int barY = cardY + 102, barH = 10;
         Kk::fill(r, ix, barY, iw, barH, barH / 2, Kk::PAPER);
         ui_round_stroke_ring(r, ix, barY, iw, barH, barH / 2, 2, Kk::INK);
         {
           const int fw = (iw - 4) * book_pct(it) / 1000;
           if (fw > 0) Kk::fill(r, ix + 2, barY + 2, fw < 6 ? 6 : fw, barH - 4, (barH - 4) / 2, Kk::INK);
         }
-        const int bw = 156, bh = 48, br = 24;
-        const int bx = ix + iw - bw, by = cardY + cardH - 24 - bh;
+        const int bw = 150, bh = 44, br = 22;
+        const int bx = ix + iw - bw, by = cardY + cardH - 18 - bh;
         Kk::fill(r, bx, by, bw, bh, br, Kk::INK);
-        Kk::text_mid_crisp_c(r, bx + 66, by + bh / 2, "继续阅读", 20, true, Kk::PAPER);
-        Kk::icon(r, Kk::IC_CHEVRON_R, bx + bw - 24, by + bh / 2, 14, Kk::PAPER);
+        Kk::text_mid_crisp_c(r, bx + 64, by + bh / 2, "继续阅读", 20, true, Kk::PAPER);
+        Kk::icon(r, Kk::IC_CHEVRON_R, bx + bw - 22, by + bh / 2, 14, Kk::PAPER);
         g_ui_controls.add(cardX, cardY, cardW, cardH, ID_HOME_CONTINUE, UI_CTL_TAP);
       }
       else
       {
         Kk::fill(r, cardX, cardY, cardW, cardH, boxR, Kk::PAPER);
         ui_round_stroke_ring(r, cardX, cardY, cardW, cardH, boxR, 2, Kk::INK);
-        Kk::text_mid(r, cardX + 28, cardY + 104, count > 0 ? "还没有在读的书" : "书架是空的", 30, true, Kk::INK);
-        Kk::text_mid(r, cardX + 28, cardY + 146,
+        Kk::text_mid(r, cardX + 28, cardY + 80, count > 0 ? "还没有在读的书" : "书架是空的", 30, true, Kk::INK);
+        Kk::text_mid(r, cardX + 28, cardY + 128,
                      count > 0 ? "长按封面可以管理书架" : "用蓝牙或 U 盘传书到存储卡", 20, false, Kk::INK);
       }
     }
@@ -1584,7 +1586,7 @@ public:
       const EpubListItem &it = epub_list_state.epub_list[k];
       const int c = i % 4, row = i / 4;
       const int x = gridX(c), y = gridY(row, m_page == 0);
-      const int cw = GRID_W, ch = 228;
+      const int cw = GRID_W, ch = 210;
       draw_cover_new(r, k, it, x, y, cw, ch);
       ui_round_stroke_ring(r, x, y, cw, ch, 8, 2, Kk::INK);
       draw_title_fit_c(r, x + cw / 2, y + ch + 4, cw, book_title(it), 17, true, Kk::INK);

@@ -35,7 +35,7 @@ enum
   UI_REFRESH_CLEAN = 1,   /* 必须把上一页残影彻底清掉（打开书籍 / 设置 / 下拉栏） */
   UI_REFRESH_WHITE_FIRST, /* 先整屏刷白再落位（照片换图，灰阶才准） */
   UI_REFRESH_GRAY_ONCE,   /* 这一帧走灰阶差分（tab 切换等大面积变化） */
-  UI_REFRESH_GL16_CLEAN,  /* 清洁灰阶差分：GL16 + 5 推黑/9 推白维护（阅读翻页清残影） */
+  UI_REFRESH_GL16_CLEAN,  /* 清洁灰阶差分：GL16 + 白底/黑字对角维护（翻页与 UI 控件清残影） */
   UI_REFRESH_REINFORCE,   /* 无黑闪的整屏重驱 */
   UI_REFRESH_ALL_ROWS,    /* 整页全行刷新，消除页边竖向侧痕 */
   UI_REFRESH_WHITE_FULL,  /* 白场全刷：清残影但不黑闪 */

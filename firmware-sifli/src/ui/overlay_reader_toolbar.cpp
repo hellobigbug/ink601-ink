@@ -104,6 +104,7 @@ const int TOP_H = 128;
 const int TAB_X = 99, TAB_Y = 924, TAB_W = 560, TAB_H = 72;
 const int SHEET_X = Kk::MARGIN, SHEET_W = Kk::CONTENT_W, SHEET_R = 30;   // 32..726
 const int SHEET_TOP = 150, SHEET_BOTTOM_NEW = 1008;
+const int PANEL_BOTTOM_PAD = 24;   /* 内容最后一行下方留白：面板按内容收紧，不再悬空 */
 const int PANEL_PAD = 40;
 const int PANEL_X0 = SHEET_X + PANEL_PAD;              // 72
 const int PANEL_X1 = SHEET_X + SHEET_W - PANEL_PAD;    // 686
@@ -598,11 +599,16 @@ void ReaderToolbarPage::drawSettings(Renderer *r)
   const int tab = (m_tab >= 0 && m_tab <= 3) ? m_tab : 3;
   g_ui_controls.add(0, 0, Kk::W, Kk::H, ID_SET_BG, UI_CTL_TAP);
 
-  /* 先把状态栏以下盖成纸白，再画面板 */
+  /* 先把状态栏以下盖成纸白，再按内容高度画面板 */
   r->fill_rect(0, Kk::STATUS_H, Kk::W, Kk::H - Kk::STATUS_H, Kk::PAPER);
-  draw_box(r, SHEET_X, SHEET_TOP, SHEET_W, SHEET_BOTTOM_NEW - SHEET_TOP, SHEET_R, false);
-  g_ui_controls.add(SHEET_X, SHEET_TOP, SHEET_W, SHEET_BOTTOM_NEW - SHEET_TOP, ID_SET_PANEL,
-                    UI_CTL_TAP);
+  int rows = 2;
+  if (tab == 0) rows = 5;
+  else if (tab == 1) rows = 7;
+  else if (tab == 3) rows = 9;
+  int bottom = ROW_Y0 + rows * NEW_ROW_H + PANEL_BOTTOM_PAD;
+  if (bottom > SHEET_BOTTOM_NEW) bottom = SHEET_BOTTOM_NEW;
+  draw_box(r, SHEET_X, SHEET_TOP, SHEET_W, bottom - SHEET_TOP, SHEET_R, false);
+  g_ui_controls.add(SHEET_X, SHEET_TOP, SHEET_W, bottom - SHEET_TOP, ID_SET_PANEL, UI_CTL_TAP);
   Kk::grabber(r, SHEET_TOP + 14);
 
   /* 标题行：四段胶囊（每段 116 宽、间距 12）+ 右侧收起按钮 96×46 */

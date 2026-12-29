@@ -33,7 +33,7 @@ void ui_board_frontlight_resume(void);
 void ui_board_epd_request_full(void);     /* GC16 全刷（清残影，会闪） */
 void ui_board_epd_request_white_full(void); /* 白场全刷：先推白再落位，不黑闪 */
 void ui_board_epd_request_gl16(void);     /* GL16 灰阶差分（不闪） */
-void ui_board_epd_request_gl16_clean(void);  /* GL16 + 5 推黑/9 推白维护（普通翻页清残影） */
+void ui_board_epd_request_gl16_clean(void);  /* GL16 + 白底对角维护(默认 1 推黑+5 推白) + 黑字维护（翻页/UI 控件清残影） */
 void ui_board_epd_request_partial(void);  /* 快速局刷（纯黑白） */
 void ui_board_epd_request_fast_bw(void);  /* 抗锯齿快翻：量化黑白 10 帧，停顿后再 GL16 补灰阶 */
 bool ui_board_epd_fast_mode_active(void); /* 当前是否启用快速黑白表（极速模式且非官方全局） */
