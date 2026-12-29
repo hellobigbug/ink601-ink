@@ -162,7 +162,9 @@ void ui_refresh_page_switch(int direction, int ripple_on)
     s_reinforce_once = false;
     s_switch_polish = false;
     s_switch_count = 0;
-    s_wipe_dir = direction;   /* ±1 普通错相；±2 周期强清屏 */
+    /* 幅度按 ±2 传：让页面切换也走「清洁灰阶差分 + 白底/黑字维护」表（与阅读翻页一致）；
+     * 之前传 ±1 走的是官方普通差分表（对角项 0、不重落白底），页面一切换就叠一层残影。 */
+    s_wipe_dir = (direction < 0) ? -2 : 2;
     return;
   }
   /* 整页切换固定走一次 GL16 灰阶差分，不黑闪。 */
@@ -317,9 +319,11 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
     }
     else
     {
+      /* UI 内部重绘（开关/滑条/切分栏等）：用清洁灰阶差分（带白底对角维护 + 黑字维护），
+       * 普通 GL16 差分不维护白底，点来点去残影越积越重。帧数与 GL16 接近，不增加等待。 */
       s_gray_pending = false;
-      ui_board_epd_request_gl16();
-      wave = "gl16";
+      ui_board_epd_request_gl16_clean();
+      wave = "gl16_clean";
     }
   }
   else if (d.fast_page)
