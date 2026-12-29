@@ -9,6 +9,7 @@
 #include "ui_board.h"
 #include "reading_settings.h"
 #include "kk_ui.h"
+#include "ui_core.h"
 
 namespace
 {
@@ -243,9 +244,11 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   /* 全屏兜底热区：点空白/底部空闲区收起 */
   g_ui_controls.add(0, 0, Kk::W, Kk::H, ID_BG, UI_CTL_TAP);
 
+  /* 快捷面板是整屏页面，会盖住状态栏：先补画状态栏（时间 / 电量），再在右侧画日期（与设计稿一致） */
+  ui_draw_status_bar(r);
   int mon = 0, day = 0, wday = 0;
   ui_get_date(&mon, &day, &wday);
-  /* 实验版快捷设置：时间已在状态栏，这里只放日期（右对齐）；没有 RTC 时退化为「快捷设置」 */
+  /* 日期右对齐；没有 RTC 时退化为「快捷设置」 */
   if (mon > 0)
   {
     static const char *kWeek[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
