@@ -1544,11 +1544,12 @@ public:
     if (m_page < 0) m_page = 0;
     if (m_page > pages - 1) m_page = pages - 1;
 
-    /* 标题行：书架 + 共 N 本 */
+    /* 标题行：书架 + 共 N 本 ›（可点进书库管理，带箭头提示） */
     Kk::text_mid(r, 32, 72, "书架", 34, true, Kk::INK);
     char cnt[32];
     rt_snprintf(cnt, sizeof(cnt), "共 %d 本", count);
-    Kk::text_mid_r(r, 726, 72, cnt, 20, false, Kk::INK);
+    Kk::text_mid_r(r, 726 - 24, 72, cnt, 20, false, Kk::INK);
+    Kk::icon(r, Kk::IC_CHEVRON_R, 726 - 6, 72, 20, Kk::INK);
     /* 点"共 N 本"进书库管理（原"管理"入口） */
     g_ui_controls.add(560, 48, 170, 48, ID_LIB_MANAGE, UI_CTL_TAP);
 
@@ -3262,11 +3263,15 @@ private:
     }
   }
 
-  /* 子目录浏览页：导航栏 + 列表；翻页胶囊（root_pager_state 用 canPrev/canNext） */
+  /* 子目录浏览页：与根目录页同一套样式（大标题 + 平铺列表行高 68），只多一个返回箭头；
+     * 翻页胶囊（root_pager_state 用 canPrev/canNext）。 */
   void draw_browser(Renderer *renderer)
   {
     Renderer *r = renderer;
-    Kk::nav_bar(r, "存储卡", ID_FILES_BACK);
+    /* 标题行：返回箭头 + 「存储卡」大标题（与文件根目录页同一 34 号标题 / y=72 基线） */
+    Kk::icon(r, Kk::IC_CHEVRON_L, 44, 72, 26, Kk::INK);
+    Kk::text_mid(r, 72, 72, "存储卡", 34, true, Kk::INK);
+    g_ui_controls.add(16, 40, 140, 64, ID_FILES_BACK, UI_CTL_TAP);
     int pages = (m_count + FILES_ROWS - 1) / FILES_ROWS;
     if (pages < 1) pages = 1;
     if (m_page >= pages) m_page = pages - 1;
@@ -3277,26 +3282,26 @@ private:
                  28, true, Kk::INK);
       return;
     }
-    const int rh = Kk::LIST_ROW_H;
-    const int LY = 168;
+    const int rh = FILE_ROW_H;
+    const int y0 = 112;
+    /* 子目录沿用 9 行/页（与 listRows() 的点击映射一致）。 */
     const int rows = m_count - m_page * FILES_ROWS > FILES_ROWS ? FILES_ROWS : m_count - m_page * FILES_ROWS;
-    /* 与文件首页一致：32..726（不再用旧的 44..714 卡片） */
-    const int PX = 32, PW = 694, PR = 726;
-    Kk::panel(r, PX, LY, PW, rh * rows, 30, Kk::G_CARD);
+    const int PX = 32, PR = 726;
     for (int i = 0; i < rows; i++)
     {
       Entry &e = m_entries[m_page * FILES_ROWS + i];
-      const int ry = LY + i * rh;
+      const int ry = y0 + i * rh;
       const int cy = ry + rh / 2;
-      Kk::icon(r, e.dir ? Kk::IC_FILES : Kk::IC_BOOK, PX + 40, cy, 28, Kk::INK);
+      int tx = PX + 72;
+      if (e.dir) { Kk::icon(r, Kk::IC_FILES, PX + 22, cy, 26, Kk::INK); tx = PX + 72; }
       char sub[32];
       if (e.dir) rt_snprintf(sub, sizeof(sub), "文件夹");
       else fmt_size((e.size + 1023) / 1024, sub, sizeof(sub));
-      Kk::text_mid_fit(r, PX + 76, cy - 13, 500, e.name, 22, true, Kk::INK);
-      Kk::text_mid(r, PX + 76, cy + 15, sub, 20, false, Kk::G_MUTE);
-      Kk::icon(r, Kk::IC_CHEVRON_R, PR - 18, cy, 20, Kk::INK);   /* 让开卡片右描边 */
-      if (i < rows - 1) hair_rule(r, PX, ry + rh - 1, PW);
-      g_ui_controls.add(PX, ry, PW, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
+      Kk::text_mid_fit(r, tx, cy - 13, PR - 26 - tx - 10, e.name, 22, true, Kk::INK);
+      Kk::text_mid(r, tx, cy + 15, sub, 20, false, Kk::INK);
+      Kk::icon(r, Kk::IC_CHEVRON_R, PR - 4, cy, 20, Kk::INK);   /* 箭头右缘贴 726 */
+      if (i < rows - 1) hair_rule(r, PX, ry + rh - 1, 694);
+      g_ui_controls.add(24, ry, 710, rh, ID_FILES_ROW_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
     }
   }
 
@@ -3593,7 +3598,7 @@ public:
     }
     /* One line under each option, same wording as the note on the settings page. */
     const char *descs[kRefreshModeCount] = {
-        "最快。先刷成纯黑白，停手后补一次，字会先粗后细",
+        "最快。纯黑白快刷，无灰阶，字缘略硬",
         "推荐。一次刷出完整灰阶，文字边缘细致，约每 40 页清一次残影",
         "最稳。所有刷新都用原厂波形，出现残影或显示异常时选用"};
     const int oh = (m_kind == 0) ? 64 : 88;
@@ -5095,7 +5100,7 @@ public:
     };
 
     /* 当前 */
-    Kk::text_c(r, Kk::W / 2, 136, "当前", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 136, "当前", 20, true, Kk::G_SUB);
     Kk::panel(r, LX, 168, LW, LROW * 2, 30, Kk::G_CARD);
     char v1[48], v2[32];
     if (pct >= 0) rt_snprintf(v1, sizeof(v1), "%d%%%s", pct > 100 ? 100 : pct, chg ? " · 充电中" : "");
@@ -5106,13 +5111,13 @@ public:
     row(168 + LROW, LROW, "电压", v2, false, 0);
 
     /* 每小时曲线 */
-    Kk::text_c(r, Kk::W / 2, 340, "每小时电量", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 340, "每小时电量", 20, true, Kk::G_SUB);
     Kk::panel(r, LX, 372, LW, 300, 30, Kk::G_CARD);
     Kk::segmented(r, LX + 20, 388, LW - 40, 52, kBattRangeLabels, 4, m_range, ID_BATT_RANGE_BASE);
     draw_chart(r, LX, 372, LW, 300, m_range);
 
     /* 处理器频率 */
-    Kk::text_c(r, Kk::W / 2, 686, "省电", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 686, "省电", 20, true, Kk::G_SUB);
     Kk::panel(r, LX, 718, LW, LROW, 30, Kk::G_CARD);
     row(718, LROW, "处理器频率", ui_power_freq_name(ui_settings().cpu_freq), true, ID_BATT_CPU);
     Kk::text(r, LTX, 822, "频率越低越省电，界面和翻页会变慢。", 20, false, Kk::G_SUB);
@@ -5347,14 +5352,14 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
   if (m_kind == 0)
   {
     UiSettingsData &s = ui_settings();
-    Kk::text_c(r, Kk::W / 2, 136, "阅读与书架", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 136, "阅读与书架", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 168, SU_W, LROW * 2, 30, Kk::G_CARD);
     row(168, LROW, "阅读设置", "字体 · 排版 · 翻页", nullptr, true,
         ID_SET_OPEN_READING, -1, true);
     row(168 + LROW, LROW, "书架管理", "管理书籍与进度", nullptr, true,
         ID_SET_OPEN_SHELF, -1, false);
 
-    Kk::text_c(r, Kk::W / 2, 330, "前光", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 330, "前光", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 362, SU_W, LROW * 3, 30, Kk::G_CARD);
     row(362, LROW, "灯光开关", nullptr, nullptr, false, ID_SET_LIGHT,
         s.light_on ? 1 : 0, true);
@@ -5372,7 +5377,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                     sl[i].bar, Kk::PAPER);
       if (i == 0) Kk::rule_full(r, SU_X, y + LROW - 1, SU_W, Kk::G_RULE);
     }
-    Kk::text_c(r, Kk::W / 2, 594, "屏幕", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 594, "屏幕", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 626, SU_W, LROW, 30, Kk::G_CARD);
     row(626, LROW, "刷新模式", refresh_mode_text(), nullptr, true, ID_SET_REFRESH, -1, false);
     /* Manual full refresh is kept in the quick panel, where it is an immediate action. */
@@ -5390,7 +5395,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                              !pan_service_is_ready() ? "正在启动" :
                              pan_connected ? "已联网" :
                              phone_connected ? "点击连接" : "等待配对";
-    Kk::text_c(r, Kk::W / 2, 136, "手机网络共享", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 136, "手机网络共享", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 168, SU_W, LROW * 2, 30, Kk::G_CARD);
     row(168, LROW, "蓝牙", nullptr, nullptr, false, ID_SET_BT,
         bluetooth_ui_enabled ? 1 : 0, true);
@@ -5405,7 +5410,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                20, false, Kk::G_SUB);
     }
 
-    Kk::text_c(r, Kk::W / 2, 392, "设备与记录", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 392, "设备与记录", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 424, SU_W, LROW * 2, 30, Kk::G_CARD);
     char peer[64] = {0};
     if (bluetooth_ui_enabled && pan_service_is_bt_connected())
@@ -5413,7 +5418,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     row(424, LROW, "当前设备", peer[0] ? peer : "未连接", nullptr, true, ID_SET_BTDEV, -1, true);
     row(424 + LROW, LROW, "连接与传输记录", "查看", nullptr, true, ID_SET_BTHIST, -1, false);
 
-    Kk::text_c(r, Kk::W / 2, 584, "传输", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 584, "传输", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 616, SU_W, LROW, 30, Kk::G_CARD);
     row(616, LROW, "文件传输", "无线传书 · 蓝牙传文件", nullptr, true, ID_SET_OPEN_XFER, -1, false);
     Kk::text(r, SU_X + 32, 704, "点“当前设备”可断开连接、切换已配对设备或搜索附近设备。", 20, false, Kk::G_SUB);
@@ -5424,7 +5429,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
     static const char *kLockStyles[4] = {"阅读票根", "书封", "书架拼贴", "纯色"};
     int ls = ui_settings().lock_style;
     if (ls < 0 || ls > 3) ls = 0;
-    Kk::text_c(r, Kk::W / 2, 136, "锁屏", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 136, "锁屏", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 168, SU_W, LROW, 30, Kk::G_CARD);
     row(168, LROW, "锁屏样式", kLockStyles[ls], nullptr, true, ID_SET_LOCK_STYLE, -1, false);
 
@@ -5437,7 +5442,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                   b->is_charging() ? "充电中" : "使用电池");
     }
     else rt_snprintf(batt, sizeof(batt), "—");
-    Kk::text_c(r, Kk::W / 2, 254, "电源", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 254, "电源", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 286, SU_W, LROW * 2, 30, Kk::G_CARD);
     row(286, LROW, "自动熄屏", sleep_text(screen_get_timeout_shutdown_minutes()), nullptr, true,
         ID_SET_SLEEP, -1, true);
@@ -5455,7 +5460,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
                   (unsigned long)(((uint64_t)st.f_blocks - st.f_bfree) * st.f_bsize / 1048576),
                   (unsigned long)((uint64_t)st.f_blocks * st.f_bsize / 1048576));
     else rt_snprintf(stor, sizeof(stor), "未插入存储卡");
-    Kk::text_c(r, Kk::W / 2, 136, "设备", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 136, "设备", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 168, SU_W, LROW * 3, 30, Kk::G_CARD);
     row(168, LROW, "型号", "ink601", nullptr, false, 0, -1, true);
     row(168 + LROW, LROW, "屏幕", "6 寸 · 16 灰阶", nullptr, false, 0, -1, true);
@@ -5465,7 +5470,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
   else if (m_kind == 4)
   {
     const UiSettingsData &s = ui_settings();
-    Kk::text_c(r, Kk::W / 2, 136, "实验功能", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 136, "实验功能", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 168, SU_W, LROW * 5, 30, Kk::G_CARD);
     row(168, LROW, "省电模式", nullptr, nullptr, false, ID_SET_EXP_POWER, s.exp_power ? 1 : 0, true);
     row(168 + LROW, LROW, "刷屏电源常驻", nullptr, nullptr, false, ID_SET_EXP_HOLD, s.exp_epd_hold ? 1 : 0, true);
@@ -5482,7 +5487,7 @@ void SettingsSubPage::draw(UiApp &app, Renderer *r)
   }
   else
   {
-    Kk::text_c(r, Kk::W / 2, 136, "发送与接收文件", 20, true, Kk::G_SUB);
+    Kk::text(r, 32, 136, "发送与接收文件", 20, true, Kk::G_SUB);
     Kk::panel(r, SU_X, 168, SU_W, LROW * 3, 30, Kk::G_CARD);
     row(168, LROW, "无线传书", web_upload_running() ? "运行中" : "已关闭",
         nullptr, true, ID_SET_WEBUP, -1, true);

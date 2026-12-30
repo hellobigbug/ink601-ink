@@ -1448,7 +1448,7 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
     }
 
     g_ui_controls.add(ROW_X0 - 4, ry, ROW_X1 - ROW_X0 + 8, BM_ROW_H, ID_BM_ROW_BASE + i, UI_CTL_TAP);
-    g_ui_controls.add(del_x, by, btn_w, btn_h + 4, ID_BM_DEL_BASE + i, UI_CTL_TAP);
+    g_ui_controls.add(del_x, by, btn_w, btn_h, ID_BM_DEL_BASE + i, UI_CTL_TAP);
     if (i < vis - 1) row_divider(r, ry + BM_ROW_H);
   }
 

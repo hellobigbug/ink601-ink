@@ -644,12 +644,12 @@ int reading_settings_get_font_index(void) { return g_font_type_idx; }
 /* ---- 排版预设：一键套用常用组合（参照 Kindle Themes / 掌阅排版预设） ----
  * 每项：字号(px), 行距(x10), 段距(%), 段首缩进(字), 左右边距(px), 上下边距(px) */
 namespace {
-struct LayoutPreset { int size; int spacing; int para; int indent; int margin_lr; int margin_tb; };
+struct LayoutPreset { int size; int spacing; int para; int indent; int margin_lr; int margin_t; int margin_b; };
 const LayoutPreset kLayoutPresets[4] = {
-    {28, 16, 30, 2, 28, 24},   /* 标准：系统默认（行距 1.6、段距 30%、首行缩进 2 字） */
-    {24, 12, 20, 0, 16, 12},   /* 紧凑：小一号字、行距 1.2、无缩进、窄边距，信息量大 */
-    {40, 18, 50, 2, 36, 32},   /* 大字：40 号字、行距 1.8、大段距，方便年长或弱视读者 */
-    {32, 14, 20, 2, 24, 20},   /* 网文：32 号、行距 1.4、段距小，长段落阅读不累 */
+    {28, 16, 30, 2, 28, 24, 16},   /* 标准：系统默认（上下 24/16、左右 28、行距 1.6、段距 30%、首行缩进 2 字） */
+    {24, 12, 20, 0, 16, 12, 12},   /* 紧凑：小一号字、行距 1.2、无缩进、窄边距，信息量大 */
+    {40, 18, 50, 2, 36, 32, 24},   /* 大字：40 号字、行距 1.8、大段距，方便年长或弱视读者 */
+    {32, 14, 20, 2, 24, 20, 16},   /* 网文：32 号、行距 1.4、段距小，长段落阅读不累 */
 };
 
 bool preset_equals(const LayoutPreset &p)
@@ -659,7 +659,7 @@ bool preset_equals(const LayoutPreset &p)
            PARAS[g_para_idx] == p.para &&
            INDENTS[g_indent_idx] == p.indent &&
            g_margin_left == p.margin_lr && g_margin_right == p.margin_lr &&
-           g_margin_top == p.margin_tb && g_margin_bottom == p.margin_tb;
+           g_margin_top == p.margin_t && g_margin_bottom == p.margin_b;
 }
 }  // namespace
 
@@ -673,8 +673,8 @@ bool reading_settings_apply_preset(int preset)
     g_indent_idx = find_index(INDENTS, INDENTS_COUNT, p.indent, g_indent_idx);
     g_margin_left = p.margin_lr;
     g_margin_right = p.margin_lr;
-    g_margin_top = p.margin_tb;
-    g_margin_bottom = p.margin_tb;
+    g_margin_top = p.margin_t;
+    g_margin_bottom = p.margin_b;
     g_settings_changed = true;
     return true;
 }

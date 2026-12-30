@@ -15,6 +15,8 @@ public:
   explicit ReaderToolbarPage(PageReader *readerPage);
   const char *name() const override { return "reader_toolbar"; }
   bool opaque() const override { return false; }
+  /* 浮层整屏重绘：保持 fast_page=true 才会落到 ui_refresh 的清洁灰阶差分分支
+   * （白底 / 黑字对角维护）；改成 false 会掉进普通 GL16 或驱动自选，残影更重。 */
   bool fastRefresh() const override { return true; }
   int fontBold() const override;
   int uiFontSize() const override;

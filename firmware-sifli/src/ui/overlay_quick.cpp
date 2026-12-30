@@ -310,7 +310,7 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
     static const char *kRefresh[3] = {"灰阶", "极速", "官方"};
     static const char *kRefreshDesc[3] = {
         "灰阶：字缘细致，推荐日常使用",
-        "极速：刷得更快，残影略多，停手后补灰阶",
+        "极速：纯黑白快刷，翻页最快，无灰阶",
         "官方：原厂波形最稳，显示异常时选用"};
     const int refresh_sel = s.official_refresh ? 2 : (refresh_mode_index() == 0 ? 1 : 0);
     draw_box(r, TILE_X, REFRESH_Y, TILE_W, SINGLE_H, 28, false);
