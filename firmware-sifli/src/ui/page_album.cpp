@@ -47,17 +47,17 @@ namespace
   const int ID_DEL_CONFIRM = 3229;
   const int ID_DEL_CANCEL = 3230;
   /* 相册网格页长按缩略图的删除确认：单独一段 id，不和大图页那套混用。 */
-  const int ID_ALB_DEL_BG = 3240;
+  const int ID_ALB_DEL_BG = 3240;      /* 整页后作页眉返回（原全屏兜底） */
   const int ID_ALB_DEL_CONFIRM = 3241;
   const int ID_ALB_DEL_CANCEL = 3242;
-  const int ID_ALB_ACT_BG = 3243;      /* 长按菜单：点外面关闭 */
+  const int ID_ALB_ACT_BG = 3243;      /* 长按操作整页：页眉返回关闭 */
   const int ID_ALB_ACT_INFO = 3244;
   const int ID_ALB_ACT_DEL = 3245;
-  const int ID_ALB_INFO_BG = 3246;     /* 详情面板：点外面关闭 */
+  const int ID_ALB_INFO_BG = 3246;     /* 详情整页：页眉返回关闭 */
 
   const int COLS = 3;
-  const int GRID_GAP = 29;      /* 与 draw() 里的 3 × 3 网格保持一致 */
-  const int CELL = 212;         /* 3×212 + 2×29 = 694，恰好铺满内容宽，左右对称 */
+  const int GRID_GAP = 21;      /* 与 draw() 里的 3 × 3 网格保持一致 */
+  const int CELL = 212;         /* 3×212 + 2×21 = 678，恰好铺满内容宽 40..718 */
   const int GRID_ROWS = 3;
   int gridPages(int count) { return (count + COLS * GRID_ROWS - 1) / (COLS * GRID_ROWS); }
   const int THUMB_W = 120;
@@ -765,6 +765,24 @@ namespace
   L2_NON_RET_BSS_SECT(thumb_stack, ALIGN(8) static uint8_t s_thumb_stack[32768]);
   L2_NON_RET_BSS_SECT_END
   static volatile int s_thumb_parked = 0;
+  /* 空闲/暂停等待信号量（同 ui_covers）：入队与暂停广播唤醒，1s 超时兜底。 */
+  static struct rt_semaphore s_thumb_wake;
+  static volatile int s_thumb_wake_ready = 0;
+  static void thumb_wake_init()
+  {
+    if (s_thumb_wake_ready) return;
+    rt_sem_init(&s_thumb_wake, "albwake", 0, RT_IPC_FLAG_FIFO);
+    ui_worker_wake_register(&s_thumb_wake);
+    s_thumb_wake_ready = 1;
+  }
+  static void thumb_wake()
+  {
+    if (s_thumb_wake_ready) rt_sem_release(&s_thumb_wake);
+  }
+  static void thumb_wait()
+  {
+    rt_sem_take(&s_thumb_wake, rt_tick_from_millisecond(1000));
+  }
 
   bool thumb_extract(const char *path, ThumbSlot &slot);
   void blit_gray_crop(Renderer *r, const uint8_t *buf, int sw, int sh,
@@ -793,7 +811,7 @@ namespace
       if (ui_storage_pause_req)
       {
         s_thumb_parked = 1;
-        while (ui_storage_pause_req) rt_thread_mdelay(50);
+        while (ui_storage_pause_req) thumb_wait();
         s_thumb_parked = 0;
       }
       /* 照片优先于缩略图：用户正等着看这张图。 */
@@ -819,7 +837,7 @@ namespace
       {
         if (s_thumb_pending[i]) { idx = i; s_thumb_pending[i] = 0; break; }
       }
-      if (idx < 0) { rt_thread_mdelay(50); continue; }
+      if (idx < 0) { thumb_wait(); continue; }   /* 无任务：阻塞等入队唤醒 */
       ThumbSlot &slot = s_thumbs[idx];
       if (slot.tried || !slot.path[0]) continue;
       const unsigned epoch = s_thumb_epoch;
@@ -851,6 +869,7 @@ namespace
   /* 静态线程 + PSRAM 栈，不占 SRAM 堆；缩略图与全屏照片共用这一条工作线程。 */
   static bool thumb_worker_start(void)
   {
+    thumb_wake_init();
     if (s_thumb_thread) return true;
     if (rt_thread_init(&s_thumb_thread_obj, "albth", thumb_worker, RT_NULL,
                        s_thumb_stack, sizeof(s_thumb_stack), 25, 20) != RT_EOK)
@@ -867,6 +886,7 @@ namespace
     rt_snprintf(s_thumbs[index].path, sizeof(s_thumbs[index].path), "%s", path);
     s_thumb_pending[index] = 1;
     if (!thumb_worker_start()) s_thumb_pending[index] = 0;
+    else thumb_wake();
   }
 
   /* 这张照片是否已经确认解不开（界面据此显示提示而不是一直转圈）。 */
@@ -915,7 +935,7 @@ namespace
       s_photo_job.pending = 1;
     }
     rt_exit_critical();
-    thumb_worker_start();
+    if (thumb_worker_start()) thumb_wake();
   }
 
   /* 抖动前的画质预处理：auto-levels（把最暗/最亮的 0.5% 拉到满量程）+ 3x3 unsharp
@@ -1422,6 +1442,9 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
   renderer->set_margin_bottom(0);
   Kk::page_background(renderer);
 
+  /* 长按操作/详情/删除确认：整页（v4 无弹窗），不画网格、不注册网格热区 */
+  if (m_act || m_info || m_del) { drawStatePage(renderer); return; }
+
   const int W = UiTheme::SCREEN_W;
   const int lh = renderer->get_line_height();
   const int M = UiTheme::MARGIN;
@@ -1431,18 +1454,17 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
   Kk::nav_bar(renderer, "相册", ID_BACK);
   char cnt[24];
   rt_snprintf(cnt, sizeof(cnt), "%d 张", m_count);
-    Kk::text_mid_r(renderer, W - M, 90, cnt, 20, true, Kk::INK);   /* 与导航栏标题同一条中心线 */
+    Kk::text_mid_r(renderer, W - M, 90, cnt, Kk::T_SECONDARY, true, Kk::INK);   /* 与导航栏标题同一条中心线 */
 
   if (m_count == 0)
   {
-    Kk::text_c(renderer, W / 2, 360, "相册里还没有图片", 28, true, Kk::INK);
-    Kk::text_c(renderer, W / 2, 420, "把图片放到存储卡的 Photos 目录", 20, false, Kk::INK);
+    Kk::text_c(renderer, W / 2, 360, "相册里还没有图片", Kk::T_SHEET_TITLE, true, Kk::INK);
+    Kk::text_c(renderer, W / 2, 428, "把图片放到存储卡的 Photos 目录", Kk::T_NOTE, false, Kk::INK);
     return;
   }
 
-  /* 设计稿：3 × 3 的正方形缩略图，每格 212 像素、间距 29，从标题下面 140 开始；
-   * 缩略图 8 像素圆角 + 1 像素黑描边 */
-  const int cell_w = 212, cell_h = 212, gap = 29, grid_top = 140, rows = 3;
+  /* 3 × 3 正方形缩略图，每格 212 像素、间距 21，从标题下面 140 开始；方角无描边 */
+  const int cell_w = CELL, cell_h = CELL, gap = GRID_GAP, grid_top = 140, rows = 3;
   const int per_page = rows * COLS;
   const int pages = (m_count + per_page - 1) / per_page;
   if (m_page >= pages) m_page = pages - 1;
@@ -1458,13 +1480,13 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
     int cx = M + col * (cell_w + gap);
     int cy = grid_top + row * (cell_h + gap);
 
-    ui_round_fill(renderer, cx, cy, cell_w, cell_h, 8, Kk::PAPER);
+    ui_round_fill(renderer, cx, cy, cell_w, cell_h, 0, Kk::PAPER);
     if (!blitThumb(renderer, idx, cx, cy, cell_w, cell_h))
     {
       /* 解码失败的占位：白底加一道横杠 */
-      ui_round_fill(renderer, cx + cell_w / 2 - 18, cy + cell_h / 2 - 2, 36, 4, 2, Kk::INK);
+      ui_round_fill(renderer, cx + cell_w / 2 - 18, cy + cell_h / 2 - 2, 36, 4, 0, Kk::INK);
     }
-    ui_cover_round_corners(renderer, cx, cy, cell_w, cell_h, 8, Kk::pageBg());
+    ui_cover_round_corners(renderer, cx, cy, cell_w, cell_h, 0, Kk::pageBg());
     /* 轻点打开大图，长按问是否删除。 */
     g_ui_controls.add(cx, cy, cell_w, cell_h, ID_GRID_BASE + i, UI_CTL_TAP | UI_CTL_LONG);
   }
@@ -1473,75 +1495,49 @@ void PageAlbum::draw(UiApp &app, Renderer *renderer)
   {
     char pg[24];
     rt_snprintf(pg, sizeof(pg), "%d / %d", m_page + 1, pages);
-    Kk::text_mid_c(renderer, W / 2, 872, pg, 20, false, Kk::INK);
+    Kk::text_mid_c(renderer, W / 2, 872, pg, Kk::T_SECONDARY, false, Kk::INK);
   }
 
+}
+
+void PageAlbum::drawStatePage(Renderer *renderer)
+{
+  /* 页眉返回 id = 原关闭 id，返回路径不变：三屏都回相册网格
+   * （详情/删除确认不回长按操作页，与原弹窗一致）。 */
   if (m_act)
   {
-    /* 长按缩略图：先给「详情 / 删除」两个出口，删除再走一次确认，避免误删。 */
-    g_ui_controls.add(0, 0, W, UiTheme::SCREEN_H, ID_ALB_ACT_BG, UI_CTL_TAP);
     const char *path = photoPath(m_act_index);
     const char *slash = path ? strrchr(path, '/') : nullptr;
     const char *name = (slash && slash[1]) ? slash + 1 : "这张图片";
-    const int CX = 109, CW = 540, CY = 400, CH = 220;
-    Kk::fill(renderer, CX, CY, CW, CH, 24, Kk::PAPER);
-    ui_round_stroke(renderer, CX, CY, CW, CH, 24, Kk::HAIR, Kk::INK);
-    Kk::text_fit(renderer, CX + 32, CY + 30, CW - 64, name, 24, true, Kk::INK);
-    Kk::text(renderer, CX + 32, CY + 76, "点外面可关闭", 20, false, Kk::G_SUB);
-    const int bw = 220, by = CY + 130;
-    Kk::fill(renderer, CX + 32, by, bw, 60, 30, Kk::PAPER);
-    ui_round_stroke(renderer, CX + 32, by, bw, 60, 30, Kk::HAIR, Kk::INK);
-    Kk::text_mid_c(renderer, CX + 32 + bw / 2, by + 30, "详情", 22, true, Kk::INK);
-    g_ui_controls.add(CX + 32, by, bw, 60, ID_ALB_ACT_INFO, UI_CTL_TAP);
-    Kk::fill(renderer, CX + CW - 32 - bw, by, bw, 60, 30, Kk::INK);
-    Kk::text_mid_crisp_c(renderer, CX + CW - 32 - bw / 2, by + 30, "删除", 22, true, Kk::PAPER);
-    g_ui_controls.add(CX + CW - 32 - bw, by, bw, 60, ID_ALB_ACT_DEL, UI_CTL_TAP);
+    const int y0 = Kk::full_page_header(renderer, "照片操作", ID_ALB_ACT_BG, name);
+    Kk::full_page_action(renderer, y0, "详情", ID_ALB_ACT_INFO);
+    Kk::full_page_action(renderer, y0 + Kk::ROW_H, "删除", ID_ALB_ACT_DEL,
+                         true, false, false);
+    Kk::full_page_action(renderer, y0 + Kk::ROW_H * 2, "取消", ID_ALB_ACT_BG,
+                         false, false, false);
+    return;
   }
-
   if (m_info)
   {
-    g_ui_controls.add(0, 0, W, UiTheme::SCREEN_H, ID_ALB_INFO_BG, UI_CTL_TAP);
     const char *path = photoPath(m_act_index);
     char name[64], dim[32], size[32], date[32];
-    photo_file_info(path, name, sizeof(name), dim, sizeof(dim), size, sizeof(size), date, sizeof(date));
-    const int CX = 79, CW = 600, CY = 330, CH = 340;
-    Kk::fill(renderer, CX, CY, CW, CH, 24, Kk::PAPER);
-    ui_round_stroke(renderer, CX, CY, CW, CH, 24, Kk::HAIR, Kk::INK);
-    Kk::text(renderer, CX + 32, CY + 28, "图片详情", 26, true, Kk::INK);
-    struct { const char *k; const char *v; } rows[4] = {
-        {"名称", name}, {"尺寸", dim}, {"大小", size}, {"修改时间", date}};
-    for (int i = 0; i < 4; i++)
-    {
-      const int ry = CY + 88 + i * 52;
-      Kk::text(renderer, CX + 32, ry, rows[i].k, 20, false, Kk::G_SUB);
-      Kk::text_fit(renderer, CX + 160, ry, CW - 192, rows[i].v, 20, false, Kk::INK);
-      if (i < 3) Kk::rule_full(renderer, CX + 32, ry + 34, CW - 64, Kk::G_RULE);
-    }
-    Kk::text_c(renderer, CX + CW / 2, CY + CH - 44, "点任意位置关闭", 20, false, Kk::G_SUB);
+    photo_file_info(path, name, sizeof(name), dim, sizeof(dim), size, sizeof(size),
+                    date, sizeof(date));
+    const int y0 = Kk::full_page_header(renderer, "图片详情", ID_ALB_INFO_BG);
+    Kk::full_page_field(renderer, y0, "名称", name);
+    Kk::full_page_field(renderer, y0 + Kk::ROW_H, "尺寸", dim);
+    Kk::full_page_field(renderer, y0 + Kk::ROW_H * 2, "大小", size);
+    Kk::full_page_field(renderer, y0 + Kk::ROW_H * 3, "修改时间", date, false);
+    return;
   }
-
-  if (m_del)
-  {
-    /* 与大图页的删除确认同一套样式：先登记全屏兜底，再登记两个按钮。 */
-    g_ui_controls.add(0, 0, W, UiTheme::SCREEN_H, ID_ALB_DEL_BG, UI_CTL_TAP);
-    const char *path = photoPath(m_del_index);
-    const char *slash = path ? strrchr(path, '/') : nullptr;
-    const char *name = (slash && slash[1]) ? slash + 1 : "这张图片";
-    const int CX = 109, CW = 540, CY = 380, CH = 260;
-    Kk::fill(renderer, CX, CY, CW, CH, 24, Kk::PAPER);
-    ui_round_stroke(renderer, CX, CY, CW, CH, 24, Kk::HAIR, Kk::INK);
-    Kk::text(renderer, CX + 32, CY + 28, "删除这张照片？", 26, true, Kk::INK);
-    Kk::text_fit(renderer, CX + 32, CY + 78, CW - 64, name, 20, false, Kk::G_SUB);
-    Kk::text(renderer, CX + 32, CY + 116, "删除后无法恢复。", 20, false, Kk::G_SUB);
-    const int bw = 220, by = CY + 170;
-    Kk::fill(renderer, CX + 32, by, bw, 60, 30, Kk::PAPER);
-    ui_round_stroke(renderer, CX + 32, by, bw, 60, 30, Kk::HAIR, Kk::INK);
-    Kk::text_mid_c(renderer, CX + 32 + bw / 2, by + 30, "取消", 22, true, Kk::INK);
-    g_ui_controls.add(CX + 32, by, bw, 60, ID_ALB_DEL_CANCEL, UI_CTL_TAP);
-    Kk::fill(renderer, CX + CW - 32 - bw, by, bw, 60, 30, Kk::INK);
-    Kk::text_mid_crisp_c(renderer, CX + CW - 32 - bw / 2, by + 30, "删除", 22, true, Kk::PAPER);
-    g_ui_controls.add(CX + CW - 32 - bw, by, bw, 60, ID_ALB_DEL_CONFIRM, UI_CTL_TAP);
-  }
+  /* m_del：删除确认 */
+  const char *path = photoPath(m_del_index);
+  const char *slash = path ? strrchr(path, '/') : nullptr;
+  const char *name = (slash && slash[1]) ? slash + 1 : "这张图片";
+  Kk::full_page_header(renderer, "删除这张照片？", ID_ALB_DEL_CANCEL, name);
+  Kk::text(renderer, Kk::MARGIN, 196, "删除后无法恢复。", Kk::T_ROW, false, Kk::INK);
+  Kk::full_page_action(renderer, 760, "取消", ID_ALB_DEL_CANCEL, false, false, false);
+  Kk::full_page_action(renderer, 840, "删除", ID_ALB_DEL_CONFIRM, false, true);
 }
 
 UiEventResult PageAlbum::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -1549,7 +1545,7 @@ UiEventResult PageAlbum::onControl(UiApp &app, int id, UiGesture gesture, int x,
   (void)x; (void)y;
   if (m_info)
   {
-    /* 详情面板：点任意位置关闭。 */
+    /* 详情整页：页眉返回关闭（其余点击无控件命中，不会走到这里）。 */
     m_info = false;
     app.markDirty();
     return UiEventResult::HANDLED;
@@ -1571,7 +1567,7 @@ UiEventResult PageAlbum::onControl(UiApp &app, int id, UiGesture gesture, int x,
       app.markDirty();
       return UiEventResult::HANDLED;
     }
-    /* 取消或点到弹窗外：只关弹窗。 */
+    /* 取消/页眉返回：只关操作页，回网格。 */
     m_act = false;
     app.markDirty();
     return UiEventResult::HANDLED;
@@ -1588,7 +1584,7 @@ UiEventResult PageAlbum::onControl(UiApp &app, int id, UiGesture gesture, int x,
       app.markDirty();
       return UiEventResult::HANDLED;
     }
-    /* 取消或点到弹窗外：只关弹窗，不删。 */
+    /* 取消/页眉返回：只关确认页，不删。 */
     m_del = false;
     m_del_index = -1;
     app.markDirty();
@@ -1623,10 +1619,16 @@ UiEventResult PageAlbum::onControl(UiApp &app, int id, UiGesture gesture, int x,
 
 UiEventResult PageAlbum::onInput(UiApp &app, const UiInput &input)
 {
-  (void)app;
   if (m_del || m_act || m_info)
   {
-    /* 弹窗打开时不让左右滑动翻页，避免误触。 */
+    /* 操作/详情/确认整页：右滑下滑返回网格，其余滑动不翻背后的网格。 */
+    if (input.gesture == UiGesture::SWIPE_RIGHT ||
+        input.gesture == UiGesture::SWIPE_DOWN)
+    {
+      m_del = m_act = m_info = false;
+      m_del_index = -1;
+      app.markDirty();
+    }
     return UiEventResult::HANDLED;
   }
   int pages = gridPages(m_count);
@@ -1670,12 +1672,12 @@ void PagePhotoView::drawPhoto(Renderer *renderer, uint8_t *frame, int cw, int ch
   {
     if (photo_failed(path))
     {
-      Kk::text_c(renderer, ow / 2, oh / 2 - 12, "无法打开这张图片", 22, false, Kk::G_MUTE);
+      Kk::text_c(renderer, ow / 2, oh / 2 - 14, "无法打开这张图片", Kk::T_ROW_DENSE, false, Kk::G_MUTE);
     }
     else
     {
       photo_request(path, ow, oh);
-      Kk::text_c(renderer, ow / 2, oh / 2 - 12, "正在打开…", 22, false, Kk::G_MUTE);
+      Kk::text_c(renderer, ow / 2, oh / 2 - 14, "正在打开…", Kk::T_ROW_DENSE, false, Kk::G_MUTE);
     }
     return;
   }
@@ -1738,6 +1740,15 @@ void PagePhotoView::draw(UiApp &app, Renderer *renderer)
   const int H = UiTheme::SCREEN_H;
   const bool overlay = m_menu || m_info || m_del;
 
+  /* 操作/详情/删除确认：整页（v4 无弹窗），不解码不画照片；
+   * 返回时照片层快照还在，直接恢复。 */
+  if (overlay)
+  {
+    Kk::page_background(renderer);
+    drawStatePage(renderer);
+    return;
+  }
+
   /* 照片层：底栏、菜单都是叠在照片上的浮层，照片本身恒为整屏。于是“铺底色 +
    * 抖动整幅照片”这一层可以整块缓存，开合底栏/菜单时直接拷回帧缓冲，省掉整幅
    * 误差扩散。解码帧还没到时画占位，占位不进缓存（frame 为空）。 */
@@ -1765,8 +1776,8 @@ void PagePhotoView::draw(UiApp &app, Renderer *renderer)
     const int px = Kk::MARGIN, pw = W - Kk::MARGIN * 2;
     const int ph = 80, py = H - ph - 26, cy = py + ph / 2;
     /* 浮在照片上的不透明面板：自己不透明，就不会和照片内容混在一起 */
-    Kk::fill(renderer, px, py, pw, ph, 40, Kk::PAPER);
-    ui_round_stroke(renderer, px, py, pw, ph, 40, Kk::HAIR, Kk::INK);
+    Kk::fill(renderer, px, py, pw, ph, 0, Kk::PAPER);
+    ui_round_stroke(renderer, px, py, pw, ph, 0, Kk::HAIR, Kk::INK);
 
     Kk::icon(renderer, Kk::IC_CHEVRON_L, px + 34, cy, 24, Kk::INK);
     Kk::text_mid(renderer, px + 56, cy, "返回", Kk::T_BODY, false, Kk::INK);   /* one weight for the whole bar */
@@ -1793,64 +1804,43 @@ void PagePhotoView::draw(UiApp &app, Renderer *renderer)
     g_ui_controls.add(px + pw - 130, py, 130, ph, ID_MORE, UI_CTL_TAP);
   }
 
-  if (overlay)
+}
+
+void PagePhotoView::drawStatePage(Renderer *renderer)
+{
+  /* 页眉返回 id = 原关闭 id，返回路径不变：三屏都回大图
+   * （详情/删除确认不回操作页，与原弹窗一致）。 */
+  if (m_menu)
   {
-    const int CX = 109, CW = 540;
-    g_ui_controls.add(0, 0, W, H, ID_MENU_CLOSE, UI_CTL_TAP);   /* 点空白关闭 */
-    if (m_menu)
-    {
-      const int CY = 360, CH = 300;
-      Kk::fill(renderer, CX, CY, CW, CH, 24, Kk::PAPER);
-      ui_round_stroke(renderer, CX, CY, CW, CH, 24, Kk::HAIR, Kk::INK);
-      Kk::text(renderer, CX + 32, CY + 28, "照片操作", 26, true, Kk::INK);
-      Kk::icon(renderer, Kk::IC_INFO, CX + 44, CY + 112, 26, Kk::INK);
-      Kk::text_mid(renderer, CX + 80, CY + 112, "详情", 24, false, Kk::INK);   /* 与图标同一条中心线 */
-      g_ui_controls.add(CX + 20, CY + 80, CW - 40, 64, ID_MENU_INFO, UI_CTL_TAP);
-      Kk::rule_full(renderer, CX + 32, CY + 152, CW - 64, Kk::G_RULE);
-      Kk::icon(renderer, Kk::IC_TRASH, CX + 44, CY + 192, 26, Kk::INK);
-      Kk::text_mid(renderer, CX + 80, CY + 192, "删除", 24, false, Kk::INK);
-      g_ui_controls.add(CX + 20, CY + 160, CW - 40, 64, ID_MENU_DELETE, UI_CTL_TAP);
-      Kk::text_c(renderer, W / 2, CY + 252, "关闭", 20, false, Kk::G_MUTE);
-      g_ui_controls.add(CX + 20, CY + 240, CW - 40, 48, ID_MENU_CLOSE, UI_CTL_TAP);
-    }
-    else if (m_info)
-    {
-      const int CY = 280, CH = 460;
-      Kk::fill(renderer, CX, CY, CW, CH, 24, Kk::PAPER);
-      ui_round_stroke(renderer, CX, CY, CW, CH, 24, Kk::HAIR, Kk::INK);
-      Kk::text(renderer, CX + 32, CY + 28, "照片详情", 26, true, Kk::INK);
-      auto row = [&](int y, const char *k, const char *v) {
-        Kk::text(renderer, CX + 32, y, k, 20, false, Kk::G_SUB);
-        Kk::text_fit(renderer, CX + 32, y + 28, CW - 64, v, 22, true, Kk::INK);
-      };
-      row(CY + 80, "文件名", m_info_name);
-      row(CY + 160, "大小", m_info_size);
-      row(CY + 240, "尺寸", m_info_dim);
-      row(CY + 320, "修改时间", m_info_date);
-      Kk::text_c(renderer, W / 2, CY + 412, "关闭", 20, false, Kk::G_MUTE);
-      g_ui_controls.add(CX + 20, CY + 400, CW - 40, 48, ID_INFO_CLOSE, UI_CTL_TAP);
-    }
-    else if (m_del)
-    {
-      const char *path = m_album ? m_album->photoPath(m_index) : "";
-      const char *slash = path ? strrchr(path, '/') : nullptr;
-      const char *name = (slash && slash[1]) ? slash + 1 : "当前照片";
-      const int CY = 380, CH = 260;
-      Kk::fill(renderer, CX, CY, CW, CH, 24, Kk::PAPER);
-      ui_round_stroke(renderer, CX, CY, CW, CH, 24, Kk::HAIR, Kk::INK);
-      Kk::text(renderer, CX + 32, CY + 28, "删除这张照片？", 26, true, Kk::INK);
-      Kk::text_fit(renderer, CX + 32, CY + 78, CW - 64, name, 20, false, Kk::G_SUB);
-      Kk::text(renderer, CX + 32, CY + 116, "删除后无法恢复。", 20, false, Kk::G_SUB);
-      const int bw = 220, by = CY + 170;
-      Kk::fill(renderer, CX + 32, by, bw, 60, 30, Kk::PAPER);
-      ui_round_stroke(renderer, CX + 32, by, bw, 60, 30, Kk::HAIR, Kk::INK);
-      Kk::text_mid_c(renderer, CX + 32 + bw / 2, by + 30, "取消", 22, true, Kk::INK);
-      g_ui_controls.add(CX + 32, by, bw, 60, ID_DEL_CANCEL, UI_CTL_TAP);
-      Kk::fill(renderer, CX + CW - 32 - bw, by, bw, 60, 30, Kk::INK);
-      Kk::text_mid_crisp_c(renderer, CX + CW - 32 - bw / 2, by + 30, "删除", 22, true, Kk::PAPER);
-      g_ui_controls.add(CX + CW - 32 - bw, by, bw, 60, ID_DEL_CONFIRM, UI_CTL_TAP);
-    }
+    char sub[32] = "";
+    if (m_album)
+      rt_snprintf(sub, sizeof(sub), "第 %d / %d 张", m_index + 1, m_album->photoCount());
+    const int y0 = Kk::full_page_header(renderer, "照片操作", ID_MENU_CLOSE,
+                                        sub[0] ? sub : nullptr);
+    Kk::full_page_action(renderer, y0, "详情", ID_MENU_INFO);
+    Kk::full_page_action(renderer, y0 + Kk::ROW_H, "删除", ID_MENU_DELETE,
+                         true, false, false);
+    Kk::full_page_action(renderer, y0 + Kk::ROW_H * 2, "取消", ID_MENU_CLOSE,
+                         false, false, false);
+    return;
   }
+  if (m_info)
+  {
+    const int y0 = Kk::full_page_header(renderer, "照片详情", ID_INFO_CLOSE);
+    Kk::full_page_field(renderer, y0, "文件名", m_info_name);
+    Kk::full_page_field(renderer, y0 + Kk::ROW_H, "大小", m_info_size);
+    Kk::full_page_field(renderer, y0 + Kk::ROW_H * 2, "尺寸", m_info_dim);
+    Kk::full_page_field(renderer, y0 + Kk::ROW_H * 3, "修改时间", m_info_date, false);
+    return;
+  }
+  /* m_del：删除确认 */
+  const char *path = m_album ? m_album->photoPath(m_index) : "";
+  const char *slash = path ? strrchr(path, '/') : nullptr;
+  const char *name = (slash && slash[1]) ? slash + 1 : "当前照片";
+  Kk::full_page_header(renderer, "删除这张照片？", ID_DEL_CANCEL, name);
+  Kk::text(renderer, Kk::MARGIN, 196, "删除后无法恢复。", Kk::T_ROW, false, Kk::INK);
+  Kk::full_page_action(renderer, 760, "取消", ID_DEL_CANCEL, false, false, false);
+  Kk::full_page_action(renderer, 840, "删除", ID_DEL_CONFIRM, false, true);
 }
 
 UiEventResult PagePhotoView::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
@@ -1914,8 +1904,9 @@ UiEventResult PagePhotoView::onInput(UiApp &app, const UiInput &input)
 {
   if (m_menu || m_info || m_del)
   {
-    /* 模态面板打开：下滑关闭面板，其余手势忽略，避免误翻背后的照片 */
-    if (input.gesture == UiGesture::SWIPE_DOWN)
+    /* 操作/详情/确认整页：下滑或右滑返回大图，其余手势忽略，避免误翻背后的照片 */
+    if (input.gesture == UiGesture::SWIPE_DOWN ||
+        input.gesture == UiGesture::SWIPE_RIGHT)
     {
       m_menu = m_info = m_del = false;
       app.markDirty();
@@ -1989,7 +1980,7 @@ extern "C" void page_album_photo_cal_enable(int on)
 /* 相册页打开时补读一次 TF 卡上的实测标定（开机时卡还没挂上）。只读一次，成功后不再重复。 */
 extern "C" void page_album_photo_cal_reload(void)
 {
-  if (s_cal_from_file || !ui_settings().exp_photo_cal) return;
+  if (s_cal_from_file) return;   /* 照片灰阶标定已转正常开，无开关 */
   int fd = open("/sdcard/gray.cal", O_RDONLY);
   if (fd < 0) return;
   uint8_t buf[20];
