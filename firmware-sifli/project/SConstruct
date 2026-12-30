@@ -38,6 +38,11 @@ if 'bc601' in (GetBoardName() or ''):
     # SDK ffconf.h 的 FF_MULTI_PARTITION（TF 卡是 MBR+FAT32）。
     env.Append(CPPDEFINES=['BC601_EARLY_DEBUG', 'BC601_RAW_BLOCK_DISK'])
 
+# 发布版默认日志降级（ulog WARNING 及以上，见 src/main.cpp）；
+# 调试构建：INK601_DEBUG_LOG=1 scons ... 恢复全量日志。
+if os.getenv('INK601_DEBUG_LOG') == '1':
+    env.Append(CPPDEFINES=['INK601_DEBUG_LOG'])
+
 # Prepare building environment
 objs = PrepareBuilding(env)
 

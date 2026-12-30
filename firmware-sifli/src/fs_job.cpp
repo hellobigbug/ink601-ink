@@ -29,13 +29,17 @@ struct Job
 
 Job s_job;
 volatile int s_alive = 0;
+/* 暂停等待信号量：存储暂停广播唤醒恢复，1s 超时兜底（同 ui_covers）。 */
+struct rt_semaphore s_wake;
+volatile int s_wake_ready = 0;
 
 void pause_check()
 {
   if (ui_storage_pause_req)
   {
     s_job.parked = 1;
-    while (ui_storage_pause_req) rt_thread_mdelay(50);
+    while (ui_storage_pause_req)
+      rt_sem_take(&s_wake, rt_tick_from_millisecond(1000));
     s_job.parked = 0;
   }
 }
@@ -172,6 +176,12 @@ int start(int type, const char *src, const char *dst)
   s_job.state = 1;
   rt_snprintf(s_job.status, sizeof(s_job.status), "正在%s…",
               type == 2 ? "删除" : (type == 1 ? "移动" : "复制"));
+  if (!s_wake_ready)
+  {
+    rt_sem_init(&s_wake, "fswake", 0, RT_IPC_FLAG_FIFO);
+    ui_worker_wake_register(&s_wake);
+    s_wake_ready = 1;
+  }
   s_alive = 1;
   rt_thread_t t = rt_thread_create("fsjob", worker, RT_NULL, 16384, 25, 20);
   if (!t)

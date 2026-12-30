@@ -215,6 +215,31 @@ void epd_display_request_partial(void)
     force_partial_next = 1;
 }
 
+/* 小控件局部刷新（脏区最小实现）：只驱动 UI x 区间 [x0,x1) 对应的栅极行，
+ * 区间外整行送零（不驱动）。面板栅极行 = UI 的 x 列（帧缓冲行 =
+ * LCD_VER_RES_MAX-1-x，INVERTED_PORTRAIT 旋转），所以脏矩形在驱动层
+ * 落成一条竖条带；y 方向是源极数据，没有逐像素零驱动的表项保证，
+ * 不裁剪。调用方必须保证本帧变化全部落在 x 区间内：区间外的像素
+ * 本帧不驱动，但混合帧缓冲的旧状态照常更新，漏报的变化会被记成
+ * “已显示”而丢失，直到下一次整页刷新。只与 GL16 clean 组合生效，
+ * 与全刷/白场/水波纹/快翻/全行同时请求时自动作废（整页意图优先）。 */
+static int force_region_next;
+static int force_region_x0;
+static int force_region_x1;
+void epd_display_request_region(int x0, int x1)
+{
+    if (x1 <= x0) { force_region_next = 0; return; }
+    if (x0 < 0) x0 = 0;
+    if (x1 > LCD_VER_RES_MAX) x1 = LCD_VER_RES_MAX;
+    force_region_x0 = x0;
+    force_region_x1 = x1;
+    force_region_next = 1;
+}
+void epd_display_clear_region(void)
+{
+    force_region_next = 0;
+}
+
 /* 阅读翻页整页全行刷新：不跳过“干净行”，让页边/空白行与正文行受同一波形，
  * 消除长期局部刷新在文本左右边界累积的竖向侧痕。 */
 static int force_all_rows_next;
@@ -270,7 +295,8 @@ static int g_last_scan_clean;
 int epd_display_same_clean_frame(const uint8_t *a, const uint8_t *b, uint32_t bytes)
 {
     if (force_full_next || force_partial_next || force_gl16_next || force_gl16_clean_next ||
-        force_reinforce_next || force_fast_bw_next || force_wipe_next || force_white_full_next)
+        force_reinforce_next || force_fast_bw_next || force_wipe_next || force_white_full_next ||
+        force_region_next)
         return 0;   /* 明确要求的刷新（清残影、补灰阶等）照常执行 */
     if (g_epd_scan_active || !g_last_scan_clean) return 0;
     return memcmp(a, b, bytes) == 0;
@@ -1082,6 +1108,15 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
     force_wipe_next = 0;
     force_fast_bw_next = 0;
     force_white_full_next = 0;
+    /* 局部刷新只与 GL16 clean 组合：其余意图（全刷/白场/水波纹/快翻/
+     * 全行/重落位）都是整页语义，出现时脏区作废、整页照常驱动。 */
+    int want_region = force_region_next && want_gl16_clean && !want_full &&
+                      !want_white_full && !want_reinforce && !want_wipe &&
+                      !want_fast_bw && !force_all_rows_next &&
+                      !force_gray_reland_next && !force_black_reland_next;
+    const int region_line0 = LCD_VER_RES_MAX - force_region_x1;
+    const int region_line1 = LCD_VER_RES_MAX - force_region_x0; /* [line0,line1) */
+    force_region_next = 0;
     const int want_gray_reland = force_gray_reland_next;
     force_gray_reland_next = 0;
     const int want_black_reland = force_black_reland_next;
@@ -1288,7 +1323,26 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
          * 驱动模型里“没变化”的行会被当成干净行跳过，可面板上早先留下的残影
          * （顶部一条、中间透出来的灰字）就在这些行里，不驱动就永远清不掉。
          * 顺带把界面请求的“整页全行刷新”接上：以前这个开关设了没人读。 */
-        if (mode == EPD_DRAW_MODE_FULL || clean_now || want_wipe || want_gl16_clean ||
+        if (want_region)
+        {
+            /* 脏区内整行参与清洁差分（白底/黑字维护照常），区外不驱动；
+             * 过渡集合也只按区内重算，波形帧数不被区外旧过渡撑长。 */
+            memset(s_row_dirty, 0, sizeof(s_row_dirty));
+            for (int line = region_line0; line < region_line1; line++)
+                s_row_dirty[line] = 1;
+            wave_trans_reset();
+            for (int line = region_line0; line < region_line1; line++)
+            {
+                const uint32_t *rowp =
+                    (const uint32_t *)(mixed_framebuffer + (size_t)line * LCD_HOR_RES_MAX);
+                for (uint32_t x = 0; x < LCD_HOR_RES_MAX / 4; x++)
+                    wave_trans_add_group(rowp[x]);
+            }
+            rt_kprintf("[epd] region x=%d..%d lines=%d/%d\n",
+                       LCD_VER_RES_MAX - region_line1, LCD_VER_RES_MAX - region_line0,
+                       region_line1 - region_line0, (int)LCD_VER_RES_MAX);
+        }
+        else if (mode == EPD_DRAW_MODE_FULL || clean_now || want_wipe || want_gl16_clean ||
             force_all_rows_next)
             memset(s_row_dirty, 1, sizeof(s_row_dirty));
         force_all_rows_next = 0;
@@ -1347,7 +1401,9 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
          * 清洁表的阅读翻页（|dir|=2）始终按竖条带错相揭示：整屏不再同时闪，而是像
          * 水波纹一样沿翻页方向从一侧推到另一侧。全刷 GC16（clean_now）保持单带。 */
         int wipe_ripple = want_wipe && (g_ripple_wipe || want_wipe == 2 || want_wipe == -2);
-        int use_stagger = (((g_turn_bands > 1 && g_turn_stagger > 0) || wipe_ripple) && !clean_now);
+        /* 局部刷新不做条带错相：错相只会把一条竖带拖成多相位、更慢。 */
+        int use_stagger = (((g_turn_bands > 1 && g_turn_stagger > 0) || wipe_ripple) &&
+                           !clean_now && !want_region);
         int bands = wipe_ripple ? g_ripple_bands : (use_stagger ? g_turn_bands : 1);
         int stagger = wipe_ripple ? g_ripple_stagger : (use_stagger ? g_turn_stagger : 0);
         int stagger_reverse = (want_wipe < 0) ? 1 : 0;
@@ -1409,9 +1465,15 @@ L1_RET_CODE_SECT(epd_codes, static void LCD_WriteMultiplePixels(LCDC_HandleTypeD
             uint16_t *next_line_epic_out = NULL;
             for (line = 0; line < DISPLAY_ROWS; line++)
             {
-                const int blank = (can_skip && !s_row_dirty[line]);
+                /* 脏区外整行送零：即使清洁表的对角维护脉冲非零（can_skip=0）
+                 * 也不驱动，这是局部刷新真正省驱动量的地方。 */
+                const int outside = want_region &&
+                    ((int)line < region_line0 || (int)line >= region_line1);
+                const int next_outside = want_region && line + 1 < DISPLAY_ROWS &&
+                    ((int)line + 1 < region_line0 || (int)line + 1 >= region_line1);
+                const int blank = outside || (can_skip && !s_row_dirty[line]);
                 const int next_blank = line + 1 < DISPLAY_ROWS &&
-                    (can_skip && !s_row_dirty[line + 1]);
+                    (next_outside || (can_skip && !s_row_dirty[line + 1]));
                 uint32_t line_type = (line == 0) ? 0 : (line == DISPLAY_ROWS - 1) ? 2 : 1;
                 cur_line_epic_out = next_line_epic_out;
                 next_line_epic_out = NULL;

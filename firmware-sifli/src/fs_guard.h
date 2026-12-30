@@ -18,6 +18,13 @@ bool fs_guard_room(size_t need, size_t reserve);
  * 写哪个卷就必须量哪个卷，否则守卫形同虚设。 */
 bool fs_guard_room_at(const char *mount, size_t need, size_t reserve);
 
+/* 原子写小文件（配置用）：先把完整内容写到 path.tmp 并确认写满、关闭成功，
+ * 再把旧文件改名为 path.bak、把 tmp 改名为 path，最后删 bak。
+ * 任一步失败都保留/恢复旧文件，不会出现“旧配置已被截断、新配置只写一半”。
+ * 断电恰好落在两次改名之间时 path 可能缺失、bak 还在，配置加载方应回退读 bak。
+ * 调用方仍要先用 fs_guard_room 确认空间（tmp 与旧文件会短暂并存）。 */
+bool fs_atomic_write(const char *path, const void *buf, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

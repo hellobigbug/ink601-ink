@@ -13,11 +13,17 @@ static const int kFullRefreshOptions[] = {5, 10, 40, 0, -1};
 static const int kFullRefreshOptionsCount = sizeof(kFullRefreshOptions) / sizeof(kFullRefreshOptions[0]);
 static const int kLegacyDefaultOption = 40;   // 旧固件默认值：只用来识别“没被用户改过的旧配置”
 static int full_refresh_idx = 4; // 默认极速黑白：纯黑白页 10 帧翻页（官方 GL16 文本翻页 27 帧），每 10 页一次隐形全刷
+static bool full_refresh_known = false; // /refresh.cfg 存在或本机已选过档位
 
 // 获取当前全刷周期值
 int screen_get_full_refresh_period()
 {
   return kFullRefreshOptions[full_refresh_idx];
+}
+
+bool screen_full_refresh_period_known()
+{
+  return full_refresh_known;
 }
 
 // 切换全刷周期（循环）
@@ -31,16 +37,18 @@ void screen_cycle_full_refresh_period(bool refresh)
   {
     full_refresh_idx = (full_refresh_idx - 1 + kFullRefreshOptionsCount) % kFullRefreshOptionsCount;
   }
+  full_refresh_known = true;
   screen_save_full_refresh_period();
 }
 
-/* 直接设定全刷周期（新 UI 分段控件用） */
+/* 直接设定全刷周期（刷新预设派生用） */
 void screen_set_full_refresh_period(int value)
 {
   for (int i = 0; i < kFullRefreshOptionsCount; i++)
   {
     if (kFullRefreshOptions[i] == value) { full_refresh_idx = i; break; }
   }
+  full_refresh_known = true;
   screen_save_full_refresh_period();
 }
 
@@ -58,7 +66,8 @@ void screen_load_full_refresh_period(void)
 {
   int legacy = 0;
   int v = app_load_refresh_period_ex(0x7fffffff, &legacy);
-  if (v == 0x7fffffff) return;   /* 没有配置文件：保持新默认（极速黑白） */
+  if (v == 0x7fffffff) return;   /* 没有配置文件：没选过，刷新预设迁移按未选处理 */
+  full_refresh_known = true;
   if (legacy && v == kLegacyDefaultOption)
   {
     /* 旧固件写下的默认值（用户没动过刷新模式）→ 一次性迁移到新默认。

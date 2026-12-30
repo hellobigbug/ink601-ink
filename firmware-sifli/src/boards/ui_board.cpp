@@ -20,6 +20,8 @@ extern "C"
   void epd_display_request_reinforce(void);
   void epd_display_request_white_full(void);
 void epd_display_request_all_rows(void);
+  void epd_display_request_region(int x0, int x1);
+  void epd_display_clear_region(void);
 void epd_display_request_gray_reland(void);
 void epd_display_request_reland_black(void);
   void epd_display_power_down(void);
@@ -79,6 +81,8 @@ extern "C"
   bool ui_board_epd_fast_mode_active(void) { return epd_display_fast_mode_active() != 0; }
   void ui_board_epd_request_reinforce(void) { epd_display_request_reinforce(); }
 void ui_board_epd_request_all_rows(void) { epd_display_request_all_rows(); }
+  void ui_board_epd_request_region(int x0, int x1) { epd_display_request_region(x0, x1); }
+  void ui_board_epd_clear_region(void) { epd_display_clear_region(); }
 void ui_board_epd_request_gray_reland(void) { epd_display_request_gray_reland(); }
 void ui_board_epd_request_reland_black(void) { epd_display_request_reland_black(); }
   void ui_board_epd_power_down(void)      { epd_display_power_down(); }

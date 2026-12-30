@@ -16,6 +16,8 @@ void screen_cycle_full_refresh_period(bool refresh);
 void screen_set_full_refresh_period(int value);
 // 获取当前全刷周期值
 int screen_get_full_refresh_period();
+// /refresh.cfg 是否存在（用户选过刷新模式）：刷新预设迁移区分“没选过”与“选了极速”
+bool screen_full_refresh_period_known();
 // 刷新模式的持久化（/refresh.cfg）
 void screen_save_full_refresh_period(void);
 void screen_load_full_refresh_period(void);

@@ -47,12 +47,11 @@ rt_err_t SF32_TouchControls::tp_rx_indicate(rt_device_t dev, rt_size_t size)
         static bool s_pressed = false;
         static rt_tick_t s_last_send = 0;
         static int s_last_x = 0, s_last_y = 0;
-        /* 刷屏期间 GT967 会被 EPD 驱动噪声误报；不入队，避免一次翻页变两次。 */
-        if (epd_display_scan_busy())
-        {
-            s_pressed = false;
-            return RT_EOK;
-        }
+        /* 刷屏期间 GT967 会被 EPD 驱动噪声误报：以前整批丢弃，连点翻页
+         * 必须等刷完再点。现在照常入队但打 UI_TP_SCAN_BUSY 标记，主循环
+         * 只把通过完整手势校验的翻页意图预排队，噪声/菜单触摸仍丢弃。
+         * 去重合并照常生效，噪声突发不会冲垮队列。 */
+        const bool scan_busy = epd_display_scan_busy() != 0;
         /* 睡眠态只认电源键：触摸既不入队也不唤醒主循环。
          * 同时清掉按压状态，唤醒后第一下触摸仍按 DOWN 处理。 */
         if (ui_touch_sleeping)
@@ -89,6 +88,7 @@ rt_err_t SF32_TouchControls::tp_rx_indicate(rt_device_t dev, rt_size_t size)
 
         if (send)
         {
+            if (scan_busy) evt.evt |= UI_TP_SCAN_BUSY;
             evt.x = x;
             evt.y = y;
             evt.ms = (uint32_t)rt_tick_get_millisecond();
