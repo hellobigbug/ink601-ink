@@ -17,8 +17,14 @@ public:
   void draw(UiApp &app, Renderer *renderer) override;
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
   UiEventResult onInput(UiApp &app, const UiInput &input) override;
+  /* 亮度 / 色温滑条：按下即跳到对应值，拖动实时调整，松手才落盘。 */
+  void onDragStart(UiApp &app, int id, int x, int y) override;
+  void onDragMove(UiApp &app, int id, int x, int y) override;
+  void onDragEnd(UiApp &app, int id, int x, int y) override;
+  bool redrawOnDrag() const override { return true; }
 
 private:
+  void setLightFromX(int id, int x, bool commit);
   int m_reader_font_size = 0;
   bool m_show_refresh_modes = false;
 };

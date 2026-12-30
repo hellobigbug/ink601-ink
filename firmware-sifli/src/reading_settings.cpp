@@ -640,6 +640,51 @@ void reading_settings_set_font(int idx)
 }
 int reading_settings_get_font_count(void) { return font_manager_get_count(); }
 int reading_settings_get_font_index(void) { return g_font_type_idx; }
+
+/* ---- 排版预设：一键套用常用组合（参照 Kindle Themes / 掌阅排版预设） ----
+ * 每项：字号(px), 行距(x10), 段距(%), 段首缩进(字), 左右边距(px), 上下边距(px) */
+namespace {
+struct LayoutPreset { int size; int spacing; int para; int indent; int margin_lr; int margin_tb; };
+const LayoutPreset kLayoutPresets[4] = {
+    {28, 16, 30, 2, 28, 24},   /* 标准：系统默认（行距 1.6、段距 30%、首行缩进 2 字） */
+    {24, 12, 20, 0, 16, 12},   /* 紧凑：小一号字、行距 1.2、无缩进、窄边距，信息量大 */
+    {40, 18, 50, 2, 36, 32},   /* 大字：40 号字、行距 1.8、大段距，方便年长或弱视读者 */
+    {32, 14, 20, 2, 24, 20},   /* 网文：32 号、行距 1.4、段距小，长段落阅读不累 */
+};
+
+bool preset_equals(const LayoutPreset &p)
+{
+    return FONT_SIZES[g_font_size_idx] == p.size &&
+           LINE_SPACINGS[g_line_spacing_idx] == p.spacing &&
+           PARAS[g_para_idx] == p.para &&
+           INDENTS[g_indent_idx] == p.indent &&
+           g_margin_left == p.margin_lr && g_margin_right == p.margin_lr &&
+           g_margin_top == p.margin_tb && g_margin_bottom == p.margin_tb;
+}
+}  // namespace
+
+bool reading_settings_apply_preset(int preset)
+{
+    if (preset < 0 || preset >= 4) return false;
+    const LayoutPreset &p = kLayoutPresets[preset];
+    g_font_size_idx = find_index(FONT_SIZES, FONT_SIZES_COUNT, p.size, g_font_size_idx);
+    g_line_spacing_idx = find_index(LINE_SPACINGS, LINE_SPACINGS_COUNT, p.spacing, g_line_spacing_idx);
+    g_para_idx = find_index(PARAS, PARAS_COUNT, p.para, g_para_idx);
+    g_indent_idx = find_index(INDENTS, INDENTS_COUNT, p.indent, g_indent_idx);
+    g_margin_left = p.margin_lr;
+    g_margin_right = p.margin_lr;
+    g_margin_top = p.margin_tb;
+    g_margin_bottom = p.margin_tb;
+    g_settings_changed = true;
+    return true;
+}
+
+int reading_settings_match_preset(void)
+{
+    for (int i = 0; i < 4; ++i)
+        if (preset_equals(kLayoutPresets[i])) return i;
+    return -1;
+}
 void reading_settings_snapshot(int out[21])
 {
   out[0]=g_font_type_idx; out[1]=g_font_size_idx; out[2]=g_bold_idx;

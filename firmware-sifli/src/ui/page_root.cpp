@@ -1446,6 +1446,23 @@ public:
     m_page = 0;
   }
 
+  /* 书架筛选：0 全部 / 1 在读 / 2 未读（参照 Kindle 书架筛选） */
+  bool filterPass(int k) const
+  {
+    if (m_filter == 0) return true;
+    if (k < 0 || k >= bookCount()) return false;
+    const bool started = book_started(epub_list_state.epub_list[k]);
+    return m_filter == 1 ? started : !started;
+  }
+  int filterCount() const
+  {
+    int n = 0;
+    for (int k = 0; k < bookCount(); k++) if (filterPass(k)) ++n;
+    return n;
+  }
+  /* 只在「全部」筛选且首页时显示正在阅读卡 */
+  bool cardShown() const { return m_filter == 0 && hasLast(); }
+
   /* 实验版书架（design/global-ui-v2）：
    * 首页 = 正在阅读卡（x 32..726，y 142..370）+ 4×2 书封（8 本，跳过在读书）；
    * 第 2 页起 = 4×3 书封（12 本）。翻页由底栏右侧胶囊控制。 */
@@ -1456,33 +1473,47 @@ public:
     return last >= 0 && last < bookCount() && book_started(epub_list_state.epub_list[last]);
   }
   /* 实验版统一网格：首页 8 本（4×2）+ 卡片，后续页 12 本（4×3），不再受旧的 shelf_list 列表开关影响 */
-  int firstPer() const { return 8; }
+  int firstPer() const { return cardShown() ? 8 : PAGE_MAX; }
+  /* 首页每页显示数（筛选模式下没有在读卡，首页也是 4×3） */
+  int pageFirstCount() const { return (m_page == 0) ? firstPer() : pageStep(); }
   int pageStep() const { return PAGE_MAX; }
   /* 书封网格的顺序：跳过「正在阅读」那本（它已占首页卡片），否则第 2 页会重复显示它。
    * gridIndex(shown) 返回第 shown 个网格书在 epub_list 里的下标（-1 = 没有）。 */
   int gridIndex(int shown) const
   {
     if (shown < 0) return -1;
-    const int skip = hasLast() ? g_last_read_index : -1;
+    const int skip = cardShown() ? g_last_read_index : -1;
     const int count = bookCount();
     int n = 0;
     for (int k = 0; k < count; k++)
     {
-      if (k == skip) continue;
+      if (!filterPass(k) || k == skip) continue;
       if (n == shown) return k;
       n++;
     }
     return -1;
   }
-  int gridCount() const { return bookCount() - (hasLast() ? 1 : 0); }
+  int gridCount() const
+  {
+    const int skip = cardShown() ? g_last_read_index : -1;
+    int n = 0;
+    for (int k = 0; k < bookCount(); k++)
+      if (filterPass(k) && k != skip) ++n;
+    return n;
+  }
   int pageCount() const
   {
     const int total = gridCount();
-    const int first = firstPer(), step = pageStep();
+    const int first = cardShown() ? firstPer() : PAGE_MAX;
+    const int step = pageStep();
     if (total <= first) return 1;
     return 1 + (total - first + step - 1) / step;
   }
-  int pageStartShown(int p) const { return (p == 0) ? 0 : firstPer() + (p - 1) * pageStep(); }
+  int pageStartShown(int p) const
+  {
+    const int first = cardShown() ? firstPer() : PAGE_MAX;
+    return (p == 0) ? 0 : first + (p - 1) * pageStep();
+  }
   bool canPrev() const { return m_page > 0; }
   bool canNext() const { return m_page + 1 < pageCount(); }
   bool turnPage(UiApp &app, int dir)
@@ -1492,11 +1523,11 @@ public:
     return false;
   }
   /* 4×152 + 3×28.67≈4×152+3×28 = 692（按 28.67 均分）：封面缩小到 152×210，行距 236，首页不再挤。 */
-  static const int GRID_W = 152, GRID_GAP = 28;   /* 4×152 + 3×28 = 692，右缘 724（留 2 余量） */
-  static int gridX(int c) { return 32 + c * (GRID_W + GRID_GAP); }
-  /* 第 1 页（m_page==0）顶部有「正在阅读」卡（y 142..370），书封从 410 起；第 2 页起从 142 起。
-   * 行距 268（封面 228 + 书名 30 + 间距 10）。 */
-  static int gridY(int r, bool first_page) { return (first_page ? 352 : 142) + r * 236; }
+  static const int GRID_W = 152;   /* 4×152 均匀铺满 32..726（列间约 28.7，右侧与标题/底栏对齐） */
+  static int gridX(int c) { return 32 + (c * (694 - GRID_W)) / 3; }
+  /* 第 1 页（m_page==0）顶部有「正在阅读」卡（y 150..346）+ 筛选胶囊（y 98..142），书封从 358 起；
+   * 第 2 页起书封从 142 起；行距 236（封面 210 + 书名 26）。 */
+  static int gridY(int r, bool first_page) { return (first_page ? 358 : 142) + r * 236; }
 
   void draw(UiApp &app, Renderer *renderer)
   {
@@ -1521,14 +1552,36 @@ public:
     /* 点"共 N 本"进书库管理（原"管理"入口） */
     g_ui_controls.add(560, 48, 170, 48, ID_LIB_MANAGE, UI_CTL_TAP);
 
+    /* 筛选胶囊：全部 / 在读 / 未读（Kindle 式书架筛选） */
+    {
+      int n_read = 0;
+      for (int k = 0; k < count; k++) if (book_started(epub_list_state.epub_list[k])) ++n_read;
+      char c0[32], c1[32], c2[32];
+      rt_snprintf(c0, sizeof(c0), "全部 %d", count);
+      rt_snprintf(c1, sizeof(c1), "在读 %d", n_read);
+      rt_snprintf(c2, sizeof(c2), "未读 %d", count - n_read);
+      const char *cl[3] = {c0, c1, c2};
+      const int chip_w = (694 - 2 * 12) / 3, chip_h = 44, chip_y = 98;
+      for (int i = 0; i < 3; ++i)
+      {
+        const int cx0 = 32 + i * (chip_w + 12);
+        const bool on = (m_filter == i);
+        Kk::fill(r, cx0, chip_y, chip_w, chip_h, chip_h / 2, on ? Kk::INK : Kk::PAPER);
+        if (!on) ui_round_stroke_ring(r, cx0, chip_y, chip_w, chip_h, chip_h / 2, 2, Kk::INK);
+        if (on) Kk::text_mid_crisp_c(r, cx0 + chip_w / 2, chip_y + chip_h / 2, cl[i], 20, true, Kk::PAPER);
+        else Kk::text_mid_c(r, cx0 + chip_w / 2, chip_y + chip_h / 2, cl[i], 20, true, Kk::INK);
+        g_ui_controls.add(cx0, chip_y, chip_w, chip_h, ID_LIB_FILTER + i, UI_CTL_TAP);
+      }
+    }
+
     int last = g_last_read_index;
     /* 只有真正翻过页的书才显示为"正在阅读"，否则卡片先空着（提示选书） */
-    const bool has_card = (m_page == 0) && last >= 0 && last < count &&
+    const bool has_card = (m_page == 0) && cardShown() && last >= 0 && last < count &&
                           book_started(epub_list_state.epub_list[last]);
 
-    if (m_page == 0)
+    if (m_page == 0 && cardShown())
     {
-      const int cardX = 32, cardY = 142, cardW = 694, cardH = 196, boxR = 14;
+      const int cardX = 32, cardY = 150, cardW = 694, cardH = 196, boxR = 30;
       if (has_card)
       {
         const EpubListItem &it = epub_list_state.epub_list[last];
@@ -1577,7 +1630,7 @@ public:
     }
 
     /* 书封网格：首页 firstPer 本、后续页 pageStep 本，均跳过「正在阅读」那本（卡片已展示） */
-    const int per = (m_page == 0) ? firstPer() : pageStep();
+    const int per = pageFirstCount();
     const int first_shown = pageStartShown(m_page);
     for (int i = 0; i < per; i++)
     {
@@ -1585,12 +1638,12 @@ public:
       if (k < 0) break;
       const EpubListItem &it = epub_list_state.epub_list[k];
       const int c = i % 4, row = i / 4;
-      const int x = gridX(c), y = gridY(row, m_page == 0);
+      const int x = gridX(c), y = gridY(row, m_page == 0 && cardShown());
       const int cw = GRID_W, ch = 210;
       draw_cover_new(r, k, it, x, y, cw, ch);
       ui_round_stroke_ring(r, x, y, cw, ch, 8, 2, Kk::INK);
       draw_title_fit_c(r, x + cw / 2, y + ch + 4, cw, book_title(it), 17, true, Kk::INK);
-      g_ui_controls.add(x - 4, y - 4, cw + 8, ch + 8, ID_LIB_ROW_BASE + i,
+      g_ui_controls.add(x - 4, y - 4, cw + 8, ch + 20, ID_LIB_ROW_BASE + i,
                         UI_CTL_TAP | UI_CTL_LONG);
     }
     for (int k = 0; k < count; k++) ui_cover_prefetch(k);
@@ -1601,6 +1654,17 @@ public:
   {
     (void)x; (void)y;
     const int count = bookCount();
+    if (id >= ID_LIB_FILTER && id < ID_LIB_FILTER + 3)
+    {
+      const int f = id - ID_LIB_FILTER;
+      if (f != m_filter)
+      {
+        m_filter = f;
+        m_page = 0;
+        app.markDirty();
+      }
+      return UiEventResult::HANDLED;
+    }
     if (id == ID_LIB_MANAGE)
     {
       app.push(new ShelfManagePage());
@@ -1625,7 +1689,7 @@ public:
     if (id >= ID_LIB_ROW_BASE && id < ID_LIB_ROW_BASE + PAGE_MAX)
     {
       const int row = id - ID_LIB_ROW_BASE;
-      const int per = (m_page == 0) ? firstPer() : pageStep();
+      const int per = pageFirstCount();
       if (row < 0 || row >= per) return UiEventResult::HANDLED;
       const int index = gridIndex(pageStartShown(m_page) + row);
       if (index < 0) return UiEventResult::HANDLED;
@@ -1669,6 +1733,7 @@ private:
   }
 
   int m_page = 0;
+  int m_filter = 0;   /* 0 全部 / 1 在读 / 2 未读 */
   bool m_loaded = false;
 };
 
@@ -3398,7 +3463,11 @@ void RootPage::switchTab(UiApp &app, int tab)
     if (changed) m_files->enter(app);
     else m_files->goHome();
   }
-  app.requestPageSwitch(tab >= prev_tab ? 1 : -1);   /* 切到右侧标签向后翻，左侧向前翻 */
+  /* 同一标签再点（例如书架回到第 1 页）：内容变了一点点，不要当成整页切换做水波纹。 */
+  if (changed)
+    app.requestPageSwitch(tab >= prev_tab ? 1 : -1);   /* 切到右侧标签向后翻，左侧向前翻 */
+  else
+    app.requestSmallClean();
   app.markDirty();
 }
 

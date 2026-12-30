@@ -36,6 +36,9 @@ public:
   void leave(UiApp &app) override;
   void resume(UiApp &app) override;
   void draw(UiApp &app, Renderer *renderer) override;
+  /* 切换前请求一次清洁灰阶差分，让阅读设置面板挂新内容时把旧内容盖干净（不整屏白闪）。 */
+  void requestCleanRefresh() { ui_refresh_request(UI_REFRESH_GL16_CLEAN); }
+
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
   UiEventResult onInput(UiApp &app, const UiInput &input) override;
   UiEventResult onKey(UiApp &app, UIAction key) override;
@@ -108,6 +111,8 @@ private:
   bool m_full_after_layout = false;
   /* 打开书籍：正文首帧必须做一次全刷（白场全刷），并抑制打开时水波纹错相揭示。 */
   bool m_full_after_open = false;
+  /* 当前章重排进行中：本帧不画旧正文，也不把旧正文刷上屏（避免半页/旧页先闪）。 */
+  bool m_layout_pending_frame = false;
 };
 
 // 供主循环判断 SD 卡是否可休眠 / 休眠前落盘

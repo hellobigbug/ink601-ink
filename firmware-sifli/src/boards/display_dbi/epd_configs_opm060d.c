@@ -773,7 +773,8 @@ uint32_t epd_wave_table_get_frames(int temperature, EpdDrawMode mode)
     return n;
 }
 
-void epd_wave_table_fill_lut(uint32_t *p_epic_lut, uint32_t frame_num)
+/* 每次切换条带（水波纹每步、每帧）都要调用：放内部 RAM（L1）执行，避免 Flash XIP 取指。 */
+L1_RET_CODE_SECT(epd_codes, void epd_wave_table_fill_lut(uint32_t *p_epic_lut, uint32_t frame_num))
 {
     const uint8_t *p_frame_wave = p_current_wave_from + (frame_num * 256);
     for (uint16_t i = 0; i < 256; i++)

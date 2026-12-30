@@ -106,6 +106,9 @@ void ui_refresh_request(int what)
     s_gray_pending = false;
     s_gl16_once = false;
     s_gl16_clean_once = true;
+    /* 整栏/面板级内容替换（页面切换、浮层分页、大变化）：连续计数清零，
+     * 只有真正的小控件点击（fast_page 分支）才累计到 16 次触发白场全刷。 */
+    s_fast_count = 0;
     break;
   case UI_REFRESH_REINFORCE:
     s_fast_bw_once = false;
@@ -161,14 +164,22 @@ void ui_refresh_page_switch(int direction, int ripple_on)
     s_gl16_once = false;
     s_reinforce_once = false;
     s_switch_polish = false;
-    s_switch_count = 0;
     /* 幅度按 ±2 传：让页面切换也走「清洁灰阶差分 + 白底/黑字维护」表（与阅读翻页一致）；
      * 之前传 ±1 走的是官方普通差分表（对角项 0、不重落白底），页面一切换就叠一层残影。 */
     s_wipe_dir = (direction < 0) ? -2 : 2;
+    /* 连续切换保护不能在这里清零：以前每次水波纹都清 s_switch_count，
+     * 默认开启水波纹时“连续切 8 次后白场全刷清残影”永远不会触发。 */
+    if (++s_switch_count >= s_switch_clean_max)
+    {
+      s_switch_count = 0;
+      s_wipe_dir = 0;
+      s_white_full_once = true;   /* 连续切换太多次：从白场重新落位，避免残影累积 */
+    }
     return;
   }
-  /* 整页切换固定走一次 GL16 灰阶差分，不黑闪。 */
-  s_gl16_once = true;
+  /* 整页切换走一次清洁灰阶差分（带白底 / 黑字对角维护），不黑闪；
+   * 水波纹关掉时也用它，不再落到不带白底维护的普通差分表。 */
+  s_gl16_clean_once = true;
   /* One GL16 frame already resolves the page transition. A delayed second pass
    * made thin UI and reader glyph edges appear gray on this panel. */
   s_switch_polish = false;
@@ -305,11 +316,12 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
   {
     if (d.gray_exact)
     {
-      /* 含插图 / 照片的页面必须走灰阶差分：极速黑白会把整幅图量化成两级，
-       * 之后 GL16 按驱动记住的灰阶旧状态做差分、驱动量为零，模糊补不回来。 */
+      /* 含插图 / 照片的页面不能走极速黑白（会把整幅图量化成两级，之后 GL16 按驱动记住的
+       * 灰阶旧状态做差分、驱动量为零，模糊补不回来）。改走清洁灰阶差分：它同样是官方
+       * 灰阶差分表，不量化灰阶，但额外做白底 / 黑字对角维护，小控件重绘不再攒残影。 */
       s_gray_pending = false;
-      ui_board_epd_request_gl16();
-      wave = "gl16";
+      ui_board_epd_request_gl16_clean();
+      wave = "gl16_clean";
     }
     else if (ui_board_epd_fast_mode_active())
     {
@@ -329,22 +341,20 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
   }
   else if (d.fast_page)
   {
-    /* 快速页（纯黑白 UI 页，无灰阶内容）：每次点击都把白底/黑字号灯重新维护，
+    /* 快速页（纯黑白 UI 页，无灰阶内容）：每次点击都把白底/黑字重新维护，
      * 与 gl16_clean 同表；此前走 request_partial()（white_boost 表）只给"变白的像素"推白，
      * 没变化的白底不驱动，点来点去残影越积越重。
-     * 极速黑白模式仍保留 12 帧快表（那是用户主动选的极速档）。 */
+     * 极速黑白档（g_fast_mode）只影响阅读页翻页的快翻表：界面文字带抗锯齿灰阶时
+     * partial 分支根本选不到 bw10 快表，只会落到不带白底维护的官方差分表，所以
+     * UI 控件点击不论档位一律走清洁灰阶差分。 */
     if (++s_fast_count >= 16)
     {
+      /* 连续小改 16 次：做一次无黑闪的白场全刷彻底清一遍（reinforce 在驱动里其实是
+       * 会黑闪的 GC16，用户明确不要；白场全刷同样是全刷，但只泛白不黑闪）。 */
       s_fast_count = 0;
       s_gray_pending = false;
-      ui_board_epd_request_reinforce();
-      wave = "reinforce";
-    }
-    else if (ui_board_epd_fast_mode_active())
-    {
-      ui_board_epd_request_partial();
-      s_gray_pending = false;
-      wave = "partial";
+      ui_board_epd_request_white_full();
+      wave = "white_full";
     }
     else
     {
@@ -467,7 +477,8 @@ int ui_refresh_idle(Renderer *r, int dirty, int top_is_reader)
   if (dirty || s_fast_count < 6) return UI_IDLE_NONE;
   if (since < rt_tick_from_millisecond(6000)) return UI_IDLE_NONE;
   if (top_is_reader) return UI_IDLE_NONE;
-  s_reinforce_once = true;
+  /* 停手 6 秒且期间点过 6 下：白场全刷清一次（不黑闪）。 */
+  s_white_full_once = true;
   return UI_IDLE_REDRAW;
 }
 

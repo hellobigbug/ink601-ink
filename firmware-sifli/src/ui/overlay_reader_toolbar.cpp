@@ -81,6 +81,8 @@ enum
   ID_SIZE_CANCEL = 3078,
   ID_SIZE_OK = 3079,
 
+  ID_PRESET_BASE = 3080,       // 3080..3083 排版预设：标准 / 紧凑 / 大字 / 网文
+
   /* 书签面板 */
   ID_BM_BG = 3200,
   ID_BM_PANEL = 3201,
@@ -286,24 +288,24 @@ void new_row_divider(Renderer *r, int y)
   r->fill_rect(PANEL_X0, y - 1, PANEL_X1 - PANEL_X0, 2, Kk::INK);
 }
 
-/* 圆形加减步进器：＋ 在左、− 在右；减号圆右沿贴 PANEL_X1（702，与开关右缘对齐），
- * 两圆关于中间的数值对称（直径 44，圆心到数值中心各 110）。 */
+/* 圆形加减步进器：与快捷面板 / 设置行一致，− 在左、＋ 在右；加号圆右缘贴 PANEL_X1（702，
+ * 与开关右缘对齐），两圆关于中间的数值对称（直径 44，圆心到数值中心各 110）。 */
 void new_stepper(Renderer *r, int cy, const char *value, int minus_id, int plus_id)
 {
   const int d = 44, half = 110;
-  const int mx = PANEL_X1 - d / 2;   /* 减号圆（右）中心 680，右缘 702 */
-  const int px = mx - 2 * half;      /* 加号圆（左）中心 460 */
-  const int cx[2] = {px, mx};
+  const int plus_x = PANEL_X1 - d / 2;  /* 加号圆（右）中心 680，右缘 702 */
+  const int minus_x = plus_x - 2 * half; /* 减号圆（左）中心 460 */
+  const int cx[2] = {minus_x, plus_x};
   for (int i = 0; i < 2; ++i)
   {
     r->fill_circle(cx[i], cy, d / 2, Kk::PAPER);
     ui_round_stroke_ring(r, cx[i] - d / 2, cy - d / 2, d, d, d / 2, 2, Kk::INK);
     r->fill_rect(cx[i] - 6, cy - 1, 12, 2, Kk::INK);
-    if (i == 0) r->fill_rect(cx[i] - 1, cy - 6, 2, 12, Kk::INK);
+    if (i == 1) r->fill_rect(cx[i] - 1, cy - 6, 2, 12, Kk::INK);
   }
-  Kk::text_mid_c(r, (mx + px) / 2, cy, value, 21, true, Kk::INK);
-  if (minus_id > 0) g_ui_controls.add(mx - 24, cy - 24, 48, 48, minus_id, UI_CTL_TAP);
-  if (plus_id > 0) g_ui_controls.add(px - 24, cy - 24, 48, 48, plus_id, UI_CTL_TAP);
+  Kk::text_mid_c(r, (plus_x + minus_x) / 2, cy, value, 21, true, Kk::INK);
+  if (minus_id > 0) g_ui_controls.add(minus_x - 24, cy - 24, 48, 48, minus_id, UI_CTL_TAP);
+  if (plus_id > 0) g_ui_controls.add(plus_x - 24, cy - 24, 48, 48, plus_id, UI_CTL_TAP);
 }
 
 /* 胶囊分段（右对齐 702）：高 42，字号 19 */
@@ -603,8 +605,8 @@ void ReaderToolbarPage::drawSettings(Renderer *r)
   r->fill_rect(0, Kk::STATUS_H, Kk::W, Kk::H - Kk::STATUS_H, Kk::PAPER);
   int rows = 2;
   if (tab == 0) rows = 5;
-  else if (tab == 1) rows = 7;
-  else if (tab == 3) rows = 9;
+  else if (tab == 1) rows = 8;
+  else if (tab == 3) rows = 10;
   int bottom = ROW_Y0 + rows * NEW_ROW_H + PANEL_BOTTOM_PAD;
   if (bottom > SHEET_BOTTOM_NEW) bottom = SHEET_BOTTOM_NEW;
   draw_box(r, SHEET_X, SHEET_TOP, SHEET_W, bottom - SHEET_TOP, SHEET_R, false);
@@ -627,9 +629,9 @@ void ReaderToolbarPage::drawSettings(Renderer *r)
     g_ui_controls.add(x - 4, TABROW_Y - 4, 124, TABROW_H + 8, ID_TAB_BASE + i, UI_CTL_TAP);
   }
   {
-    const int bw = 96, bh = 46;
+    const int bw = 104, bh = 46;
     const int bx = PANEL_X1 - bw, by = TABROW_Y;
-    draw_capsule(r, bx, by, bw, bh, "收起", false, 20);
+    draw_capsule(r, bx, by, bw, bh, "收起", false, 22);
     g_ui_controls.add(bx, by, bw, bh, ID_SET_CLOSE, UI_CTL_TAP);
   }
   new_row_divider(r, TABROW_Y + 62);
@@ -707,6 +709,16 @@ void ReaderToolbarPage::drawSettingsTabLayout(Renderer *r, int top)
   int y = ROW_Y0;
   const int RH = NEW_ROW_H;
   const int LX0 = PANEL_X0;
+  /* 0) 排版预设：一键套用常用组合（参照 Kindle Themes / 掌阅排版预设） */
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "排版预设", 23, true, Kk::INK);
+    static const char *kPresets[4] = {"标准", "紧凑", "大字", "网文"};
+    const int sel = reading_settings_match_preset();
+    new_segmented(r, cy, kPresets, 4, sel, 88, ID_PRESET_BASE);
+    y += RH;
+    new_row_divider(r, y);
+  }
   /* 1) 行距 */
   {
     const int cy = y + RH / 2;
@@ -892,6 +904,15 @@ void ReaderToolbarPage::drawSettingsTabTurn(Renderer *r, int top)
     Kk::text_mid(r, LX0, cy, "手势示例图", 23, true, Kk::INK);
     new_link_value(r, cy, "");
     g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_GRID_GUIDE, UI_CTL_TAP);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 10) 阅读统计（本次阅读时长 / 翻页次数 / 全书进度 / 书签数） */
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "阅读统计", 23, true, Kk::INK);
+    new_link_value(r, cy, "");
+    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_MORE_STATS, UI_CTL_TAP);
   }
 }
 
@@ -958,15 +979,19 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
   }
   if (id == UI_TOP_ID_BOOKMARK)
   {
-    /* 实验版：不嵌套弹窗 —— 先收起设置浮层，再推书签面板 */
-    if (m_view == VIEW_SETTINGS) { app.requestPop(1); app.markDirty(); }
-    if (m_page) app.push(new BookmarkPanelPage(m_page));
+    /* 实验版：不嵌套弹窗 —— 先收起设置浮层，再推书签面板。
+     * 注意要同步 pop：requestPop 是延迟出栈，会在 handleInput 末尾把刚 push 的面板又弹掉
+     * （表现为点书签没反应）。先取出成员再出栈，出栈后 this 已释放，不能再碰成员。 */
+    PageReader *pg = m_page;
+    if (m_view == VIEW_SETTINGS) app.pop();
+    if (pg) app.push(new BookmarkPanelPage(pg));
     return UiEventResult::HANDLED;
   }
   if (id == UI_TOP_ID_TOC)
   {
-    if (m_view == VIEW_SETTINGS) { app.requestPop(1); app.markDirty(); }
-    if (m_page) app.push(new TocPage(m_page));
+    PageReader *pg = m_page;
+    if (m_view == VIEW_SETTINGS) app.pop();
+    if (pg) app.push(new TocPage(pg));
     return UiEventResult::HANDLED;
   }
   if (id == ID_PANEL || id == ID_SET_PANEL) return UiEventResult::HANDLED;
@@ -1001,14 +1026,22 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
   {
     const int t = id - ID_TAB_BASE;
     /* 实验版：四个分页始终显示一个，点哪个切哪个（再点当前不收起） */
+    const bool changed = (m_view != VIEW_SETTINGS || m_tab != t);
     m_view = VIEW_SETTINGS;
     m_tab = t;
+    /* 整栏内容换成另一栏：大块内容替换，按页面切换级别走清洁灰阶差分（不累计控件点击）。 */
+    if (changed) app.requestSmallClean();
     app.markDirty();
     return UiEventResult::HANDLED;
   }
   if (id == ID_GRID_GUIDE)
   {
     app.push(new GridGuidePage());
+    return UiEventResult::HANDLED;
+  }
+  if (id == ID_MORE_STATS)
+  {
+    if (m_page) app.push(new ReaderStatsPage(m_page));
     return UiEventResult::HANDLED;
   }
 
@@ -1083,7 +1116,14 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
   }
   else if (m_tab == 1)
   {
-    /* 排版：行距 / 段距 / 缩进 / 边距 / 边距模式 / 原书样式 / 阅读线 */
+    /* 排版：预设 / 行距 / 段距 / 缩进 / 边距 / 边距模式 / 原书样式 / 阅读线 */
+    if (id >= ID_PRESET_BASE && id < ID_PRESET_BASE + 4)
+    {
+      reading_settings_apply_preset(id - ID_PRESET_BASE);
+      reading_settings_save_deferred();
+      app.markDirty();
+      return UiEventResult::HANDLED;
+    }
     if (id == ID_SPACING_MINUS || id == ID_SPACING_PLUS)
     {
       stepSpacing(id == ID_SPACING_PLUS ? 1 : -1);
@@ -1365,7 +1405,7 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
     const int ry = y + i * BM_ROW_H;
     const bool hl = (cur_idx >= 0 && bm == cur_idx);
 
-    if (hl) ui_round_fill(r, 56, ry + 4, 646, 72, 16, Kk::INK);
+    if (hl) ui_round_fill(r, ROW_X0 - 4, ry + 4, ROW_X1 - ROW_X0 + 8, 72, 16, Kk::INK);
 
     char pct[24];
     book_progress_format(pct, (int)sizeof(pct), e.permille);
@@ -1380,7 +1420,7 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
     const int ty = ry + 27;
     const int sy2 = ry + 58;
     if (hl)
-      Kk::text_crisp_fit(r, ROW_X0, ty - 18, max_w, title, 22, true, Kk::PAPER);
+      Kk::text_crisp_fit(r, ROW_X0, ty - 16, max_w, title, 22, true, Kk::PAPER);
     else
       Kk::text_mid_fit(r, ROW_X0, ty, max_w, title, 22, true, Kk::INK);
 
@@ -1407,7 +1447,7 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
       draw_capsule(r, del_x, by, btn_w, btn_h, "删除", false, 22);
     }
 
-    g_ui_controls.add(56, ry, 646, BM_ROW_H, ID_BM_ROW_BASE + i, UI_CTL_TAP);
+    g_ui_controls.add(ROW_X0 - 4, ry, ROW_X1 - ROW_X0 + 8, BM_ROW_H, ID_BM_ROW_BASE + i, UI_CTL_TAP);
     g_ui_controls.add(del_x, by, btn_w, btn_h + 4, ID_BM_DEL_BASE + i, UI_CTL_TAP);
     if (i < vis - 1) row_divider(r, ry + BM_ROW_H);
   }

@@ -83,6 +83,9 @@ void reading_settings_set_stroke_fine(int value);
 void reading_settings_set_letter(int px);
 void reading_settings_set_para(int pct);
 void reading_settings_set_margins(int left, int right, int top, int bottom);
+/* 排版预设：0 标准 / 1 紧凑 / 2 大字 / 3 网文；一次设置字号、行距、段距、缩进、边距 */
+bool reading_settings_apply_preset(int preset);
+int  reading_settings_match_preset(void);   /* 当前设置匹配的预设编号，-1 = 自定义 */
 /* 档位数量与按百分比取档（滑条拖动用） */
 int reading_settings_size_steps(void);
 int reading_settings_spacing_steps(void);

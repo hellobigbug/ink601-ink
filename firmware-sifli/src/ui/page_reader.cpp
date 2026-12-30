@@ -101,7 +101,12 @@ void ui_draw_reader_top_bar(Renderer *r, PageReader *page)
   Kk::text_mid_r(r, x + w - 28, cy, "目录", 22, false, Kk::INK);
   const int bm_right = x + w - 28 - 44 - 24;
   Kk::text_mid_r(r, bm_right, cy, "书签", 22, marked, Kk::INK);
-  if (marked) r->fill_circle(bm_right - 44 - 12, cy, 5, Kk::INK);
+  if (marked)
+  {
+    /* 圆点跟着「书签」字样实际宽度走，不再按固定 44 估算（字宽不对时会压字或离字太远）。 */
+    const int bw = Kk::text_width(r, "书签", 22, true);
+    r->fill_circle(bm_right - bw - 14, cy, 5, Kk::INK);
+  }
 
   /* 控件最后登记：控件表逆序命中，点栏内按钮不会落到下方设置页/九宫格的空白热区。 */
   g_ui_controls.add(32, 44, 150, 56, UI_TOP_ID_BACK, UI_CTL_TAP);
@@ -285,6 +290,10 @@ void PageReader::enter(UiApp &app)
   s_prefetch_state = -1;
   m_sv_valid = false;
   m_sv_idx = -1;
+  m_layout_pending_frame = false;
+  /* 上一本书在设置页留下的“排版已改”标记不属于新打开的书：新书本来就是全新排版，
+   * 不清掉的话，打开后第一次关闭浮层会触发一次多余的整章重排 + 白场全刷。 */
+  s_settings_changed = false;
   applyReaderMargins();
 
   /* 打开书籍：首帧正文落位后做一次全刷，清掉“正在打开”提示页 / 上一页的残影。 */
@@ -729,16 +738,17 @@ void PageReader::onIdle(UiApp &app)
   /* 分片排版：主循环每轮只推进约 8ms，按键与触摸随时可以插进来。 */
   if (m_reader && m_reader->layoutPending())
   {
-    const int r = m_reader->layoutStep(8);
+    const int r = m_reader->layoutStep(16);
     if (r != 0)
     {
       /* 排版落地（或失败）：同步阅读位置并重画这一页。 */
       if (r < 0) rt_kprintf("[reader] staged layout failed\n");
+      m_layout_pending_frame = false;
       syncStateFromReader();
       afterTurn();
       if (m_full_after_layout)
       {
-        /* 换字体 / 排版后的新版面第一次落地：整屏全刷清掉旧版面的残影。 */
+        /* 换字体 / 排版后的新版面第一次落地：白场全刷一次清掉旧版面残影（版面整体变化，属于大变更）。 */
         m_full_after_layout = false;
         ui_refresh_request(UI_REFRESH_WHITE_FULL);
       }
@@ -986,9 +996,16 @@ void PageReader::draw(UiApp &app, Renderer *renderer)
     ui_refresh_request(UI_REFRESH_WHITE_FULL);
     rt_kprintf("[open] first page white full\n");
   }
-  /* 分片排版还没落地：屏幕上的旧页就是当前页，这一轮不清屏也不重画，等提交后统一重绘。 */
+  /* 分片排版还没落地：屏幕上的旧页就是当前页，这一轮不清屏也不重画，等提交后统一重绘。
+   * 同时告诉 UiApp 跳过帧缓冲提交（帧缓冲里是旧页或浮层，刷出去只会多闪一次）。 */
+  if (m_reader->layoutPending())
+  {
+    m_layout_pending_frame = true;
+    ui_skip_flush_once = 1;
+  }
   if (!m_reader->layoutPending())
   {
+    m_layout_pending_frame = false;
     if (fb && m_reader) m_reader->stashShown(fb);   /* 清屏前保存屏幕上的上一页 */
     renderer->clear_screen();
     if (fb)

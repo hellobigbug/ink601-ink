@@ -103,8 +103,9 @@ static uint32_t wait_lcd_ticks;
 static uint32_t dirty_rows_skipped;
 static uint32_t single_ticks;   /* LCDC 单时钟命令的等待时间（诊断） */
 static int s_frame_has_gray;   /* 本帧新像素中的灰阶像素个数 */
-/* 4 个半字节（各占一字节的低 4 位）里是否有既不是 0 也不是 15 的值 */
-static inline int nib_has_gray(uint32_t x)
+/* 4 个半字节（各占一字节的低 4 位）里是否有既不是 0 也不是 15 的值。
+ * 每 4 像素调用一次、每页十几万次：放内部 RAM（L1）执行，避免 Flash XIP 取指。 */
+L1_RET_CODE_SECT(epd_codes, static inline int nib_has_gray(uint32_t x))
 {
     x &= 0x0F0F0F0Fu;   /* 也用于单个半字节 */
     uint32_t m = x & 0x08888888u;
@@ -119,8 +120,9 @@ extern void epd_wave_set_transitions(const uint32_t *mask);
 static uint32_t s_wave_trans[8];
 static uint32_t s_wave_trans_last_group;
 static int s_wave_trans_have_last;
-/* 把一组 4 像素（每字节 = 旧<<4 | 新）登记进过渡集合；与上一组完全相同时跳过 */
-static inline void wave_trans_add_group(uint32_t combined)
+/* 把一组 4 像素（每字节 = 旧<<4 | 新）登记进过渡集合；与上一组完全相同时跳过。
+ * 每 4 像素调用一次、每页十几万次：放内部 RAM（L1）执行，避免 Flash XIP 取指。 */
+L1_RET_CODE_SECT(epd_codes, static inline void wave_trans_add_group(uint32_t combined))
 {
     if (s_wave_trans_have_last && combined == s_wave_trans_last_group) return;
     s_wave_trans_have_last = 1;
@@ -671,7 +673,8 @@ L1_RET_CODE_SECT(epd_codes, static uint16_t *mixed_gray_to_epic_out(unsigned cha
 
     return p_epic_out;
 }
-static inline int epic_buf_to_wave_form_buffer(uint16_t *p_epic_out_buffer, uint32_t *wfm_buffer, uint32_t epic_out_buffer_len)
+/* 逐行位拼：每帧 758 行 × 30 帧都要调用，放内部 RAM（L1）执行，与 epd_load_and_send_pic 一致。 */
+L1_RET_CODE_SECT(epd_codes, static inline int epic_buf_to_wave_form_buffer(uint16_t *p_epic_out_buffer, uint32_t *wfm_buffer, uint32_t epic_out_buffer_len))
 {
     int index = 0;
     epic_wait_idle();   /* 转换是异步的：取数据之前必须确认这一行已经算完 */

@@ -54,10 +54,10 @@ void draw_empty(Renderer *r, Kk::Icon ic, const char *msg, const char *hint)
 /* ============================ 目录 ============================ */
 namespace
 {
-const int T_Y0 = 136, T_Y1 = 984, T_RH = 52, T_ROWS = 16;        /* 右侧卡片 339..714：16 行 * 52 = 832，上下各留 8 */
+const int T_Y0 = 136, T_Y1 = 984, T_RH = 52, T_ROWS = 16;        /* 右侧卡片 339..726：16 行 * 52 = 832，上下各留 8 */
 const int T_RY0 = T_Y0 + 8;                                       /* 第一行起点 144 */
-const int T_CX = 339, T_CW = 375, T_CHW = 375;                    /* 右栏卡片 339..714 */
-const int T_LX = 44, T_LW = 279, T_LY = 144, T_LRH = 58, T_LROWS = 14; /* 左栏卡片 44..323：卷名 / 100 章分组 */
+const int T_CX = 339, T_CW = 387, T_CHW = 387;                    /* 右栏卡片 339..726（全局右缘） */
+const int T_LX = 32, T_LW = 291, T_LY = 144, T_LRH = 58, T_LROWS = 14; /* 左栏卡片 32..323：卷名 / 100 章分组 */
 const int ID_TOC_VOL_BASE = 2380, ID_TOC_CH_BASE = 2400;
 const int ID_TOC_PCT_BASE = 2420, ID_TOC_POS_SLIDER = 2435, ID_TOC_HERE = 2436;
 
@@ -264,8 +264,8 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
     char pb[24];
     book_progress_format(pb, (int)sizeof(pb), pm);
     Kk::text(r, 64, 300, pb, 34, true, Kk::INK);
-    Kk::text_mid_r(r, 694, 322, "按全书位置", 20, false, Kk::INK);
-    g_ui_controls.add(44, 244, 670, 48, ID_TOC_POS_SLIDER, UI_CTL_DRAG);
+    Kk::text_mid_r(r, 726, 322, "按全书位置", 20, false, Kk::INK);
+    g_ui_controls.add(32, 244, 694, 48, ID_TOC_POS_SLIDER, UI_CTL_DRAG);
 
     Kk::panel(r, 32, 398, 694, 420, 30, Kk::G_CARD);
     const int kw = (694 - 56 - 3 * 16) / 4;
@@ -314,7 +314,7 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
                 m_scroll + rows, total);
   else
     rt_snprintf(info, sizeof(info), "共 %d 章", n);
-  Kk::text_mid_r(r, 714, 92, info, 18, false, Kk::INK);
+  Kk::text_mid_r(r, 726, 92, info, 20, false, Kk::INK);
 
   /* 左栏：白色圆角卡片（44..323，2px 黑描边），卷 / 100 章分组 */
   Kk::fill(r, T_LX, T_Y0, T_LW, T_Y1 - T_Y0, 30, Kk::PAPER);
@@ -767,10 +767,21 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   begin_page(renderer);
   Renderer *r = renderer;
   Kk::nav_bar(r, "阅读统计", ID_TOOL_BACK);
-  if (m_reader) Kk::text_mid_r(r, 714, 90, m_reader->bookTitle(), 22, false, Kk::INK);
+  /* 书名限宽 336，避免长书名与左侧「阅读统计」标题相撞。 */
+  if (m_reader)
+  {
+    const char *bt = m_reader->bookTitle();
+    if (bt && bt[0])
+    {
+      if (Kk::text_width(r, bt, 22, false) <= 336)
+        Kk::text_mid_r(r, 726, 90, bt, 22, false, Kk::INK);
+      else
+        Kk::text_fit(r, 726 - 336, 90 - 11, 336, bt, 22, false, Kk::INK);
+    }
+  }
 
-  /* 三格数字卡：44..714，圆角 30，2px 黑描边 */
-  const int hx = 44, hy = 144, hw = 670, hh = 196;
+  /* 三格数字卡：32..726，圆角 30，2px 黑描边 */
+  const int hx = 32, hy = 144, hw = 694, hh = 196;
   Kk::fill(r, hx, hy, hw, hh, 30, Kk::PAPER);
   ui_round_stroke_ring(r, hx, hy, hw, hh, 30, 2, Kk::INK);
   struct Stat { const char *label; char value[32]; };
@@ -792,7 +803,7 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   }
 
   /* 本次阅读：行卡片 */
-  Kk::text_mid(r, 44, 388, "本次阅读", 22, true, Kk::INK);
+  Kk::text_mid(r, T_LX + 40, 388, "本次阅读", 22, true, Kk::INK);
   char v[32], v2[32], v3[48];
   struct Row { const char *label; const char *value; };
   rt_snprintf(v, sizeof(v), "第 %d 章", m_reader ? m_reader->currentSection() + 1 : 0);
@@ -812,8 +823,8 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
   rt_snprintf(v3, sizeof(v3), "%d 分钟 · %d 页", reading_stats_minutes(), reading_stats_pages());
   Row rows[3] = {{"当前章节", v}, {"书签数量", v2}, {"累计阅读", v3}};
   const int ry = 404, rh = 68;
-  Kk::fill(r, 44, ry, 670, rh * 3, 30, Kk::PAPER);
-  ui_round_stroke_ring(r, 44, ry, 670, rh * 3, 30, 2, Kk::INK);
+  Kk::fill(r, 32, ry, 694, rh * 3, 30, Kk::PAPER);
+  ui_round_stroke_ring(r, 32, ry, 694, rh * 3, 30, 2, Kk::INK);
   for (int i = 0; i < 3; ++i)
   {
     const int cy = ry + i * rh + rh / 2;
@@ -821,7 +832,7 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
     Kk::text_mid_r(r, 686, cy, rows[i].value, 22, false, Kk::INK);
     if (i < 2) r->fill_rect(72, ry + (i + 1) * rh - 1, 614, 2, Kk::INK);
   }
-  Kk::text_mid(r, 44, 660, "统计自本次打开本书起计算；累计阅读跨书累计。", 22, false, Kk::INK);
+  Kk::text_mid(r, 32, 660, "统计自本次打开本书起计算；累计阅读跨书累计。", 22, false, Kk::INK);
   end_page();
 }
 

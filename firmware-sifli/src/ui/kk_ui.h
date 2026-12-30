@@ -25,10 +25,10 @@ const int SP_2 = 4, SP_1 = 6, SP_2x = 10, SP_3 = 12, SP_4 = 20, SP_5 = 28, SP_6 
 const int MARGIN = 32;                 // 页面左右留白
 const int CONTENT_W = W - MARGIN * 2;  // 694
 
-// ---- 列表 / 设置行统一规格：所有设置列表用同一宽度、行高和箭头 ----
-const int LIST_MARGIN = 44;                 // 左右留白（比通栏卡片稍窄）
-const int LIST_W = W - LIST_MARGIN * 2;     // 670
-const int LIST_RIGHT = W - LIST_MARGIN;     // 714
+// ---- 列表 / 设置行统一规格：与全局页面边距一致（32..726），行高和箭头统一 ----
+const int LIST_MARGIN = MARGIN;             // 左右留白 32（与通栏卡片一致）
+const int LIST_W = W - LIST_MARGIN * 2;     // 694
+const int LIST_RIGHT = W - LIST_MARGIN;     // 726
 const int LIST_ROW_H = 70;                  // 带箭头的设置行统一高度
 const int CHEVRON_SIZE = 28;                // 行尾箭头统一大小
 

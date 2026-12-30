@@ -52,6 +52,13 @@ void UiApp::requestPageSwitch(int direction)
   ui_refresh_page_switch(direction, ui_settings().exp_ripple_wipe ? 1 : 0);
 }
 
+void UiApp::requestSmallClean()
+{
+  /* 小范围内容变更（阅读设置分页切换、分栏展开收起）：整块面板区域都变了，
+   * 仍走清洁灰阶差分把白底维护一遍，但按“页面切换”计不按“控件点击”计。 */
+  ui_refresh_request(UI_REFRESH_GL16_CLEAN);
+}
+
 bool UiApp::push(UiPage *page)
 {
   if (!page)
@@ -68,18 +75,21 @@ bool UiApp::push(UiPage *page)
 
   m_stack[m_depth++] = page;
   page->enter(*this);
-  if (page->opaque()) m_input_guard_until = rt_tick_get() + rt_tick_from_millisecond(600);
+  /* 页面刚入栈的短保护：防止“打开新页的那一下点击”被当成对新页的第二次点击。
+   * 原来 600ms 会吞掉正常快速操作；扫描期间触摸本来就由主循环丢弃，250ms 足够。 */
+  if (page->opaque()) m_input_guard_until = rt_tick_get() + rt_tick_from_millisecond(250);
   invalidateLowerCache();
   /* Transition policy lives here, after enter(), so page-specific requests cannot
-   * override it. Opaque pages use one page transition. Overlays always land from a
-   * white field so gray panels never transition directly into gray artwork.
+   * override it. Opaque pages use one page transition. Overlays (sheet / panel over the
+   * page below) use the clean gray differential so the switch is fast and keeps the white
+   * field maintained (界面已统一为纯黑白，不再需要整屏白场全刷).
    * 阅读页（"reader"）：打开书籍首帧由 PageReader 自己要求白场全刷，这里不再排队
    * 错相揭示，避免先入栈时就把水波纹揭示压到白场全刷之后又多刷一遍。 */
   if (page->opaque())
   {
     if (strcmp(page->name(), "reader") != 0) requestPageSwitch(1);
   }
-  else ui_refresh_request(UI_REFRESH_WHITE_FULL);
+  else ui_refresh_request(UI_REFRESH_GL16_CLEAN);
   m_dirty = true;
   return true;
 }
@@ -98,7 +108,7 @@ bool UiApp::pop()
   m_stack[m_depth] = nullptr;
   /* 关掉的页面是否是整页界面，要在删除它之前问清楚：删除之后再访问就是读已释放的内存 */
   const bool page_was_opaque = page && page->opaque();
-  if (page_was_opaque) m_input_guard_until = rt_tick_get() + rt_tick_from_millisecond(600);
+  if (page_was_opaque) m_input_guard_until = rt_tick_get() + rt_tick_from_millisecond(250);
   if (page)
   {
     page->leave(*this);
@@ -110,9 +120,9 @@ bool UiApp::pop()
   }
   invalidateLowerCache();
   /* Apply the transition after leave()/resume(), making the stack transition authoritative.
-   * Closing an overlay uses the same white-field policy as opening it. */
+   * Closing an overlay uses the same clean-differential policy as opening it. */
   if (page_was_opaque && top() && top()->opaque()) requestPageSwitch(-1);
-  else if (!page_was_opaque) ui_refresh_request(UI_REFRESH_WHITE_FULL);
+  else if (!page_was_opaque) ui_refresh_request(UI_REFRESH_GL16_CLEAN);
   m_dirty = true;
   return true;
 }

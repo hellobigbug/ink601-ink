@@ -25,8 +25,12 @@ namespace
   const int ID_ACT_REFRESH = 773;
   const int ID_REFRESH_BASE = 780;    /* 780..782 灰阶 / 极速 / 官方 */
   const int ID_TIMEOUT_BASE = 790;    /* 790..794 1 / 2 / 5 / 15 分钟 / 永不 */
+  const int ID_LIGHT_PRESET_BASE = 760;   /* 760..762 白天 / 夜晚 / 熄灯 */
   const int kTimeoutOpts[5] = {1, 2, 5, 15, 0};   /* 0 = 永不息屏 */
   const int TIMEOUT_OPT_COUNT = 5;
+  /* 灯光预设：白天 / 夜晚 / 暖光（冷光%, 暖光%）；第 4 项「熄灯」= 关前光 */
+  const int kLightPresetC[3] = {60, 8, 0};
+  const int kLightPresetW[3] = {0, 30, 85};
 
   /* 控制中心几何（758×1024，快速面板 v3）：
    *  顶栏时间/日期 → 蓝牙 / 背光两卡 → 亮度 → 色温 → 刷新模式 → 息屏时间 → 操作行。
@@ -38,11 +42,13 @@ namespace
   const int SPLIT_W = 337, SPLIT_GAP = 20;
   const int ROW1_Y = 100, ROW1_H = 110;
   const int BRIGHT_Y = 228;
-  const int WARM_Y = 344;
-  const int REFRESH_Y = 460;
-  const int TIMEOUT_Y = 576;
-  const int SINGLE_H = 108;
-  const int SEG_Y_OFF = 31, SEG_H = 46;
+  const int WARM_Y = 332;
+  const int PRESET_Y = 436, PRESET_H = 76;   /* 灯光预设：白天 / 夜晚 / 暖光 / 熄灯 */
+  const int REFRESH_Y = 524;
+  const int REFRESH_HINT_Y = 644;   /* 刷新模式下面一行后果说明 */
+  const int TIMEOUT_Y = 668;
+  const int SINGLE_H = 96;
+  const int SEG_Y_OFF = 25, SEG_H = 46;
   const int REFRESH_SEG_W = 300;
   const int REFRESH_SEG_X = 726 - 24 - REFRESH_SEG_W;
   const int TIMEOUT_SEG_W = 506;
@@ -192,7 +198,7 @@ namespace
     draw_slider_track(r, cy, pct);
     draw_minus_plus(r, SLIDER_PLUS_CX, cy, true, plus_id);
     Kk::text_mid_r(r, 726 - 24, cy, value, 21, true, Kk::INK);
-    g_ui_controls.add(SLIDER_X - 12, cy - 26, SLIDER_W + 24, 52, bar_id, UI_CTL_TAP);
+    g_ui_controls.add(SLIDER_X - 12, cy - 26, SLIDER_W + 24, 52, bar_id, UI_CTL_TAP | UI_CTL_DRAG);
   }
 
   void draw_action_button(Renderer *r, int x, int w, const char *label, bool filled, int id)
@@ -281,14 +287,37 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
                     ID_WARM_MINUS, ID_WARM_PLUS, ID_WARM_BAR);
   }
 
-  /* 刷新模式：灰阶 / 极速 / 官方（立即刷新移到下方操作行） */
+  /* 灯光预设：一键切换亮度 + 色温组合（白天 / 夜晚 / 暖光 / 熄灯） */
+  {
+    static const char *kPresets[4] = {"白天", "夜晚", "暖光", "熄灯"};
+    int sel = 3;
+    if (s.light_on)
+    {
+      sel = -1;
+      for (int i = 0; i < 3; ++i)
+        if (s.cold == kLightPresetC[i] && s.warm == kLightPresetW[i]) { sel = i; break; }
+    }
+    const int cy = PRESET_Y + PRESET_H / 2;
+    draw_box(r, TILE_X, PRESET_Y, TILE_W, PRESET_H, 28, false);
+    Kk::text_mid(r, TILE_X + 24, cy, "灯光预设", 24, true, Kk::INK);
+    const int seg_w = 520, seg_x = 726 - 24 - seg_w;
+    draw_segmented(r, seg_x, cy - SEG_H / 2, seg_w, SEG_H, kPresets, 4, sel,
+                   ID_LIGHT_PRESET_BASE, 20);
+  }
+
+  /* 刷新模式：灰阶 / 极速 / 官方（立即刷新移到下方操作行）；下方一行说明当前档位的后果 */
   {
     static const char *kRefresh[3] = {"灰阶", "极速", "官方"};
+    static const char *kRefreshDesc[3] = {
+        "灰阶：字缘细致，推荐日常使用",
+        "极速：刷得更快，残影略多，停手后补灰阶",
+        "官方：原厂波形最稳，显示异常时选用"};
     const int refresh_sel = s.official_refresh ? 2 : (refresh_mode_index() == 0 ? 1 : 0);
     draw_box(r, TILE_X, REFRESH_Y, TILE_W, SINGLE_H, 28, false);
     Kk::text_mid(r, TILE_X + 24, REFRESH_Y + SINGLE_H / 2, "刷新模式", 24, true, Kk::INK);
     draw_segmented(r, REFRESH_SEG_X, REFRESH_Y + SEG_Y_OFF, REFRESH_SEG_W, SEG_H,
                    kRefresh, 3, refresh_sel, ID_REFRESH_BASE, 19);
+    Kk::text_mid_c(r, Kk::W / 2, REFRESH_HINT_Y, kRefreshDesc[refresh_sel], 20, false, Kk::INK);
   }
 
   /* 息屏时间：与刷新模式同款单行卡，选项加宽到 506 */
@@ -318,16 +347,49 @@ void QuickPanelPage::draw(UiApp &app, Renderer *renderer)
   ui_gray_end();
 }
 
+void QuickPanelPage::setLightFromX(int id, int x, bool commit)
+{
+  int *value = (id <= ID_COLD_BAR) ? &ui_settings().cold : &ui_settings().warm;
+  *value = slider_value_from_x(x);
+  if (ui_settings().light_on) ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+  else ui_board_frontlight_apply(0, 0);
+  if (commit) ui_settings_save_deferred();
+}
+
+void QuickPanelPage::onDragStart(UiApp &app, int id, int x, int y)
+{
+  (void)y;
+  if (id != ID_COLD_BAR && id != ID_WARM_BAR) return;
+  setLightFromX(id, x, false);
+  app.markDirty();
+}
+
+void QuickPanelPage::onDragMove(UiApp &app, int id, int x, int y)
+{
+  (void)y;
+  if (id != ID_COLD_BAR && id != ID_WARM_BAR) return;
+  setLightFromX(id, x, false);
+  app.markDirty();
+}
+
+void QuickPanelPage::onDragEnd(UiApp &app, int id, int x, int y)
+{
+  (void)y;
+  if (id != ID_COLD_BAR && id != ID_WARM_BAR) return;
+  setLightFromX(id, x, true);
+  app.markDirty();
+}
+
 UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, int x, int y)
 {
   (void)gesture;
   (void)y;
   if (id >= ID_COLD_MINUS && id <= ID_WARM_BAR)
   {
+    if (id == ID_COLD_BAR || id == ID_WARM_BAR) return UiEventResult::HANDLED;   /* 拖动管线处理 */
     int *value = (id <= ID_COLD_BAR) ? &ui_settings().cold : &ui_settings().warm;
     if (id == ID_COLD_MINUS || id == ID_WARM_MINUS) *value = clamp_pct(*value - 1);
-    else if (id == ID_COLD_PLUS || id == ID_WARM_PLUS) *value = clamp_pct(*value + 1);
-    else *value = slider_value_from_x(x);
+    else *value = clamp_pct(*value + 1);
     if (ui_settings().light_on) ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
     else ui_board_frontlight_apply(0, 0);
     ui_settings_save_deferred();
@@ -356,6 +418,25 @@ UiEventResult QuickPanelPage::onControl(UiApp &app, int id, UiGesture gesture, i
   {
     ui_settings().timeout_min = kTimeoutOpts[id - ID_TIMEOUT_BASE];
     screen_init(ui_settings().timeout_min);
+    ui_settings_save_deferred();
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
+  if (id >= ID_LIGHT_PRESET_BASE && id < ID_LIGHT_PRESET_BASE + 4)
+  {
+    const int pick = id - ID_LIGHT_PRESET_BASE;
+    if (pick == 3)
+    {
+      ui_settings().light_on = 0;
+      ui_board_frontlight_apply(0, 0);
+    }
+    else
+    {
+      ui_settings().light_on = 1;
+      ui_settings().cold = kLightPresetC[pick];
+      ui_settings().warm = kLightPresetW[pick];
+      ui_board_frontlight_apply(ui_settings().cold, ui_settings().warm);
+    }
     ui_settings_save_deferred();
     app.markDirty();
     return UiEventResult::HANDLED;

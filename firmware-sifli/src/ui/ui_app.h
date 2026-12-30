@@ -125,6 +125,8 @@ public:
   // direction：+1 向后翻（进入更深一层 / 切到右侧标签），-1 向前翻（返回 / 切到左侧标签）。
   // 开启「水波纹错相清屏」时改走水波纹揭示（GC16 全刷按条带错相扫过，不留残影也不整屏黑闪）。
   void requestPageSwitch(int direction = 1);
+  /* 浮层内整栏内容切换（设置分页、展开/收起分栏）：走清洁灰阶差分且不按控件点击计数。 */
+  void requestSmallClean();
   // 页面结构大幅变化时做一次无黑闪的全屏重驱，减轻旧封面残影。
   void requestReinforce() { ui_refresh_request(UI_REFRESH_REINFORCE); }
   /* 多个事件在一帧内合并时禁止动画，避免旧页方向与实际页不符。 */

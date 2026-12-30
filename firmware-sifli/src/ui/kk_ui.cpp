@@ -648,9 +648,9 @@ void rule(Renderer *r, int y)
 // ---------------------------------------------------------------------------
 void toggle(Renderer *r, int right_x, int cy, bool on)
 {
-  /* 圆角胶囊开关（与底部导航栏同一套做法）：圆点四周与外框保留 8 像素空隙。
+  /* 圆角胶囊开关（全局统一 62×38，与阅读设置 / 快捷面板一致）：圆点四周留 7 像素空隙。
    * 开 = 黑底白点；关 = 白底黑描边、黑点。 */
-  const int w = 76, h = 44, rad = h / 2, knob = 28, pad = 8;
+  const int w = 62, h = 38, rad = h / 2, knob = 24, pad = 7;
   const int x = right_x - w, y = cy - h / 2;
   if (on)
   {
@@ -671,8 +671,8 @@ void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int
   if (n <= 0) return;
   fill(r, x, y, w, h, h / 2, G_CARD);
   const int cell = w / n;
-  /* 选中块四周留 8 像素空隙，和底部导航栏一致 */
-  const int pad = 8;
+  /* 选中块四周留 5 像素空隙（与阅读设置 / 快捷面板的分段胶囊同一几何） */
+  const int pad = 5;
   /* sel < 0 表示当前值不在选项里：不画选中块，避免高亮到错误的档位上 */
   if (sel >= 0 && sel < n)
     fill(r, x + sel * cell + pad, y + pad, cell - pad * 2, h - pad * 2, (h - pad * 2) / 2,
@@ -681,7 +681,7 @@ void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int
   {
     const int cx = x + cell * i + cell / 2;
     const bool on = (i == sel);
-    if (on) text_mid_crisp_c(r, cx, y + h / 2, labels[i], T_SUBHEAD, false, PAPER);
+    if (on) text_mid_crisp_c(r, cx, y + h / 2, labels[i], T_SUBHEAD, true, PAPER);
     else text_mid_c(r, cx, y + h / 2, labels[i], T_SUBHEAD, false, G_MUTE);
     g_ui_controls.add(x + cell * i, y, cell, h, id_base + i, UI_CTL_TAP);
   }

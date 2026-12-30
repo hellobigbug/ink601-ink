@@ -1947,6 +1947,9 @@ void main_task(void *param)
     const int wait_ms = (renderer && renderer->flush_pending()) ? 5
                       : (ui_reader_prefetch_active() ? 2
                       : (ui_board_epd_scan_busy() ? 12 : 100));
+    /* 输入事件已在队列里时不要睡：got_msg 后最后一轮 50 ms 的等待会把点击→刷屏
+     * 推迟约 60 ms（日志 [scan] queue 63 ms），改成只在真正空闲时睡。 */
+    const bool pending_touch = ui_touch_queue && ui_touch_queue->entry > 0;
     const bool got_msg =
         (rt_mq_recv(ui_queue, &msg_data, sizeof(UIAction), rt_tick_from_millisecond(wait_ms)) == RT_EOK);
     if (got_msg)
@@ -2354,7 +2357,7 @@ void main_task(void *param)
     }
     ui_flush_deferred_saves();
     // 空闲时才长延时；有消息时仅短让出，避免积压唤醒每条空转 50ms 造成滚雪球延迟
-    rt_thread_mdelay((got_msg || ui_reader_prefetch_active()) ? 2 : 50);
+    rt_thread_mdelay((got_msg || pending_touch || ui_reader_prefetch_active()) ? 2 : 50);
   }
 
   if (g_ui) g_ui->cancelPageWipe();
