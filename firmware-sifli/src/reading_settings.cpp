@@ -124,14 +124,6 @@ static bool s_save_pending = false;
 void reading_settings_save(void)
 {
     s_save_pending = false;
-    /* 根分区写满后 FAT 写入会断言崩机：空间不够就放弃这次保存。 */
-    if (!fs_guard_room(4u * 1024u, 128u * 1024u)) return;
-    int fd = open(SETTINGS_FILE_PATH, O_WRONLY | O_CREAT | O_TRUNC);
-    if (fd < 0) {
-        rt_kprintf("[settings] Cannot save to %s\n", SETTINGS_FILE_PATH);
-        return;
-    }
-
     char buf[640];
     int len = snprintf(buf, sizeof(buf),
                        "font_name=%s\n"
@@ -177,8 +169,13 @@ void reading_settings_save(void)
                        g_indent_adjust,
                        g_equal_margins);
 
-    write(fd, buf, len);
-    close(fd);
+    /* 根分区写满后 FAT 写入会断言崩机：空间不够就放弃这次保存。
+     * 原子写：先写 tmp 再改名，失败保留旧配置（字号/字体/边距不丢）。 */
+    if (!fs_guard_room(8u * 1024u, 128u * 1024u)) return;
+    if (len < 0 || !fs_atomic_write(SETTINGS_FILE_PATH, buf, (size_t)len)) {
+        rt_kprintf("[settings] Cannot save to %s, old config kept\n", SETTINGS_FILE_PATH);
+        return;
+    }
 
     rt_kprintf("[settings] Saved: font=%s size=%d bold=%d spacing=%d margins=%d/%d/%d/%d\n",
                font_manager_get_name(g_font_type_idx),
@@ -207,14 +204,9 @@ extern "C" void app_save_refresh_period(int value)
     /* 第二行 v=2 是配置版本号：带版本号的文件视为“用户在新固件上做出的选择”，
      * 加载时不再套用旧默认值迁移。 */
     int len = snprintf(buf, sizeof(buf), "%d\nv=2\n", value);
-    if (!fs_guard_room(4u * 1024u, 128u * 1024u)) return;
-    int fd = open("/refresh.cfg", O_WRONLY | O_CREAT | O_TRUNC);
-    if (fd < 0) {
-        rt_kprintf("[settings] Cannot save refresh mode\n");
-        return;
-    }
-    write(fd, buf, len);
-    close(fd);
+    if (!fs_guard_room(8u * 1024u, 128u * 1024u)) return;
+    if (len < 0 || !fs_atomic_write("/refresh.cfg", buf, (size_t)len))
+        rt_kprintf("[settings] Cannot save refresh mode, old config kept\n");
 }
 
 extern "C" int app_load_refresh_period_ex(int def_value, int *legacy)
@@ -222,6 +214,8 @@ extern "C" int app_load_refresh_period_ex(int def_value, int *legacy)
     char buf[32] = {0};
     if (legacy) *legacy = 0;
     int fd = open("/refresh.cfg", O_RDONLY);
+    if (fd < 0)
+        fd = open("/refresh.cfg.bak", O_RDONLY);   /* 原子写改名之间断电的回退 */
     if (fd < 0)
         return def_value;
     int n = read(fd, buf, sizeof(buf) - 1);
@@ -250,6 +244,8 @@ void reading_settings_load(Renderer *renderer)
     bool file_loaded = false;
 
     int fd = open(SETTINGS_FILE_PATH, O_RDONLY);
+    if (fd < 0)
+        fd = open(SETTINGS_FILE_PATH ".bak", O_RDONLY);   /* 原子写改名之间断电的回退 */
     if (fd >= 0) {
         char buf[640] = {0};
         int n = read(fd, buf, sizeof(buf) - 1);
@@ -684,29 +680,6 @@ int reading_settings_match_preset(void)
     for (int i = 0; i < 4; ++i)
         if (preset_equals(kLayoutPresets[i])) return i;
     return -1;
-}
-void reading_settings_snapshot(int out[21])
-{
-  out[0]=g_font_type_idx; out[1]=g_font_size_idx; out[2]=g_bold_idx;
-  out[3]=g_line_spacing_idx; out[4]=g_margin_left; out[5]=g_letter_idx;
-  out[6]=g_para_idx; out[7]=g_book_images; out[8]=g_immersive;
-  out[9]=g_antialias; out[10]=g_edge_idx; out[11]=g_stroke_fine; out[12]=g_reading_line;
-  out[13]=g_original_style;
-  out[14]=g_margin_top; out[15]=g_margin_bottom; out[16]=g_margin_right; out[17]=g_indent_idx;
-  out[18]=g_heading_align; out[19]=g_indent_adjust; out[20]=g_equal_margins;
-}
-void reading_settings_restore(const int in[21])
-{
-  g_font_type_idx=in[0]; g_font_size_idx=in[1]; g_bold_idx=in[2];
-  g_line_spacing_idx=in[3]; g_margin_left=in[4]; g_letter_idx=in[5];
-  g_para_idx=in[6]; g_book_images=in[7]; g_immersive=in[8];
-  g_antialias=in[9]; g_edge_idx=in[10]; g_stroke_fine=in[11]; g_reading_line=in[12];
-  g_original_style=in[13];
-  g_margin_top=in[14]; g_margin_bottom=in[15]; g_margin_right=in[16];
-  if (in[17] >= 0 && in[17] < INDENTS_COUNT) g_indent_idx = in[17];
-  g_heading_align = in[18]; g_indent_adjust = in[19]; g_equal_margins = in[20];
-  g_settings_changed = true;
-  g_font_changed = true;
 }
 void reading_settings_commit(Renderer *renderer)
 {

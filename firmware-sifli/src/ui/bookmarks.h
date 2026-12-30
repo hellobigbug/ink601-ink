@@ -25,6 +25,17 @@ int bookmarks_find(const char *path, int section, int page, uint32_t offset = 0,
 int bookmarks_toggle(const char *path, const char *title, int section, int page,
                      uint32_t offset = 0, uint16_t permille = 0);
 void bookmarks_remove(int index);
+/* 可撤销删除：删除立即落盘（断电不复活），同时在内存里留一份快照，
+ * 5 秒内可 bookmarks_undo_remove() 按原下标插回、恢复原顺序。
+ * 连续删除只保留最近一条快照（前一条即为定局），
+ * bookmarks_undo_only_latest() 为真时界面须明示这一点。 */
+bool bookmarks_remove_undoable(int index);
+bool bookmarks_undo_remove(void);
+/* 是否还有可撤销的删除（超时自动作废并返回 false）。 */
+bool bookmarks_undo_pending(void);
+bool bookmarks_undo_only_latest(void);
+/* 作废撤销机会（超时/翻页/离开页面时调用；删除本身早已落盘）。 */
+void bookmarks_undo_clear(void);
 /* 删除或迁移某本书的全部书签。 */
 void bookmarks_remove_path(const char *path);
 void bookmarks_replace_path(const char *old_path, const char *new_path);

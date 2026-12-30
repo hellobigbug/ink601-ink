@@ -1,6 +1,6 @@
 #pragma once
 /*
- * kk_ui — 界面设计系统（Apple Human Interface Guidelines 的墨水屏版本）
+ * kk_ui — 界面设计系统 v4（极简减法：只用线条和字重，不用面）
  *
  * 规格：6 寸 758x1024（300ppi）。按 1pt = 2px 换算 iOS 的字号/间距/控件尺寸
  * （屏幕宽 379pt，与 iPhone 同级；物理尺寸比 iPhone 略大，适合阅读距离）。
@@ -22,14 +22,14 @@ const int SAFE_BOTTOM = H - 16; // 内容下边界（底部安全边 16px）
 
 // ---- 间距（6 寸 758x1024 精细刻度）----
 const int SP_2 = 4, SP_1 = 6, SP_2x = 10, SP_3 = 12, SP_4 = 20, SP_5 = 28, SP_6 = 40;
-const int MARGIN = 32;                 // 页面左右留白
-const int CONTENT_W = W - MARGIN * 2;  // 694
+const int MARGIN = 40;                 // 页面左右留白
+const int CONTENT_W = W - MARGIN * 2;  // 678
 
-// ---- 列表 / 设置行统一规格：与全局页面边距一致（32..726），行高和箭头统一 ----
-const int LIST_MARGIN = MARGIN;             // 左右留白 32（与通栏卡片一致）
-const int LIST_W = W - LIST_MARGIN * 2;     // 694
-const int LIST_RIGHT = W - LIST_MARGIN;     // 726
-const int LIST_ROW_H = 70;                  // 带箭头的设置行统一高度
+// ---- 列表 / 设置行统一规格：与全局页面边距一致（40..718），行高和箭头统一 ----
+const int LIST_MARGIN = MARGIN;             // 左右留白 40（与页面边距一致）
+const int LIST_W = W - LIST_MARGIN * 2;     // 678
+const int LIST_RIGHT = W - LIST_MARGIN;     // 718
+const int LIST_ROW_H = 80;                  // 设置/列表行统一高度（v4 规格 80；密集场景见 ROW_H_DENSE）
 const int CHEVRON_SIZE = 28;                // 行尾箭头统一大小
 
 // ---- 状态栏 / 标签栏 / 导航栏 ----
@@ -42,32 +42,54 @@ const int NAV_H = 104;                      // 子页面导航栏（返回按钮
 const int LARGETITLE_Y = STATUS_H + SP_3;   // 大标题文字顶部：48
 const int LARGETITLE_BLOCK = 96;            // 大标题区高度（标题 + 下间距）
 
-// ---- 字号（6 寸屏精细字阶）----
-const int T_LARGETITLE = 44;   // 大标题（粗）
-const int T_TITLE1 = 34;       // 页面标题（粗）
-const int T_TITLE2 = 28;       // 卡片标题（粗）
-const int T_TITLE3 = 24;
-const int T_HEADLINE = 22;     // 标题行（粗）
-const int T_BODY = 22;         // 正文 / 行标签
-const int T_CALLOUT = 20;      // 行右侧数值
-const int T_SUBHEAD = 20;
-const int T_FOOTNOTE = 20;     // 说明 / 分组标题
-const int T_CAPTION = 20;      // 标签栏文字
-const int T_CAPTION2 = 20;
+// ---- 字号阶梯（v4 规格，758x1024 真机像素；全站只用这一套令牌，不再写死字号）----
+// 页面标题 46 / 在读·sheet 标题 36 / 行标签 31（密集列表 28）/ 次要·说明 25 /
+// 状态栏 24 / 统计大数字 56。阅读正文字号是用户设置，不在此列。
+const int T_PAGE_TITLE = 46;   // 页面标题（粗）
+const int T_SHEET_TITLE = 36;  // sheet 标题（粗；整页对话框用 T_PAGE_TITLE 46）
+const int T_READING = 36;      // 在读行书名（粗）
+const int T_ROW = 31;          // 设置行 / 列表行标签
+const int T_ROW_DENSE = 28;    // 密集列表行标签（双行行、封面网格书名、文件行）
+const int T_VALUE = 28;        // 行右侧数值
+const int T_TAB = 31;          // 标签行（四 tab / 筛选 / 底栏）
+const int T_SECONDARY = 25;    // 次要信息（进度、页码、副行）
+const int T_NOTE = 25;         // 说明文字 / 分组标题
+const int T_STATUS = 24;       // 状态栏
+const int T_STAT = 56;         // 统计大数字
+// 旧名保留为别名，数值对齐新阶梯，调用方逐步迁移到语义名
+const int T_LARGETITLE = T_PAGE_TITLE;
+const int T_TITLE1 = T_SHEET_TITLE;
+const int T_TITLE2 = T_ROW;
+const int T_TITLE3 = T_ROW_DENSE;
+const int T_HEADLINE = T_ROW;      // 按钮 / 步进器数值
+const int T_BODY = T_ROW;          // 正文 / 行标签（默认字号）
+const int T_CALLOUT = T_VALUE;     // 行右侧数值
+const int T_SUBHEAD = T_SECONDARY;
+const int T_FOOTNOTE = T_NOTE;     // 说明 / 分组标题
+const int T_CAPTION = T_SECONDARY; // 标签栏次要文字
+const int T_CAPTION2 = T_STATUS;
 
 // ---- 圆角 ----
-const int R_GLOBAL = 16;    // 全局统一圆角（与“继续阅读”卡片一致）
-const int R_CARD = 30;            // 分组卡片 / 大容器
-const int R_NAV = 36;             // 底部导航
+const int R_GLOBAL = 0;    // 全局统一圆角（与“继续阅读”卡片一致）
+const int R_CARD = 0;            // 分组卡片 / 大容器
+const int R_NAV = 0;             // 底部导航
 const int R_CONTROL = R_GLOBAL;    // 按钮 / 分段控件
 const int R_SMALL = R_GLOBAL;      // 小控件沿用统一圆角
 const int R_SHEET = R_GLOBAL;      // 底部浮层面板
 // ---- 线宽 ----
-const int HAIR = 2;         // 轮廓、分隔线
-const int STROKE = 2;       // 强调轮廓
+const int HAIR = 2;         // 轮廓、行分隔线
+const int STROKE = 3;
+const int RULE_MAIN = 4;    // v4 主分隔线（区块顶部）：4px 纯黑
+const int RULE_ROW = HAIR;  // v4 行分隔线：2px 纯黑（灰阶主题已删，snap 一律压黑；
+                            // 不再用 G_RULE/G_RULE_LT/G_TRACK_LT 画分隔线，避免同页两种浓淡）
+const int SEL_BAR = 7;      // v4 当前项左竖线宽
+const int SEL_UNDER = 5;    // v4 选中下划线厚       // 强调轮廓
 // ---- 列表 ----
-const int ROW_H = 68;             // 设置行（带图标）
-const int ROW_H_PLAIN = 64;       // 设置行（无图标）
+const int ROW_H = 80;             // 设置行（带图标）
+const int ROW_H_PLAIN = 80;       // 设置行（无图标）
+const int ROW_H_DENSE = 72;       // 密集行：仅键盘/日历网格等几何锁定处（对话框已整页化，不再用）
+const int ROW_H_TOC = 82;         // 目录章节行（规格）
+const int ROW_H_BOOKMARK = 116;   // 书签行（规格：标题 31 + 副行 25）
 const int ICON_TILE = 40;         // 兼容旧调用（列表行已改为无底板图标）
 
 // ---- 墨色 / 灰阶（可随界面主题切换）----
@@ -191,8 +213,11 @@ void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_si
                  bool framed = true);
 // 分隔线（左右各留 inset）
 void separator(Renderer *r, int x, int y, int w, int inset_left = 0, int inset_right = SP_5);
-// 整行发丝线：左右各留页面边距，用于代替卡片外框
+// 整行主分隔线（4px）：左右各留页面边距，用于区块顶部
 void rule(Renderer *r, int y);
+// 分隔线统一入口：主分隔 4px / 行分隔 2px，均为纯黑（见 RULE_MAIN/RULE_ROW）
+void rule_main(Renderer *r, int x, int y, int w);
+void rule_row(Renderer *r, int x, int y, int w);
 
 // ---- 控件 ----
 // 开关（51x31pt）
@@ -216,8 +241,6 @@ void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, 
 void button(Renderer *r, int x, int y, int w, int h, const char *label, bool filled);
 // 阅读菜单直达入口：图标、文字与触摸热区共用同一矩形。
 void action_item(Renderer *r, int x, int y, int w, int h, Icon ic, const char *label, int id);
-// 底部面板：顶部拖手柄
-void grabber(Renderer *r, int y);
 // 页码圆点：最多显示 max_dots 个，当前实心；id_base < 0 时只做指示，不注册点击热区
 void page_dots(Renderer *r, int cy, int count, int current, int id_base);
 
@@ -231,10 +254,33 @@ void group_header(Renderer *r, int y, const char *title);
 // 分组说明（分组列表下方的小字）
 void group_footer(Renderer *r, int y, const char *text);
 
+// ---- 整页对话框（v4：无弹窗、无 backdrop，全部整页）----
+// 页眉：返回钮 + 46 标题（+ 一行 25 副题，超宽截断）+ 4px 主分隔；
+// 返回内容起始 y（主分隔线所在行，第一行从这里开始，行高 ROW_H=80）。
+// 调用方先 page_background() 铺纸白，并把页面标为 opaque。
+const int FULL_PAGE_TOP = 168;
+int full_page_header(Renderer *r, const char *title, int back_id,
+                     const char *subtitle = nullptr);
+// 整行动作（80 高，40..718 整行可点）：filled=黑底白字（危险确认），
+// chevron=行尾 ›；divider=false 时不画行底 2px 分隔线（末行/紧贴 filled 行时）。
+void full_page_action(Renderer *r, int y, const char *label, int id,
+                      bool chevron = true, bool filled = false, bool divider = true);
+// 整行单选（80 高）：选中 = 7px 左竖线 + 加粗 + 行尾 ✓，不反黑整行；
+// desc 可空，有则标签上移、说明 25 号在下。
+void full_page_choice(Renderer *r, int y, const char *label, const char *desc,
+                      bool selected, int id, bool divider = true);
+// 整行信息字段（80 高，不可点）：左标签 25，右值 28 加粗、超宽截断。
+void full_page_field(Renderer *r, int y, const char *label, const char *value,
+                     bool divider = true);
+// 书签删除撤销条（80 高，贴内容边距 40..718，顶部 4px 主分隔）：
+// 左「已删除」，右「撤销」加粗带下划线、热区 200 宽；
+// only_latest=true 时明示连续删除只能撤销最近一条。
+void undo_bar(Renderer *r, int y, int undo_id, bool only_latest);
+
 // ---- 新版视觉组件 ----
 // 浅灰圆角面板
 void panel(Renderer *r, int x, int y, int w, int h, int radius = R_CARD, uint8_t color = G_CARD);
-// 4px 圆头分隔线，横跨面板容器宽度（x..x+w）
+// 行分隔线（2px，兼容旧调用；color 已忽略，一律纯黑）。新代码用 rule_row/rule_main。
 void rule_full(Renderer *r, int x, int y, int w, uint8_t color = G_RULE);
 // 连续圆角进度条：浅灰轨道 + 墨黑圆头填充
 void progress_bar(Renderer *r, int x, int y, int w, int pct, int h = 16,

@@ -101,8 +101,5 @@ void reading_settings_set_font(int idx);   /* 按字体索引直接选择（字�
 int  reading_settings_get_font_count(void);
 int  reading_settings_get_font_index(void);
 void reading_settings_commit(Renderer *renderer);
-/* 预览/确认暂存：进入设置页时快照，取消时恢复，不提前应用到正文 */
-void reading_settings_snapshot(int out[21]);
-void reading_settings_restore(const int in[21]);
 
 #endif /* READING_SETTINGS_H */

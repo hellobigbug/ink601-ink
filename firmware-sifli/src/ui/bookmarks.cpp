@@ -9,10 +9,27 @@
 namespace
 {
 const int MAX_BM = 32;
-const char *CFG = "/bookmarks.cfg";
+#ifndef BOOKMARKS_CFG_PATH
+#define BOOKMARKS_CFG_PATH "/bookmarks.cfg"   /* 宿主测试可改指临时文件 */
+#endif
+const char *CFG = BOOKMARKS_CFG_PATH;
 BookmarkEntry s_bm[MAX_BM];
 int s_count = 0;
 bool s_loaded = false;
+
+/* 删除撤销快照：只留最近一条。删除先落盘、撤销再插回落盘，
+ * 5 秒窗口内断电/崩机也不会让已删书签复活。 */
+const rt_tick_t UNDO_WINDOW_MS = 5000;
+BookmarkEntry s_undo_entry;
+int s_undo_index = -1;
+rt_tick_t s_undo_at = 0;
+bool s_undo_only_latest = false;   /* 本次快照顶替了上一条未撤销的删除 */
+
+bool undo_expired()
+{
+  return s_undo_index >= 0 &&
+         (rt_tick_t)(rt_tick_get_millisecond() - s_undo_at) >= UNDO_WINDOW_MS;
+}
 
 void save()
 {
@@ -154,7 +171,8 @@ int bookmarks_toggle(const char *path, const char *title, int section, int page,
     int idx = bookmarks_find(path, section, page, offset, permille);
   if (idx >= 0)
   {
-    bookmarks_remove(idx);
+    /* 取消标记也是一次删除，同样给撤销机会。 */
+    bookmarks_remove_undoable(idx);
     return 0;
   }
   if (s_count >= MAX_BM) return -1;
@@ -179,10 +197,61 @@ void bookmarks_remove(int index)
   save();
 }
 
+bool bookmarks_remove_undoable(int index)
+{
+  bookmarks_load();
+  if (index < 0 || index >= s_count) return false;
+  s_undo_only_latest = (s_undo_index >= 0 && !undo_expired());
+  s_undo_entry = s_bm[index];
+  s_undo_index = index;
+  s_undo_at = rt_tick_get_millisecond();
+  bookmarks_remove(index);   /* 立即落盘，快照只管撤销 */
+  return true;
+}
+
+bool bookmarks_undo_pending(void)
+{
+  bookmarks_load();
+  if (undo_expired()) bookmarks_undo_clear();
+  return s_undo_index >= 0;
+}
+
+bool bookmarks_undo_only_latest(void)
+{
+  return bookmarks_undo_pending() && s_undo_only_latest;
+}
+
+void bookmarks_undo_clear(void)
+{
+  s_undo_index = -1;
+  s_undo_only_latest = false;
+}
+
+bool bookmarks_undo_remove(void)
+{
+  if (!bookmarks_undo_pending()) return false;
+  if (s_count >= MAX_BM)
+  {
+    /* 删除后又添加满 32 条：插不回去，撤销作废（界面撤下撤销条）。 */
+    bookmarks_undo_clear();
+    return false;
+  }
+  int at = s_undo_index;
+  if (at > s_count) at = s_count;
+  for (int i = s_count; i > at; i--) s_bm[i] = s_bm[i - 1];
+  s_bm[at] = s_undo_entry;
+  s_count++;
+  bookmarks_undo_clear();
+  save();
+  return true;
+}
+
 void bookmarks_remove_path(const char *path)
 {
   bookmarks_load();
   if (!path || !path[0]) return;
+  /* 整本书的书签都删了，撤销快照不能再把其中一条复活。 */
+  if (s_undo_index >= 0 && !strcmp(s_undo_entry.path, path)) bookmarks_undo_clear();
   bool changed = false;
   for (int i = s_count - 1; i >= 0; --i)
   {
@@ -198,6 +267,11 @@ void bookmarks_replace_path(const char *old_path, const char *new_path)
 {
   bookmarks_load();
   if (!old_path || !new_path || !old_path[0] || !new_path[0]) return;
+  if (s_undo_index >= 0 && !strcmp(s_undo_entry.path, old_path))
+  {
+    strncpy(s_undo_entry.path, new_path, sizeof(s_undo_entry.path) - 1);
+    s_undo_entry.path[sizeof(s_undo_entry.path) - 1] = 0;
+  }
   bool changed = false;
   for (int i = 0; i < s_count; ++i)
   {

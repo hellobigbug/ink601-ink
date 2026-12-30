@@ -67,7 +67,7 @@ static inline uint8_t snap(uint8_t c)
 /* 字重：标题用最粗档，正文/说明用常规档。以前全局字重固定在最粗，
  * 所有文字一样粗，没有层次。 */
 enum { WEIGHT_REG = 1, WEIGHT_BOLD = 2 };
-const int SMALL_BOLD_PX = 24;   /* 小于这个字号一律用粗体 */
+const int SMALL_BOLD_PX = 27;   /* 25/26 小字一律用粗体（规格：小字不用宋体细笔画） */
 
 // ---------------------------------------------------------------------------
 // 基础图元
@@ -279,13 +279,12 @@ void icon(Renderer *r, Icon ic, int cx, int cy, int size, uint8_t color)
  * 绘制和测宽都经过这里，所以所有更小的字号一律按 22 号显示。 */
 const int MIN_TEXT_PX = 22;
 
-/* 字号归一：22 号以下一律按 22 画；22~24 号再放大 2 号（22→24、24→26）。
- * 25 号以上不动，避免标题/大字号布局走样。绘制、测宽、垂直居中都必须用同一个
- * 归一后的字号，否则同一行里请求字号不同的文字基线会错开。 */
+/* 字号归一：只保留 22 号下限。v4 字阶令牌化后请求字号即实际字号
+ * （旧的 22→24/24→26 放大已移除，否则 T_STATUS=24 会画成 26、字号预览失真）。
+ * 绘制、测宽、垂直居中都必须用同一个归一后的字号。 */
 static int norm_px(int px)
 {
   if (px < MIN_TEXT_PX) return MIN_TEXT_PX;
-  if (px <= 24) return px + 2;
   return px;
 }
 
@@ -393,8 +392,7 @@ void text_r(Renderer *r, int right_x, int y_top, const char *s, int px, bool bol
 }
 
 /* 汉字墨迹的中心大约在字形顶部下方 3/4 字号处（思源宋体 26 号：顶部下 8..31 像素）。
- * 字号必须先归一：enter_text 会把 22 画成 24、20 画成 22，按请求字号算出来的顶部
- * 会让同一行里的字高低不齐（底部工具栏“返回/上一张”就是这样错开的）。 */
+ * 字号必须先归一（22 号下限），否则同一行里请求字号不同的文字基线会错开。 */
 static int mid_top(int cy, int px) { return cy - norm_px(px) * 3 / 4; }
 void text_mid(Renderer *r, int x, int cy, const char *s, int px, bool bold, uint8_t color)
 {
@@ -563,19 +561,23 @@ int wrap_lines(Renderer *r, const char *s, int max_w, int px, int bold, int *sta
 // ---------------------------------------------------------------------------
 void fill(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color)
 {
+  (void)radius;   /* v4：无圆角，一律方角 */
   if (color == G_CARD)
   {
-    /* 纯黑白主题：面板/底托统一为「白底 + 2px 黑描边」卡片 */
-    ui_round_fill(r, x, y, w, h, radius, PAPER);
-    ui_round_stroke(r, x, y, w, h, radius, 2, INK);
+    /* v4：面板只是纸白底，不描边、不成卡片；层次交给分隔线 */
+    r->fill_rect(x, y, w, h, PAPER);
     return;
   }
-  ui_round_fill(r, x, y, w, h, radius, snap(color));
+  r->fill_rect(x, y, w, h, snap(color));
 }
 
 void outline(Renderer *r, int x, int y, int w, int h, int radius, int thick)
 {
-  ui_round_stroke(r, x, y, w, h, radius, thick, INK);
+  (void)radius;   /* v4：方框描边 */
+  r->fill_rect(x, y, w, thick, INK);
+  r->fill_rect(x, y + h - thick, w, thick, INK);
+  r->fill_rect(x, y, thick, h, INK);
+  r->fill_rect(x + w - thick, y, thick, h, INK);
 }
 
 /* 圆角矩形内判定（用于在圆角内铺网点） */
@@ -623,24 +625,29 @@ void icon_tile(Renderer *r, int x, int y, Icon ic, int size)
 
 void icon_button(Renderer *r, int cx, int cy, int diameter, Icon ic, int icon_size, bool framed)
 {
-  if (framed)
-  {
-    r->fill_circle(cx, cy, diameter / 2, PAPER);
-    ui_round_stroke(r, cx - diameter / 2, cy - diameter / 2, diameter, diameter, diameter / 2,
-                    HAIR, INK);
-  }
+  (void)diameter; (void)framed;   /* v4：只画图标，不画圆圈底 */
   icon(r, ic, cx, cy, icon_size, INK);
+}
+
+void rule_main(Renderer *r, int x, int y, int w)
+{
+  if (w > 0) r->fill_rect(x, y, w, RULE_MAIN, INK);
+}
+
+void rule_row(Renderer *r, int x, int y, int w)
+{
+  if (w > 0) r->fill_rect(x, y, w, RULE_ROW, INK);
 }
 
 void separator(Renderer *r, int x, int y, int w, int inset_left, int inset_right)
 {
-  const int len = w - inset_left - inset_right;
-  if (len > 0) ui_rule_bar(r, x + inset_left, y, len, INK);
+  (void)inset_left; (void)inset_right;   /* v4：分隔线贯通内容宽，不缩进 */
+  rule_row(r, x, y, w);
 }
 
 void rule(Renderer *r, int y)
 {
-  ui_rule_bar(r, MARGIN, y, CONTENT_W, INK);
+  rule_main(r, MARGIN, y, CONTENT_W);
 }
 
 // ---------------------------------------------------------------------------
@@ -648,41 +655,28 @@ void rule(Renderer *r, int y)
 // ---------------------------------------------------------------------------
 void toggle(Renderer *r, int right_x, int cy, bool on)
 {
-  /* 圆角胶囊开关（全局统一 62×38，与阅读设置 / 快捷面板一致）：圆点四周留 7 像素空隙。
-   * 开 = 黑底白点；关 = 白底黑描边、黑点。 */
-  const int w = 62, h = 38, rad = h / 2, knob = 24, pad = 7;
-  const int x = right_x - w, y = cy - h / 2;
-  if (on)
-  {
-    fill(r, x, y, w, h, rad, G_ACCENT);
-    fill(r, x + w - pad - knob, y + pad, knob, knob, knob / 2, PAPER);
-  }
-  else
-  {
-    fill(r, x, y, w, h, rad, PAPER);
-    ui_round_stroke_ring(r, x, y, w, h, rad, 2, INK);
-    fill(r, x + pad, y + pad, knob, knob, knob / 2, INK);
-  }
+  /* v4：开关是文字，不是胶囊。开 = 加粗「开」，关 = 常规「关」。
+   * 整行可点由调用方注册，文字本身不单独占热区。 */
+  text_mid_r(r, right_x, cy, on ? "开" : "关", T_BODY, on, INK);
 }
 
 void segmented(Renderer *r, int x, int y, int w, int h, const char **labels, int n, int sel,
                int id_base)
 {
   if (n <= 0) return;
-  fill(r, x, y, w, h, h / 2, G_CARD);
+  /* v4：文字标签。选中 = 加粗 + 5px 下划线，底部一条 2px 分隔线贯通。 */
   const int cell = w / n;
-  /* 选中块四周留 5 像素空隙（与阅读设置 / 快捷面板的分段胶囊同一几何） */
-  const int pad = 5;
-  /* sel < 0 表示当前值不在选项里：不画选中块，避免高亮到错误的档位上 */
-  if (sel >= 0 && sel < n)
-    fill(r, x + sel * cell + pad, y + pad, cell - pad * 2, h - pad * 2, (h - pad * 2) / 2,
-         G_ACCENT);
+  r->fill_rect(x, y + h - HAIR, w, HAIR, INK);
   for (int i = 0; i < n; i++)
   {
     const int cx = x + cell * i + cell / 2;
     const bool on = (i == sel);
-    if (on) text_mid_crisp_c(r, cx, y + h / 2, labels[i], T_SUBHEAD, true, PAPER);
-    else text_mid_c(r, cx, y + h / 2, labels[i], T_SUBHEAD, false, G_MUTE);
+    text_mid_c(r, cx, y + h / 2 - 4, labels[i], T_BODY, on, INK);
+    if (on)
+    {
+      const int tw = text_width(r, labels[i], T_BODY, true);
+      r->fill_rect(cx - tw / 2, y + h - SEL_UNDER, tw, SEL_UNDER, INK);
+    }
     g_ui_controls.add(x + cell * i, y, cell, h, id_base + i, UI_CTL_TAP);
   }
 }
@@ -692,16 +686,14 @@ void slider(Renderer *r, int x, int cy, int w, int value, int id)
   if (value < 0) value = 0;
   if (value > 100) value = 100;
   const int kx = x + w * value / 100;
-  /* 未选段细线、已选段粗条：不依赖灰色也能区分 */
-  r->fill_rect(kx, cy - 3, x + w - kx, 6, INK);
-  if (kx - x > 0)
-  {
-    fill(r, x, cy - 4, kx - x, 8, 4, INK);
-  }
-  r->fill_circle(kx, cy, 16, INK);
-  r->fill_circle(kx, cy, 7, PAPER);
-  r->fill_circle(kx, cy, 3, INK);
-  g_ui_controls.add(x - 24, cy - 44, w + 48, 88, id, UI_CTL_DRAG);
+  /* v4：2px 轨道 + 已选段 5px + 方形滑块 */
+  r->fill_rect(x, cy - 1, w, HAIR, INK);
+  if (kx > x) r->fill_rect(x, cy - 2, kx - x, 5, INK);
+  r->fill_rect(kx - 8, cy - 16, 16, 32, INK);
+  /* 脏区覆盖整条轨道+滑块；同行数值/联动选中态若在区外，调用方需
+   * 自行 markDirtyRegion 扩区（并集）或不用局部刷新。 */
+  g_ui_controls.add_region(x - 24, cy - 44, w + 48, 88, id, UI_CTL_DRAG,
+                           x - 16, cy - 24, w + 32, 48);
 }
 
 /* 档位条两端按钮占用：按钮 + 间距 */
@@ -710,52 +702,35 @@ static const int LEVEL_PAD = LEVEL_BTN + 12;
 void level_bar(Renderer *r, int x, int cy, int w, int value, int minus_id, int plus_id,
                int bar_id, uint8_t track)
 {
+  (void)track;
   if (value < 0) value = 0;
   if (value > 100) value = 100;
-  const int b = LEVEL_BTN;           /* 32px 圆角方形，与快捷面板一致 */
-  const int mx = x, px = x + w - b;
-  fill(r, mx, cy - b / 2, b, b, 16, PAPER);
-  if (themeBw()) ui_round_stroke_ring(r, mx, cy - b / 2, b, b, 16, 2, INK);
-  icon(r, IC_MINUS, mx + b / 2, cy, 16, INK);
-  fill(r, px, cy - b / 2, b, b, 16, PAPER);
-  if (themeBw()) ui_round_stroke_ring(r, px, cy - b / 2, b, b, 16, 2, INK);
-  icon(r, IC_PLUS, px + b / 2, cy, 16, INK);
-  g_ui_controls.add(mx, cy - b / 2, b, b, minus_id, UI_CTL_TAP);
-  g_ui_controls.add(px, cy - b / 2, b, b, plus_id, UI_CTL_TAP);
-
-  const int bx0 = x + b + 12;
-  const int bw = w - 2 * (b + 12);
+  /* v4：− 档位条 ＋，不画方块；热区 72px */
+  const int hit = 72;
+  const int mx = x + hit / 2, px = x + w - hit / 2;
+  icon(r, IC_MINUS, mx, cy, 24, INK);
+  icon(r, IC_PLUS, px, cy, 24, INK);
+  /* 脏区覆盖整条档位条（含两端按钮）；同行百分比在区外时调用方扩区。 */
+  g_ui_controls.add_region(mx - hit / 2, cy - hit / 2, hit, hit, minus_id, UI_CTL_TAP,
+                           x, cy - 40, w, 80);
+  g_ui_controls.add_region(px - hit / 2, cy - hit / 2, hit, hit, plus_id, UI_CTL_TAP,
+                           x, cy - 40, w, 80);
+  const int bx0 = x + hit + 12;
+  const int bw = w - 2 * (hit + 12);
   if (bw > 0)
   {
-    /* 单一胶囊轨道：未选中部分为纯色底，黑色填充与轨道同高，两端圆角一致 */
-    /* 进度条圆角与书籍封面一致（5px），不再做成全圆胶囊 */
-    const int bar_rad = 5;
-    if (themeBw())
-    {
-      fill(r, bx0, cy - 8, bw, 16, bar_rad, PAPER);
-      ui_round_stroke(r, bx0, cy - 8, bw, 16, bar_rad, 2, INK);
-      int fw = bw * value / 100;
-      if (fw > 0)
-      {
-        if (fw < 12) fw = 12;
-        if (fw > bw - 4) fw = bw - 4;
-        fill(r, bx0 + 2, cy - 6, fw, 12, bar_rad, INK);
-      }
-    }
-    else
-    {
-      fill(r, bx0, cy - 8, bw, 16, bar_rad, track);
-      const int fw = bw * value / 100;
-      if (fw > 0) fill(r, bx0, cy - 8, fw < 16 ? 16 : fw, 16, bar_rad, INK);
-    }
-    g_ui_controls.add(bx0, cy - 24, bw, 48, bar_id, UI_CTL_TAP);
+    r->fill_rect(bx0, cy - 1, bw, HAIR, INK);
+    const int fw = bw * value / 100;
+    if (fw > 0) r->fill_rect(bx0, cy - 4, fw, 8, INK);
+    g_ui_controls.add_region(bx0, cy - 36, bw, 72, bar_id, UI_CTL_TAP,
+                             x, cy - 40, w, 80);
   }
 }
 
 int level_bar_value_at(int x, int w, int px)
 {
-  const int bx0 = x + LEVEL_BTN + 12;
-  const int bw = w - 2 * (LEVEL_BTN + 12);
+  const int bx0 = x + 72 + 12;
+  const int bw = w - 2 * (72 + 12);
   if (bw <= 0 || px < bx0 || px >= bx0 + bw) return -1;
   int v = (px - bx0) * 100 / bw;
   if (v < 1) v = 1;
@@ -765,33 +740,32 @@ int level_bar_value_at(int x, int w, int px)
 
 void stepper(Renderer *r, int right_x, int cy, const char *value, int minus_id, int plus_id)
 {
-  /* 加减键：白色圆角方块 + 黑色符号，与阅读菜单里的加减键同一样式 */
-  const int d = 48, gap = 84;
-  const int px = right_x - d / 2, mx = px - d - gap;
-  fill(r, mx - d / 2, cy - d / 2, d, d, 16, PAPER);
-  if (themeBw()) ui_round_stroke_ring(r, mx - d / 2, cy - d / 2, d, d, 16, 2, INK);
-  icon(r, IC_MINUS, mx, cy, 20, INK);
-  fill(r, px - d / 2, cy - d / 2, d, d, 16, PAPER);
-  if (themeBw()) ui_round_stroke_ring(r, px - d / 2, cy - d / 2, d, d, 16, 2, INK);
-  icon(r, IC_PLUS, px, cy, 20, INK);
-  /* 数值与同一行的标签共用光学中心 cy（原来的手写偏移让数值比标签低 7px） */
+  /* v4：− 数值 ＋，不画方块。两侧热区各 72px 宽、72px 高。 */
+  const int hit = 72, gap = 84;
+  const int px = right_x - hit / 2, mx = px - gap - hit / 2;
+  icon(r, IC_MINUS, mx, cy, 24, INK);
+  icon(r, IC_PLUS, px, cy, 24, INK);
   text_mid_c(r, (mx + px) / 2, cy, value, T_HEADLINE, true, INK);
-  g_ui_controls.add(mx - d / 2, cy - d / 2, d, d, minus_id, UI_CTL_TAP);
-  g_ui_controls.add(px - d / 2, cy - d / 2, d, d, plus_id, UI_CTL_TAP);
+  /* 脏区覆盖 −/数值/＋ 全宽（数值变化在两按钮之间）。 */
+  g_ui_controls.add_region(mx - hit / 2, cy - hit / 2, hit, hit, minus_id, UI_CTL_TAP,
+                           mx - hit / 2, cy - 40, right_x - (mx - hit / 2), 80);
+  g_ui_controls.add_region(px - hit / 2, cy - hit / 2, hit, hit, plus_id, UI_CTL_TAP,
+                           mx - hit / 2, cy - 40, right_x - (mx - hit / 2), 80);
 }
 
 void button(Renderer *r, int x, int y, int w, int h, const char *label, bool filled)
 {
-  const int rad = h / 2;   /* 按钮是胶囊 */
+  /* v4：主按钮黑底白字方框，次按钮 3px 黑框白底；不用胶囊。 */
   if (filled)
   {
-    fill(r, x, y, w, h, rad, G_ACCENT);
+    r->fill_rect(x, y, w, h, INK);
     text_mid_crisp_c(r, x + w / 2, y + h / 2, label, T_HEADLINE, true, PAPER);
   }
   else
   {
-    fill(r, x, y, w, h, rad, G_CARD);
-    text_mid_c(r, x + w / 2, y + h / 2, label, T_HEADLINE, false, INK);
+    r->fill_rect(x, y, w, h, PAPER);
+    outline(r, x, y, w, h, 0, STROKE);
+    text_mid_c(r, x + w / 2, y + h / 2, label, T_HEADLINE, true, INK);
   }
 }
 
@@ -803,11 +777,6 @@ void action_item(Renderer *r, int x, int y, int w, int h, Icon ic, const char *l
   icon(r, ic, cx, cy - 20, 34, INK);
   text_mid_c(r, cx, cy + 31, label, T_SUBHEAD, true, INK);
   g_ui_controls.add(x, y, w, h, id, UI_CTL_TAP);
-}
-
-void grabber(Renderer *r, int y)
-{
-  fill(r, W / 2 - 28, y, 56, 6, 3, INK);
 }
 
 void page_dots(Renderer *r, int cy, int count, int current, int id_base)
@@ -845,11 +814,10 @@ void large_title(Renderer *r, const char *title)
 
 void nav_bar(Renderer *r, const char *title, int back_id)
 {
-  /* 子页面顶部栏：返回箭头 + 40 号粗体标题（标题在左），两者共用中心 cy=90 */
-  icon(r, IC_CHEVRON_L, 44, 90, 28, INK);
-  text_mid(r, 70, 90, title, 40, true, INK);
-  /* 返回热区收在 56..116：不再压到下面的标签栏（阅读设置的标签栏从 y=120 开始） */
-  if (back_id) g_ui_controls.add(16, 56, 140, 60, back_id, UI_CTL_TAP);
+  /* v4：‹ + 46 号粗体标题，左缘与页面边距对齐，共用中心 cy=90 */
+  icon(r, IC_CHEVRON_L, MARGIN + 12, 90, 28, INK);
+  text_mid(r, MARGIN + 40, 90, title, T_LARGETITLE, true, INK);
+  if (back_id) g_ui_controls.add(0, 44, 200, 76, back_id, UI_CTL_TAP);
 }
 
 void group_header(Renderer *r, int y, const char *title)
@@ -858,19 +826,89 @@ void group_header(Renderer *r, int y, const char *title)
   text(r, MARGIN, y, title, T_FOOTNOTE, false, INK);
 }
 
+int full_page_header(Renderer *r, const char *title, int back_id, const char *subtitle)
+{
+  nav_bar(r, title, back_id);
+  if (subtitle && subtitle[0])
+    text_fit(r, MARGIN, 122, CONTENT_W, subtitle, T_NOTE, false, INK);
+  rule_main(r, MARGIN, FULL_PAGE_TOP, CONTENT_W);
+  return FULL_PAGE_TOP;
+}
+
+void full_page_action(Renderer *r, int y, const char *label, int id, bool chevron,
+                      bool filled, bool divider)
+{
+  const int cy = y + ROW_H / 2;
+  if (filled)
+  {
+    fill(r, MARGIN, y, CONTENT_W, ROW_H, 0, INK);
+    text_crisp(r, MARGIN + 28, y + (ROW_H - T_ROW) / 2, label, T_ROW, true, PAPER);
+    if (chevron) icon(r, IC_CHEVRON_R, LIST_RIGHT - 28, cy, CHEVRON_SIZE, PAPER);
+  }
+  else
+  {
+    text_mid_fit(r, MARGIN, cy, CONTENT_W - (chevron ? 56 : 0), label, T_ROW, true, INK);
+    if (chevron) icon(r, IC_CHEVRON_R, LIST_RIGHT - 4, cy, CHEVRON_SIZE, INK);
+    if (divider) rule_row(r, MARGIN, y + ROW_H - HAIR, CONTENT_W);
+  }
+  g_ui_controls.add(MARGIN, y, CONTENT_W, ROW_H, id, UI_CTL_TAP);
+}
+
+void full_page_choice(Renderer *r, int y, const char *label, const char *desc,
+                      bool selected, int id, bool divider)
+{
+  const int cy = y + ROW_H / 2;
+  const int tx = MARGIN + 28;   /* 全部行同缩进，左竖线出现时文字不移位 */
+  if (selected) r->fill_rect(MARGIN, y + 10, SEL_BAR, ROW_H - 20, INK);
+  if (desc && desc[0])
+  {
+    text_mid_fit(r, tx, cy - 18, CONTENT_W - 28 - 56, label, T_ROW, selected, INK);
+    text_mid_fit(r, tx, cy + 20, CONTENT_W - 28 - 56, desc, T_NOTE, false, INK);
+  }
+  else
+  {
+    text_mid_fit(r, tx, cy, CONTENT_W - 28 - 56, label, T_ROW, selected, INK);
+  }
+  if (selected) icon(r, IC_CHECK, LIST_RIGHT - 28, cy, 28, INK);
+  if (divider) rule_row(r, MARGIN, y + ROW_H - HAIR, CONTENT_W);
+  g_ui_controls.add(MARGIN, y, CONTENT_W, ROW_H, id, UI_CTL_TAP);
+}
+
+void full_page_field(Renderer *r, int y, const char *label, const char *value, bool divider)
+{
+  const int cy = y + ROW_H / 2;
+  text_mid(r, MARGIN, cy, label, T_NOTE, false, INK);
+  text_mid_fit(r, MARGIN + 156, cy, LIST_RIGHT - (MARGIN + 156), value, T_VALUE, true, INK);
+  if (divider) rule_row(r, MARGIN, y + ROW_H - HAIR, CONTENT_W);
+}
+
+void undo_bar(Renderer *r, int y, int undo_id, bool only_latest)
+{
+  fill(r, 0, y, W, ROW_H, 0, PAPER);
+  rule_main(r, MARGIN, y, CONTENT_W);
+  const int cy = y + ROW_H / 2;
+  text_mid_fit(r, MARGIN, cy, CONTENT_W - 200,
+               only_latest ? "已删除，仅可撤销最近一条" : "已删除",
+               only_latest ? T_ROW_DENSE : T_ROW, false, INK);
+  text_mid_r(r, LIST_RIGHT, cy, "撤销", T_ROW, true, INK);
+  const int uw = text_width(r, "撤销", T_ROW, true);
+  r->fill_rect(LIST_RIGHT - uw, cy + 22, uw, SEL_UNDER, INK);
+  g_ui_controls.add(LIST_RIGHT - 200, y, 200, ROW_H, undo_id, UI_CTL_TAP);
+}
+
 void group_footer(Renderer *r, int y, const char *text)
 {
   if (!text || !text[0]) return;
   int starts[4], lens[4];
   char line[192];
-  int n = wrap_lines(r, text, CONTENT_W - SP_5 * 2, T_FOOTNOTE, false, starts, 3, lens);
+  int n = wrap_lines(r, text, CONTENT_W, T_FOOTNOTE, false, starts, 3, lens);
   for (int i = 0; i < n; i++)
   {
     int len = lens[i];
     if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
     memcpy(line, text + starts[i], len);
     line[len] = 0;
-    Kk::text(r, MARGIN + SP_4, y + i * 26, line, T_FOOTNOTE, false, INK);
+    Kk::text(r, MARGIN, y + i * 34, line, T_FOOTNOTE, false, INK);   /* 25 号说明行距 34 */
   }
 }
 
@@ -907,46 +945,19 @@ void panel(Renderer *r, int x, int y, int w, int h, int radius, uint8_t color)
 
 void rule_full(Renderer *r, int x, int y, int w, uint8_t color)
 {
-  if (w <= 4) return;
-  /* 纯黑白主题用参考稿那种细黑分隔线 */
-  (void)color;
-  r->fill_rect(x + 2, y, w - 4, 2, INK);
+  (void)color;   /* 分隔线颜色统一纯黑，旧灰阶参数忽略 */
+  rule_row(r, x, y, w);
 }
 
 void progress_bar(Renderer *r, int x, int y, int w, int pct, int h, uint8_t track, uint8_t fillc)
 {
+  (void)h; (void)track;
   if (pct < 0) pct = 0;
   if (pct > 100) pct = 100;
-  if (h < 6) h = 6;
-  /* 圆角与书籍封面一致：最大 5px，小高度条自动收敛 */
-  int rad = h / 2;
-  if (rad > 5) rad = 5;
-  /* 白底轨道 + 描边，再在内部画墨色填充（描边函数会刷白内腔，须先描边后填充） */
-  fill(r, x, y, w, h, rad, PAPER);
-  if (h >= 12)
-  {
-    ui_round_stroke(r, x, y, w, h, rad, 2, G_RULE);
-    const int fw = (w - 4) * pct / 100;
-    if (fw > 0)
-    {
-      const int ih = h - 4;
-      int irad = rad - 2;
-      if (irad < 1) irad = 1;
-      fill(r, x + 2, y + 2, fw < ih ? ih : fw, ih, irad, fillc);
-    }
-  }
-  else
-  {
-    ui_round_stroke(r, x, y, w, h, rad, 1, G_RULE);
-    const int fw = (w - 2) * pct / 100;
-    if (fw > 0)
-    {
-      int irad = rad - 1;
-      if (irad < 1) irad = 1;
-      fill(r, x + 1, y + 1, fw, h - 2, irad, fillc);
-    }
-  }
-  (void)track;
+  /* v4：5px 方条。轨道用 2px 底线表示总量，填充段 5px 黑。 */
+  r->fill_rect(x, y + 3, w, HAIR, INK);
+  const int fw = w * pct / 100;
+  if (fw > 0) r->fill_rect(x, y, fw, 5, snap(fillc));
 }
 
 void trapezoid_rounded(Renderer *r, int cx, int top, int bottom, int half_top, int half_bottom,
