@@ -15,6 +15,7 @@
 #include "EpubList/EpubList.h"
 #include "ui_choice_page.h"
 #include "ui_settings.h"
+#include "refresh_preset.h"
 #include "font_manager.h"
 #include "Renderer/Renderer.h"
 #include "kk_ui.h"
@@ -64,8 +65,7 @@ enum
   ID_READING_LINE = 3046,
   ID_MARGIN_MODE_BASE = 3047,  // 3047..3048 等宽/自定义
 
-  ID_EFFECT_BASE = 3050,       // 3050..3051 普通/水波纹
-  ID_WIPE_ROW = 3052,
+  ID_REFRESH_PRESET_BASE = 3050, // 3050..3052 刷新预设 清晰/均衡/极速（翻页与显示 tab 共用）
   ID_AUTO_TURN = 3053,
   ID_TURN_MINUS = 3054,
   ID_TURN_PLUS = 3055,
@@ -74,21 +74,28 @@ enum
   ID_LONG_PRESS = 3058,
   ID_GRID_GUIDE = 3059,
   ID_MORE_STATS = 3060,
-  ID_RIPPLE_MINUS = 3061,
-  ID_RIPPLE_PLUS = 3062,
 
-  ID_SIZE_PICK_BASE = 3070,    // 3070..3076 七档字号
-  ID_SIZE_CANCEL = 3078,
-  ID_SIZE_OK = 3079,
+  ID_SIZE_PICK_BASE = 3070,    // 3070..3076 七档字号（即点即生效）
 
   ID_PRESET_BASE = 3080,       // 3080..3083 排版预设：标准 / 紧凑 / 大字 / 网文
+
+  /* 高级排版子视图（排版 tab 内） */
+  ID_ADVANCED_ROW = 3090,      // 高级排版入口行
+  ID_EDGE_BASE = 3091,         // 3091..3093 字缘浓淡 浓墨/标准/锐利
+  ID_HEADING_ALIGN_BASE = 3094,// 3094..3096 标题对齐 左/中/右
+  ID_INDENT_ADJ_MINUS = 3097, ID_INDENT_ADJ_PLUS = 3098,
+  ID_LETTER_MINUS = 3099, ID_LETTER_PLUS = 3100,
+  ID_MARGIN4_BASE = 3101,      // 3101..3108 四边距 上/下/左/右 各 −/＋
+  ID_ADV_PREV = 3110,          // 高级排版分页（13 行 × 80 装不下一屏，两段式）
+  ID_ADV_NEXT = 3111,
 
   /* 书签面板 */
   ID_BM_BG = 3200,
   ID_BM_PANEL = 3201,
   ID_BM_CLOSE = 3202,
   ID_BM_TOGGLE = 3203,
-  ID_BM_ROW_BASE = 3210,       // 3210..3216 一屏 7 行（点行 = 跳转）
+  ID_BM_UNDO = 3204,           /* 删除撤销条「撤销」 */
+  ID_BM_ROW_BASE = 3210,       // 3210..3214 一屏 5 行（点行 = 跳转）
   ID_BM_DEL_BASE = 3225,       // 3225..3231 每行「删除」按钮
 
   /* 手势示例图页 */
@@ -98,29 +105,28 @@ enum
 const int TOP_Y = 880;             // 阅读工具栏底栏
 const int TOP_H = 128;
 
-/* 实验版阅读设置（design/global-ui-v2）：
- * 面板与顶部返回栏左右对齐：x=32..726（同一对边距）、顶 150、底 1008（圆角 30）；
- * 面板内左右留白 40 → 内容 72..686（回落到全局 40 的清单内边距）；
- * 标题行（四段胶囊 tab + 收起按钮）在 y=190..236，下划线 252；
- * 行从 260 起、行高 64。字号二级面板仍用原来的底部药丸导航。 */
-const int TAB_X = 99, TAB_Y = 924, TAB_W = 560, TAB_H = 72;
-const int SHEET_X = Kk::MARGIN, SHEET_W = Kk::CONTENT_W, SHEET_R = 30;   // 32..726
+/* 阅读设置（v4 字号/行高批次）：
+ * 面板 x=40..718、顶 150、底 1008；内容贴边 40..718（行标签左缘 40、右值右缘 718），
+ * 面板只用顶部 4px 主分隔与正文分界，不再画边框盒；
+ * 标题行（四段文字 tab + 收起按钮）在 y=190..236，下划线 252；
+ * 行从 260 起、行高 80（翻页 tab 9 行 = 720，260+720+24=1004 ≤ 1008）。
+ * 高级排版 13 行 × 80 装不下：两段分页（8 + 5 + 分页行）。 */
+const int TAB_X = Kk::MARGIN, TAB_Y = 924, TAB_W = Kk::CONTENT_W, TAB_H = 72;
+const int SHEET_X = Kk::MARGIN, SHEET_W = Kk::CONTENT_W, SHEET_R = 0;   // 40..718，v4 方角
 const int SHEET_TOP = 150, SHEET_BOTTOM_NEW = 1008;
 const int PANEL_BOTTOM_PAD = 24;   /* 内容最后一行下方留白：面板按内容收紧，不再悬空 */
-const int PANEL_PAD = 40;
-const int PANEL_X0 = SHEET_X + PANEL_PAD;              // 72
-const int PANEL_X1 = SHEET_X + SHEET_W - PANEL_PAD;    // 686
+const int PANEL_PAD = 0;   /* 内容贴边：左缘 40 / 右缘 718 */
+const int PANEL_X0 = SHEET_X + PANEL_PAD;              // 40
+const int PANEL_X1 = SHEET_X + SHEET_W - PANEL_PAD;    // 718
 const int TABROW_Y = 190, TABROW_H = 46;
 const int ROW_Y0 = SHEET_TOP + 110;                    // 260
 const int SHEET_BOTTOM = 908;      // 字号二级面板底边（下方留 16 给药丸导航）
 const int BM_SHEET_BOTTOM = 1008;  // 书签面板无导航，落到安全底边
-const int ROW_X0 = 72, ROW_X1 = 686;
-const int ROW_H = 60;
-const int ROW_H_SMALL = 52;
-const int NEW_ROW_H = 64;
+const int ROW_X0 = PANEL_X0, ROW_X1 = PANEL_X1;   /* 与面板内容边距同一体系 */
+const int NEW_ROW_H = Kk::LIST_ROW_H;   // 80：与全站设置行一致
 const int SIZE_OPT_TOP = 296;
-const int BM_ROWS = 7;
-const int BM_ROW_H = 80;
+const int BM_ROWS = 5;   /* 书签行 116（规格）后每页 5 条 */
+const int BM_ROW_H = Kk::ROW_H_BOOKMARK;   // 116
 
 const int kSizes[] = {24, 28, 32, 36, 40, 44, 48};
 const int kSizeCount = 7;
@@ -131,6 +137,9 @@ const int kParas[] = {0, 20, 30, 50, 80};
 const int kParaCount = 5;
 const int kIndents[] = {0, 1, 2, 3};
 const int kIndentCount = 4;
+
+/* 工具栏记住上次停留的 tab（本次开机内）：下次打开直接回到那一栏。 */
+int s_last_toolbar_tab = 3;
 
 int clamp_int(int v, int lo, int hi)
 {
@@ -177,21 +186,26 @@ void text_mid_right_fit(Renderer *r, int right_x, int cy, int max_w, const char 
   Kk::text_mid_r(r, right_x, cy, "…", px, bold, color);
 }
 
+/* v4：方角。填充 = 黑块；未填充 = 纸白 + 2px 方框（浮层与正文的分隔）。 */
 void draw_box(Renderer *r, int x, int y, int w, int h, int radius, bool filled)
 {
+  (void)radius;
   if (filled)
   {
-    ui_round_fill(r, x, y, w, h, radius, Kk::INK);
+    r->fill_rect(x, y, w, h, Kk::INK);
   }
   else
   {
-    ui_round_fill(r, x, y, w, h, radius, Kk::PAPER);
-    ui_round_stroke_ring(r, x, y, w, h, radius, 2, Kk::INK);
+    r->fill_rect(x, y, w, h, Kk::PAPER);
+    r->fill_rect(x, y, w, Kk::HAIR, Kk::INK);
+    r->fill_rect(x, y + h - Kk::HAIR, w, Kk::HAIR, Kk::INK);
+    r->fill_rect(x, y, Kk::HAIR, h, Kk::INK);
+    r->fill_rect(x + w - Kk::HAIR, y, Kk::HAIR, h, Kk::INK);
   }
 }
 
 void draw_capsule(Renderer *r, int x, int y, int w, int h, const char *label, bool filled,
-                  int px = 22)
+                  int px = Kk::T_VALUE)
 {
   draw_box(r, x, y, w, h, h / 2, filled);
   if (filled)
@@ -200,162 +214,95 @@ void draw_capsule(Renderer *r, int x, int y, int w, int h, const char *label, bo
     Kk::text_mid_c(r, x + w / 2, y + h / 2, label, px, true, Kk::INK);
 }
 
-/* 圆形加减键：直径 40，两圆间距 84，右圆右沿贴 686，值在中间。 */
-void draw_stepper_control(Renderer *r, int cy, const char *value, int minus_id, int plus_id)
-{
-  const int d = 40, gap = 84;
-  const int px = ROW_X1 - d / 2;
-  const int mx = px - d - gap;
-  for (int i = 0; i < 2; ++i)
-  {
-    const int cx = (i == 0) ? mx : px;
-    r->fill_circle(cx, cy, d / 2, Kk::PAPER);
-    ui_round_stroke_ring(r, cx - d / 2, cy - d / 2, d, d, d / 2, 2, Kk::INK);
-    r->fill_rect(cx - 6, cy - 1, 12, 2, Kk::INK);
-    if (i == 1) r->fill_rect(cx - 1, cy - 6, 2, 12, Kk::INK);
-  }
-  Kk::text_mid_c(r, (mx + px) / 2, cy, value, 24, true, Kk::INK);
-  if (minus_id > 0) g_ui_controls.add(mx - 24, cy - 24, 48, 48, minus_id, UI_CTL_TAP);
-  if (plus_id > 0) g_ui_controls.add(px - 24, cy - 24, 48, 48, plus_id, UI_CTL_TAP);
-}
-
-/* 胶囊分段：外框白底 2px 环，选中项黑底白字，内缩 6。 */
-void draw_segmented_control(Renderer *r, int cy, const char **labels, int n, int sel,
-                            int cell_w, int h, int id_base)
-{
-  const int w = cell_w * n;
-  const int x = ROW_X1 - w;
-  const int y = cy - h / 2;
-  draw_box(r, x, y, w, h, h / 2, false);
-  const int pad = 6;
-  if (sel >= 0 && sel < n)
-    ui_round_fill(r, x + sel * cell_w + pad, y + pad, cell_w - pad * 2, h - pad * 2,
-                  (h - pad * 2) / 2, Kk::INK);
-  for (int i = 0; i < n; ++i)
-  {
-    const int cx = x + cell_w * i + cell_w / 2;
-    if (i == sel)
-      Kk::text_mid_crisp_c(r, cx, cy, labels[i], 20, true, Kk::PAPER);
-    else
-      Kk::text_mid_c(r, cx, cy, labels[i], 20, false, Kk::INK);
-    if (id_base > 0)
-      g_ui_controls.add(x + cell_w * i, y, cell_w, h, id_base + i, UI_CTL_TAP);
-  }
-}
-
-/* 胶囊开关：60×40，开黑底白钮（偏右），关白底环黑钮（偏左）。 */
-void draw_toggle_switch(Renderer *r, int cy, bool on)
-{
-  const int w = 60, h = 40;
-  const int x = ROW_X1 - w;
-  const int y = cy - h / 2;
-  if (on)
-  {
-    ui_round_fill(r, x, y, w, h, h / 2, Kk::INK);
-    r->fill_circle(x + w - 20, cy, 13, Kk::PAPER);
-  }
-  else
-  {
-    ui_round_fill(r, x, y, w, h, h / 2, Kk::PAPER);
-    ui_round_stroke_ring(r, x, y, w, h, h / 2, 2, Kk::INK);
-    r->fill_circle(x + 20, cy, 13, Kk::INK);
-  }
-}
-
-/* 带箭头行：右对齐值 22 + chevron 22。 */
-void draw_link_value(Renderer *r, int cy, int label_w, const char *value)
-{
-  const int val_right = ROW_X1 - 34;
-  const int max_w = val_right - (ROW_X0 + label_w + 12);
-  text_mid_right_fit(r, val_right, cy, max_w, value, 22, false, Kk::INK);
-  Kk::icon(r, Kk::IC_CHEVRON_R, ROW_X1 - 12, cy, 22, Kk::INK);
-}
-
-void draw_plain_value(Renderer *r, int cy, int label_w, const char *value)
-{
-  const int max_w = ROW_X1 - (ROW_X0 + label_w + 16);
-  text_mid_right_fit(r, ROW_X1, cy, max_w, value, 22, false, Kk::INK);
-}
-
 void row_divider(Renderer *r, int y)
 {
-  r->fill_rect(ROW_X0, y - 1, ROW_X1 - ROW_X0, 2, Kk::INK);
+  Kk::rule_row(r, ROW_X0, y - 1, ROW_X1 - ROW_X0);
 }
 
-/* ---- 实验版面板（内容 56..702，行高 64）的控件 ---- */
+/* ---- 面板（内容 80..678，行高 64）的控件 ---- */
 void new_row_divider(Renderer *r, int y)
 {
-  r->fill_rect(PANEL_X0, y - 1, PANEL_X1 - PANEL_X0, 2, Kk::INK);
+  Kk::rule_row(r, PANEL_X0, y - 1, PANEL_X1 - PANEL_X0);
 }
 
-/* 圆形加减步进器：与快捷面板 / 设置行一致，− 在左、＋ 在右；加号圆右缘贴 PANEL_X1（702，
- * 与开关右缘对齐），两圆关于中间的数值对称（直径 44，圆心到数值中心各 110）。 */
+/* v4 步进器：− 数值 ＋，只画字形，热区 72×72。 */
 void new_stepper(Renderer *r, int cy, const char *value, int minus_id, int plus_id)
 {
-  const int d = 44, half = 110;
-  const int plus_x = PANEL_X1 - d / 2;  /* 加号圆（右）中心 680，右缘 702 */
-  const int minus_x = plus_x - 2 * half; /* 减号圆（左）中心 460 */
-  const int cx[2] = {minus_x, plus_x};
-  for (int i = 0; i < 2; ++i)
-  {
-    r->fill_circle(cx[i], cy, d / 2, Kk::PAPER);
-    ui_round_stroke_ring(r, cx[i] - d / 2, cy - d / 2, d, d, d / 2, 2, Kk::INK);
-    r->fill_rect(cx[i] - 6, cy - 1, 12, 2, Kk::INK);
-    if (i == 1) r->fill_rect(cx[i] - 1, cy - 6, 2, 12, Kk::INK);
-  }
-  Kk::text_mid_c(r, (plus_x + minus_x) / 2, cy, value, 21, true, Kk::INK);
-  if (minus_id > 0) g_ui_controls.add(minus_x - 24, cy - 24, 48, 48, minus_id, UI_CTL_TAP);
-  if (plus_id > 0) g_ui_controls.add(plus_x - 24, cy - 24, 48, 48, plus_id, UI_CTL_TAP);
+  const int plus_x = PANEL_X1 - 36;
+  const int minus_x = plus_x - 220;
+  Kk::icon(r, Kk::IC_MINUS, minus_x, cy, 24, Kk::INK);
+  Kk::icon(r, Kk::IC_PLUS, plus_x, cy, 24, Kk::INK);
+  Kk::text_mid_c(r, (plus_x + minus_x) / 2, cy, value, Kk::T_VALUE, true, Kk::INK);
+  /* 脏区覆盖 −/数值/＋ 全宽：步进只改数值文字，面板其余部分不变
+   * （正文重排在面板下方被盖住，顶部浮动栏不随步进变化）。 */
+  if (minus_id > 0)
+    g_ui_controls.add_region(minus_x - 36, cy - 36, 72, 72, minus_id, UI_CTL_TAP,
+                             minus_x - 36, cy - 40, PANEL_X1 - (minus_x - 36), 80);
+  if (plus_id > 0)
+    g_ui_controls.add_region(plus_x - 36, cy - 36, 72, 72, plus_id, UI_CTL_TAP,
+                             minus_x - 36, cy - 40, PANEL_X1 - (minus_x - 36), 80);
 }
 
-/* 胶囊分段（右对齐 702）：高 42，字号 19 */
+/* v4 分段（右对齐 PANEL_X1）：文字 + 选中下划线，高 42 */
 void new_segmented(Renderer *r, int cy, const char **labels, int n, int sel, int cell_w,
                    int id_base)
 {
   const int w = cell_w * n, h = 42;
   const int x = PANEL_X1 - w;
   const int y = cy - h / 2;
-  draw_box(r, x, y, w, h, h / 2, false);
-  const int pad = 5;
-  if (sel >= 0 && sel < n)
-    ui_round_fill(r, x + sel * cell_w + pad, y + pad, cell_w - pad * 2, h - pad * 2,
-                  (h - pad * 2) / 2, Kk::INK);
+  r->fill_rect(x, y + h - Kk::HAIR, w, Kk::HAIR, Kk::INK);
   for (int i = 0; i < n; ++i)
   {
     const int cx = x + cell_w * i + cell_w / 2;
-    if (i == sel)
-      Kk::text_mid_crisp_c(r, cx, cy, labels[i], 19, true, Kk::PAPER);
-    else
-      Kk::text_mid_c(r, cx, cy, labels[i], 19, false, Kk::INK);
+    const bool on = (i == sel);
+    Kk::text_mid_c(r, cx, cy - 4, labels[i], Kk::T_SECONDARY, on, Kk::INK);
+    if (on)
+    {
+      const int tw = Kk::text_width(r, labels[i], Kk::T_SECONDARY, true);
+      r->fill_rect(cx - tw / 2, y + h - Kk::SEL_UNDER, tw, Kk::SEL_UNDER, Kk::INK);
+    }
     if (id_base > 0)
       g_ui_controls.add(x + cell_w * i, y, cell_w, h, id_base + i, UI_CTL_TAP);
   }
 }
 
-/* 胶囊开关 62×38（右对齐 702） */
+/* v4 文字开关（右对齐 PANEL_X1） */
 void new_toggle(Renderer *r, int cy, bool on)
 {
-  const int w = 62, h = 38;
-  const int x = PANEL_X1 - w, y = cy - h / 2;
-  if (on)
-  {
-    ui_round_fill(r, x, y, w, h, h / 2, Kk::INK);
-    r->fill_circle(x + w - 19, cy, 12, Kk::PAPER);
-  }
-  else
-  {
-    ui_round_fill(r, x, y, w, h, h / 2, Kk::PAPER);
-    ui_round_stroke_ring(r, x, y, w, h, h / 2, 2, Kk::INK);
-    r->fill_circle(x + 19, cy, 12, Kk::INK);
-  }
+  Kk::toggle(r, PANEL_X1, cy, on);
 }
 
-/* 带箭头行：值右对齐 + 箭头；箭头图形右缘贴 PANEL_X1（702），值右缘让开箭头 32 */
+/* 刷新三档预设行 + 后果说明行：显示/翻页 tab 共用同一控件与同一状态。
+ * 兼容模式开着时说明行明示去哪关，选预设不会悄悄改掉它。说明行常驻，
+ * 切换档位不引起布局偏移。返回下一行 y。 */
+int draw_refresh_preset_rows(Renderer *r, int y)
+{
+  const UiSettingsData &s = ui_settings();
+  const int cy = y + NEW_ROW_H / 2;
+  Kk::text_mid(r, PANEL_X0, cy, "刷新预设", Kk::T_ROW, true, Kk::INK);
+  static const char *kPresets[3] = {"清晰", "均衡", "极速"};
+  new_segmented(r, cy, kPresets, 3, refresh_preset_clamp(s.refresh_preset), 110,
+                ID_REFRESH_PRESET_BASE);
+  y += NEW_ROW_H;
+  new_row_divider(r, y);
+  static const char *kDesc[3] = {"每页清残影全刷，字缘最细致",
+                                 "每 5 页清残影，自动波形（推荐）",
+                                 "每 20 页清残影，快速波形，字缘略硬"};
+  const char *hint = s.official_refresh
+                         ? "兼容模式已开启，在设置的高级实验中关闭"
+                         : kDesc[refresh_preset_clamp(s.refresh_preset)];
+  Kk::text_mid(r, PANEL_X0, y + NEW_ROW_H / 2, hint, Kk::T_NOTE, false, Kk::G_SUB);
+  y += NEW_ROW_H;
+  new_row_divider(r, y);
+  return y;
+}
+
+/* 带箭头行：值右对齐 + 箭头；箭头图形右缘贴 PANEL_X1，值右缘让开箭头 32 */
 void new_link_value(Renderer *r, int cy, const char *value)
 {
   const int val_right = PANEL_X1 - 32;
-  text_mid_right_fit(r, val_right, cy, 240, value, 21, false, Kk::INK);
-  /* 图标 20：24 栅格内右尖在 x=16，右缘 = cx + (16-12)*20/24 = cx + 3.3 → cx = 702 - 3 */
+  text_mid_right_fit(r, val_right, cy, 300, value, Kk::T_VALUE, false, Kk::INK);
+  /* 图标 20 右尖约在 cx+3 → cx = PANEL_X1 - 3 */
   Kk::icon(r, Kk::IC_CHEVRON_R, PANEL_X1 - 3, cy, 20, Kk::INK);
 }
 
@@ -365,42 +312,42 @@ void draw_sheet_console(Renderer *r, int top, const char *title, bool back,
 {
   /* 浮层下面是真实阅读页：先把面板以下的正文盖成纸白，和设计稿一致。 */
   r->fill_rect(0, top, Kk::W, Kk::H - top, Kk::PAPER);
-  draw_box(r, SHEET_X, top, SHEET_W, SHEET_BOTTOM - top, SHEET_R, false);
+  Kk::rule_main(r, SHEET_X, top, SHEET_W);
   g_ui_controls.add(SHEET_X, top, SHEET_W, SHEET_BOTTOM - top, ID_SET_PANEL, UI_CTL_TAP);
-  Kk::grabber(r, top + 14);
   int tx = ROW_X0;
   if (back)
   {
     Kk::icon(r, Kk::IC_CHEVRON_L, 64, top + 68, 24, Kk::INK);
     tx = 88;
-    if (back_id > 0) g_ui_controls.add(32, top, 150, 98, back_id, UI_CTL_TAP);
+    if (back_id > 0) g_ui_controls.add(SHEET_X, top, 150, 98, back_id, UI_CTL_TAP);
   }
-  Kk::text_mid(r, tx, top + 68, title, 34, true, Kk::INK);
+  Kk::text_mid(r, tx, top + 68, title, Kk::T_SHEET_TITLE, true, Kk::INK);
   const int bw = 104, bh = 46;
   const int bx = SHEET_X + SHEET_W - 28 - bw;
   const int by = top + 45;
-  draw_capsule(r, bx, by, bw, bh, right_label, false, 20);
+  draw_capsule(r, bx, by, bw, bh, right_label, false, Kk::T_VALUE);
   if (right_id > 0) g_ui_controls.add(bx, by, bw, bh, right_id, UI_CTL_TAP);
-  r->fill_rect(ROW_X0, top + 98 - 1, ROW_X1 - ROW_X0, 2, Kk::INK);
+  Kk::rule_row(r, ROW_X0, top + 98 - 1, ROW_X1 - ROW_X0);
 }
 
-/* 底部药丸一级目录：四项纯文字，选中项黑底白字胶囊。 */
+/* v4 底部一级目录：四项文字，选中加粗 + 下划线，顶部 2px 线贯通内容宽。 */
 void draw_console_tabs(Renderer *r, int active)
 {
   static const char *kTabs[4] = {"字体", "排版", "显示", "翻页"};
-  draw_box(r, TAB_X, TAB_Y, TAB_W, TAB_H, TAB_H / 2, false);
+  Kk::rule_row(r, TAB_X, TAB_Y, TAB_W);
   const int cell = TAB_W / 4;
   for (int i = 0; i < 4; ++i)
   {
     const int x = TAB_X + cell * i;
-    if (i == active)
-      ui_round_fill(r, x + 8, TAB_Y + 8, cell - 16, TAB_H - 16, (TAB_H - 16) / 2, Kk::INK);
     const int cx = x + cell / 2;
     const int cy = TAB_Y + TAB_H / 2;
-    if (i == active)
-      Kk::text_mid_crisp_c(r, cx, cy, kTabs[i], 26, true, Kk::PAPER);
-    else
-      Kk::text_mid_c(r, cx, cy, kTabs[i], 26, false, Kk::INK);
+    const bool on = (i == active);
+    Kk::text_mid_c(r, cx, cy - 4, kTabs[i], Kk::T_TAB, on, Kk::INK);
+    if (on)
+    {
+      const int tw = Kk::text_width(r, kTabs[i], Kk::T_TAB, true);
+      r->fill_rect(cx - tw / 2, TAB_Y + TAB_H - Kk::SEL_UNDER, tw, Kk::SEL_UNDER, Kk::INK);
+    }
     g_ui_controls.add(x, TAB_Y - 6, cell, TAB_H + 12, ID_TAB_BASE + i, UI_CTL_TAP);
   }
 }
@@ -437,7 +384,11 @@ void format_file_size(const char *path, char *out, int out_sz)
 
 /* ============================ ReaderToolbarPage ============================ */
 
-ReaderToolbarPage::ReaderToolbarPage(PageReader *readerPage) : m_page(readerPage) {}
+ReaderToolbarPage::ReaderToolbarPage(PageReader *readerPage, bool full_page, int initial_tab)
+    : m_page(readerPage), m_full_page(full_page),
+      m_tab(initial_tab >= 0 && initial_tab <= 3 ? initial_tab : s_last_toolbar_tab)
+{
+}
 
 int ReaderToolbarPage::fontBold() const
 {
@@ -480,7 +431,12 @@ void ReaderToolbarPage::finishSettings(UiApp &app)
 
 void ReaderToolbarPage::handleBack(UiApp &app)
 {
-  if (m_view == VIEW_SETTINGS)
+  if (m_view == VIEW_SETTINGS && m_advanced)
+  {
+    m_advanced = false;
+    app.markDirty();
+  }
+  else if (m_view == VIEW_SETTINGS)
   {
     finishSettings(app);
   }
@@ -509,22 +465,6 @@ void ReaderToolbarPage::openFontPicker(UiApp &app)
                             [](int pick) {
                               reading_settings_set_font(pick);
                               reading_settings_save_deferred();
-                            }));
-}
-
-void ReaderToolbarPage::openWipePicker(UiApp &app)
-{
-  static const UiChoiceOption opts[] = {
-      {"每 1 页", nullptr}, {"每 5 页", nullptr}, {"每 10 页", nullptr}, {"每 20 页", nullptr},
-      {"每 30 页", nullptr}, {"不强制", nullptr}};
-  static const int vals[] = {1, 5, 10, 20, 30, 0};
-  int sel = 5;
-  for (int i = 0; i < 6; ++i)
-    if (vals[i] == ui_settings().page_wipe) sel = i;
-  app.push(new UiChoicePage("全刷间隔", "每隔多少页做一次整屏清理", opts, 6, sel,
-                            [](int pick) {
-                              ui_settings().page_wipe = vals[pick];
-                              ui_settings_save_deferred();
                             }));
 }
 
@@ -587,14 +527,30 @@ void ReaderToolbarPage::draw(UiApp &app, Renderer *r)
     drawSizeOptions(r);
   else
     drawSettings(r);
-  /* 顶部浮动栏随阅读设置浮层出现：正常阅读时阅读页全屏，不画返回栏。 */
-  if (m_page) ui_draw_reader_top_bar(r, m_page);
+  if (m_full_page)
+  {
+    /* 整页形态：面板上方是标题/返回（与系统设置子页同款），内容与浮层共用。 */
+    Kk::nav_bar(r, "阅读设置", ID_SET_BACK);
+  }
+  else if (m_page)
+  {
+    /* 顶部浮动栏随阅读设置浮层出现：正常阅读时阅读页全屏，不画返回栏。 */
+    ui_draw_reader_top_bar(r, m_page);
+  }
   ui_gray_end();
 }
 
-/* 实验版阅读设置面板（design/global-ui-v2）：
- * 面板 32..726 × 150..1008（与顶部返回栏同边距），圆角 30；grabber、标题行（四段胶囊 tab +
- * 收起按钮）、下划线；默认展开「翻页」分栏（m_tab 默认 3）；点 tab 切换分栏，点「收起」保存并关闭。 */
+int ReaderToolbarPage::settingsRowCount(int tab) const
+{
+  if (tab == 0) return 3;                   // 字号/阅读字体/字重
+  if (tab == 1) return m_advanced ? 9 : 4;  // 高级排版两段分页：8 行 + 分页行（第 2 段 5 行 + 分页行，面板高不变防跳动）
+  if (tab == 2) return 6;                   // 刷新预设+说明/书内图片/全屏沉浸/原书样式/阅读线
+  return m_full_page ? 8 : 9;               // 翻页：预设+说明/自动/间隔/手势x3/示例（+统计，整页无书上下文不显示）
+}
+
+/* 阅读设置面板（v4）：浮层与整页共用。
+ * 面板 40..718 × 150..1008，方角；标题行四段文字标签 + 收起/返回按钮；
+ * 点 tab 切换分栏，改动即时生效。 */
 void ReaderToolbarPage::drawSettings(Renderer *r)
 {
   static const char *kTabs[4] = {"字体", "排版", "显示", "翻页"};
@@ -603,41 +559,38 @@ void ReaderToolbarPage::drawSettings(Renderer *r)
 
   /* 先把状态栏以下盖成纸白，再按内容高度画面板 */
   r->fill_rect(0, Kk::STATUS_H, Kk::W, Kk::H - Kk::STATUS_H, Kk::PAPER);
-  int rows = 2;
-  if (tab == 0) rows = 5;
-  else if (tab == 1) rows = 8;
-  else if (tab == 3) rows = 10;
+  const int rows = settingsRowCount(tab);
   int bottom = ROW_Y0 + rows * NEW_ROW_H + PANEL_BOTTOM_PAD;
   if (bottom > SHEET_BOTTOM_NEW) bottom = SHEET_BOTTOM_NEW;
-  draw_box(r, SHEET_X, SHEET_TOP, SHEET_W, bottom - SHEET_TOP, SHEET_R, false);
+  Kk::rule_main(r, SHEET_X, SHEET_TOP, SHEET_W);
   g_ui_controls.add(SHEET_X, SHEET_TOP, SHEET_W, bottom - SHEET_TOP, ID_SET_PANEL, UI_CTL_TAP);
-  Kk::grabber(r, SHEET_TOP + 14);
 
-  /* 标题行：四段胶囊（每段 116 宽、间距 12）+ 右侧收起按钮 96×46 */
+  /* 标题行：四段文字标签（选中加粗 + 下划线）+ 右侧收起/返回按钮 */
   for (int i = 0; i < 4; ++i)
   {
     const int x = PANEL_X0 + i * 128;
-    if (i == tab)
+    const bool on = (i == tab);
+    Kk::text_mid_c(r, x + 58, TABROW_Y + TABROW_H / 2 - 4, kTabs[i], Kk::T_TAB, on, Kk::INK);
+    if (on)
     {
-      ui_round_fill(r, x, TABROW_Y, 116, TABROW_H, TABROW_H / 2, Kk::INK);
-      Kk::text_mid_crisp_c(r, x + 58, TABROW_Y + TABROW_H / 2, kTabs[i], 21, true, Kk::PAPER);
-    }
-    else
-    {
-      Kk::text_mid_c(r, x + 58, TABROW_Y + TABROW_H / 2, kTabs[i], 21, false, Kk::INK);
+      const int tw = Kk::text_width(r, kTabs[i], Kk::T_TAB, true);
+      r->fill_rect(x + 58 - tw / 2, TABROW_Y + TABROW_H - Kk::SEL_UNDER, tw,
+                   Kk::SEL_UNDER, Kk::INK);
     }
     g_ui_controls.add(x - 4, TABROW_Y - 4, 124, TABROW_H + 8, ID_TAB_BASE + i, UI_CTL_TAP);
   }
   {
     const int bw = 104, bh = 46;
     const int bx = PANEL_X1 - bw, by = TABROW_Y;
-    draw_capsule(r, bx, by, bw, bh, "收起", false, 22);
+    draw_capsule(r, bx, by, bw, bh, m_full_page ? "返回" : "收起", false, Kk::T_VALUE);
     g_ui_controls.add(bx, by, bw, bh, ID_SET_CLOSE, UI_CTL_TAP);
   }
   new_row_divider(r, TABROW_Y + 62);
 
   if (tab == 0)
     drawSettingsTabFont(r, SHEET_TOP);
+  else if (tab == 1 && m_advanced)
+    drawAdvancedTypeset(r, SHEET_TOP);
   else if (tab == 1)
     drawSettingsTabLayout(r, SHEET_TOP);
   else if (tab == 2)
@@ -652,10 +605,10 @@ void ReaderToolbarPage::drawSettingsTabFont(Renderer *r, int top)
   int y = ROW_Y0;
   const int RH = NEW_ROW_H;
   const int LX0 = PANEL_X0;
-  /* 1) 字号：圆形加减 + 点整行打开二级选项 */
+  /* 1) 字号：加减步进 + 点整行打开二级选项（高频，tab 首行） */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "字号", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "字号", Kk::T_ROW, true, Kk::INK);
     char vb[16];
     rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_size());
     new_stepper(r, cy, vb, ID_SIZE_MINUS, ID_SIZE_PLUS);
@@ -663,43 +616,22 @@ void ReaderToolbarPage::drawSettingsTabFont(Renderer *r, int top)
     y += RH;
     new_row_divider(r, y);
   }
-  /* 2) 阅读字体：带箭头行 → 现有字体选择页 */
+  /* 2) 阅读字体：带箭头行 → 字体选择页 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "阅读字体", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "阅读字体", Kk::T_ROW, true, Kk::INK);
     new_link_value(r, cy, reading_settings_get_font_name());
     g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_FONT_ROW, UI_CTL_TAP);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 3) 字重：细 / 中 / 粗 */
+  /* 3) 字重：细 / 中 / 粗（抗锯齿/笔画微调等专家项在排版→高级排版） */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "字重", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "字重", Kk::T_ROW, true, Kk::INK);
     static const char *kBoldLabels[3] = {"细", "中", "粗"};
     const int sel = clamp_int(reading_settings_get_bold(), 0, 2);
     new_segmented(r, cy, kBoldLabels, 3, sel, 96, ID_BOLD_BASE);
-    y += RH;
-    new_row_divider(r, y);
-  }
-  /* 4) 抗锯齿 */
-  {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "抗锯齿", 23, true, Kk::INK);
-    new_toggle(r, cy, reading_settings_get_antialias() != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_AA, UI_CTL_TAP);
-    y += RH;
-    new_row_divider(r, y);
-  }
-  /* 5) 笔画微调 */
-  {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "笔画微调", 23, true, Kk::INK);
-    const int fine = reading_settings_get_stroke_fine();
-    char vb[16];
-    if (fine >= 0) rt_snprintf(vb, sizeof(vb), "+%d", fine);
-    else rt_snprintf(vb, sizeof(vb), "%d", fine);
-    new_stepper(r, cy, vb, ID_FINE_MINUS, ID_FINE_PLUS);
   }
 }
 
@@ -709,20 +641,20 @@ void ReaderToolbarPage::drawSettingsTabLayout(Renderer *r, int top)
   int y = ROW_Y0;
   const int RH = NEW_ROW_H;
   const int LX0 = PANEL_X0;
-  /* 0) 排版预设：一键套用常用组合（参照 Kindle Themes / 掌阅排版预设） */
+  /* 0) 排版预设：主入口，一键套用常用组合 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "排版预设", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "排版预设", Kk::T_ROW, true, Kk::INK);
     static const char *kPresets[4] = {"标准", "紧凑", "大字", "网文"};
     const int sel = reading_settings_match_preset();
     new_segmented(r, cy, kPresets, 4, sel, 88, ID_PRESET_BASE);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 1) 行距 */
+  /* 1) 行距（高频，紧随预设） */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "行距", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "行距", Kk::T_ROW, true, Kk::INK);
     const int sp = reading_settings_get_spacing();
     char vb[16];
     rt_snprintf(vb, sizeof(vb), "%d.%d", sp / 10, sp % 10);
@@ -730,63 +662,177 @@ void ReaderToolbarPage::drawSettingsTabLayout(Renderer *r, int top)
     y += RH;
     new_row_divider(r, y);
   }
-  /* 2) 段距 */
+  /* 2) 边距（单值：左右同调；四边独立在高级排版） */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "段距", 23, true, Kk::INK);
-    char vb[16];
-    rt_snprintf(vb, sizeof(vb), "%d%%", reading_settings_get_para());
-    new_stepper(r, cy, vb, ID_PARA_MINUS, ID_PARA_PLUS);
-    y += RH;
-    new_row_divider(r, y);
-  }
-  /* 3) 段首缩进 */
-  {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "段首缩进", 23, true, Kk::INK);
-    char vb[16];
-    rt_snprintf(vb, sizeof(vb), "%d 字", clamp_int(reading_settings_get_indent(), 0, 3));
-    new_stepper(r, cy, vb, ID_INDENT_MINUS, ID_INDENT_PLUS);
-    y += RH;
-    new_row_divider(r, y);
-  }
-  /* 4) 左右边距 */
-  {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "左右边距", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "边距", Kk::T_ROW, true, Kk::INK);
     char vb[16];
     rt_snprintf(vb, sizeof(vb), "%d", reading_settings_get_margin_left());
     new_stepper(r, cy, vb, ID_MARGIN_MINUS, ID_MARGIN_PLUS);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 5) 边距模式 */
+  /* 3) 高级排版入口：专家项都在子视图里，日常面不占行 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "边距模式", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "高级排版", Kk::T_ROW, true, Kk::INK);
+    new_link_value(r, cy, "");
+    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_ADVANCED_ROW, UI_CTL_TAP);
+    y += RH;
+    new_row_divider(r, y);
+  }
+}
+
+/* 高级排版子视图：专家项集中一区，日常 tab 只留高频项。
+ * 13 行 × 80 装不下一屏（260 起仅容 9 行），两段分页：第 1 段 8 行
+ * （笔画微调..段首缩进），第 2 段 5 行（边距模式 + 四边距），末尾分页行。
+ * 两段面板高一致（9 行），翻段不引起布局偏移。 */
+void ReaderToolbarPage::drawAdvancedTypeset(Renderer *r, int top)
+{
+  (void)top;
+  int y = ROW_Y0;
+  const int RH = NEW_ROW_H;   /* 80：与四 tab 同一行高 */
+  const int LX0 = PANEL_X0;
+  char vb[24];
+  if (m_adv_page < 0) m_adv_page = 0;
+  if (m_adv_page > 1) m_adv_page = 1;
+  int adv_idx = 0;
+  auto adv_show = [&](int i) { return (i < 8) == (m_adv_page == 0); };
+  /* 1) 笔画微调 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "笔画微调", Kk::T_ROW, true, Kk::INK);
+    const int fine = reading_settings_get_stroke_fine();
+    if (fine >= 0) rt_snprintf(vb, sizeof(vb), "+%d", fine);
+    else rt_snprintf(vb, sizeof(vb), "%d", fine);
+    new_stepper(r, cy, vb, ID_FINE_MINUS, ID_FINE_PLUS);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 2) 字缘浓淡 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "字缘浓淡", Kk::T_ROW, true, Kk::INK);
+    static const char *kEdge[3] = {"浓墨", "标准", "锐利"};
+    new_segmented(r, cy, kEdge, 3, clamp_int(reading_settings_get_edge(), 0, 2), 96,
+                  ID_EDGE_BASE);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 3) 抗锯齿 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "抗锯齿", Kk::T_ROW, true, Kk::INK);
+    new_toggle(r, cy, reading_settings_get_antialias() != 0);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_AA, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 4) 标题对齐 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "标题对齐", Kk::T_ROW, true, Kk::INK);
+    static const char *kAlign[3] = {"左", "中", "右"};
+    new_segmented(r, cy, kAlign, 3,
+                  clamp_int(reading_settings_get_heading_align(), 0, 2), 96,
+                  ID_HEADING_ALIGN_BASE);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 5) 缩进微调 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "缩进微调", Kk::T_ROW, true, Kk::INK);
+    rt_snprintf(vb, sizeof(vb), "%d px", reading_settings_get_indent_adjust());
+    new_stepper(r, cy, vb, ID_INDENT_ADJ_MINUS, ID_INDENT_ADJ_PLUS);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 6) 字间距 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "字间距", Kk::T_ROW, true, Kk::INK);
+    rt_snprintf(vb, sizeof(vb), "%d px", reading_settings_get_letter());
+    new_stepper(r, cy, vb, ID_LETTER_MINUS, ID_LETTER_PLUS);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 段距 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "段距", Kk::T_ROW, true, Kk::INK);
+    char vb[16];
+    rt_snprintf(vb, sizeof(vb), "%d%%", reading_settings_get_para());
+    new_stepper(r, cy, vb, ID_PARA_MINUS, ID_PARA_PLUS);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 段首缩进 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "段首缩进", Kk::T_ROW, true, Kk::INK);
+    char vb[16];
+    rt_snprintf(vb, sizeof(vb), "%d 字", clamp_int(reading_settings_get_indent(), 0, 3));
+    new_stepper(r, cy, vb, ID_INDENT_MINUS, ID_INDENT_PLUS);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 7) 边距模式 */
+  if (adv_show(adv_idx++))
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "边距模式", Kk::T_ROW, true, Kk::INK);
     static const char *kModes[2] = {"等宽", "自定义"};
     const int sel = reading_settings_get_equal_margins() ? 0 : 1;
     new_segmented(r, cy, kModes, 2, sel, 110, ID_MARGIN_MODE_BASE);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 6) 原书样式 */
+  /* 8-11) 四边距独立（上/下/左/右）：整组在第 2 段 */
+  if (adv_show(adv_idx++))
   {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "原书样式", 23, true, Kk::INK);
-    new_toggle(r, cy, reading_settings_get_original_style() != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_ORIGINAL, UI_CTL_TAP);
-    y += RH;
-    new_row_divider(r, y);
+    static const char *kLabels[4] = {"上边距", "下边距", "左边距", "右边距"};
+    const int vals[4] = {reading_settings_get_margin_top(),
+                         reading_settings_get_margin_bottom(),
+                         reading_settings_get_margin_left(),
+                         reading_settings_get_margin_right()};
+    for (int i = 0; i < 4; ++i)
+    {
+      const int cy = y + RH / 2;
+      Kk::text_mid(r, LX0, cy, kLabels[i], Kk::T_ROW, true, Kk::INK);
+      rt_snprintf(vb, sizeof(vb), "%d", vals[i]);
+      new_stepper(r, cy, vb, ID_MARGIN4_BASE + i * 2, ID_MARGIN4_BASE + i * 2 + 1);
+      y += RH;
+      if (i < 3) new_row_divider(r, y);
+    }
   }
-  /* 7) 阅读线 */
+  /* 分页行：上一段 / 下一段 + 段码，行高与设置行一致 */
   {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "阅读线", 23, true, Kk::INK);
-    static const char *kLines[3] = {"无", "虚线", "点线"};
-    const int sel = clamp_int(reading_settings_get_reading_line(), 0, 2);
-    new_link_value(r, cy, kLines[sel]);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_READING_LINE, UI_CTL_TAP);
+    const int py = ROW_Y0 + 8 * RH;
+    const int cy = py + RH / 2;
+    Kk::rule_row(r, PANEL_X0, py - 1, PANEL_X1 - PANEL_X0);
+    if (m_adv_page > 0)
+    {
+      Kk::text_mid(r, LX0, cy, "‹ 上一段", Kk::T_ROW, true, Kk::INK);
+      g_ui_controls.add(LX0, py, 220, RH, ID_ADV_PREV, UI_CTL_TAP);
+    }
+    char pg[16];
+    rt_snprintf(pg, sizeof(pg), "%d / 2", m_adv_page + 1);
+    Kk::text_mid_c(r, Kk::W / 2, cy, pg, Kk::T_SECONDARY, false, Kk::INK);
+    if (m_adv_page < 1)
+    {
+      Kk::text_mid_r(r, PANEL_X1, cy, "下一段 ›", Kk::T_ROW, true, Kk::INK);
+      g_ui_controls.add(PANEL_X1 - 220, py, 220, RH, ID_ADV_NEXT, UI_CTL_TAP);
+    }
   }
 }
 
@@ -796,21 +842,46 @@ void ReaderToolbarPage::drawSettingsTabDisplay(Renderer *r, int top)
   int y = ROW_Y0;
   const int RH = NEW_ROW_H;
   const int LX0 = PANEL_X0;
-  /* 1) 书内图片 */
+  /* 1) 刷新预设（与翻页 tab 同一控件/状态）+ 说明行 */
+  y = draw_refresh_preset_rows(r, y);
+  /* 2) 书内图片 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "书内图片", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "书内图片", Kk::T_ROW, true, Kk::INK);
     new_toggle(r, cy, reading_settings_get_book_images() != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_BOOK_IMAGES, UI_CTL_TAP);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_BOOK_IMAGES, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 2) 全屏沉浸 */
+  /* 3) 全屏沉浸 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "全屏沉浸", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "全屏沉浸", Kk::T_ROW, true, Kk::INK);
     new_toggle(r, cy, reading_settings_get_immersive() != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_IMMERSIVE, UI_CTL_TAP);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_IMMERSIVE, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 4) 原书样式 */
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "原书样式", Kk::T_ROW, true, Kk::INK);
+    new_toggle(r, cy, reading_settings_get_original_style() != 0);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_ORIGINAL, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
+    y += RH;
+    new_row_divider(r, y);
+  }
+  /* 5) 阅读线 */
+  {
+    const int cy = y + RH / 2;
+    Kk::text_mid(r, LX0, cy, "阅读线", Kk::T_ROW, true, Kk::INK);
+    static const char *kLines[3] = {"无", "虚线", "点线"};
+    const int sel = clamp_int(reading_settings_get_reading_line(), 0, 2);
+    new_link_value(r, cy, kLines[sel]);
+    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_READING_LINE, UI_CTL_TAP);
   }
 }
 
@@ -821,96 +892,73 @@ void ReaderToolbarPage::drawSettingsTabTurn(Renderer *r, int top)
   int y = ROW_Y0;
   const int RH = NEW_ROW_H;
   const int LX0 = PANEL_X0;
-  /* 1) 翻页效果 */
+  /* 1) 刷新预设（与显示 tab 同一控件/状态）+ 说明行。
+   * 旧的翻页效果/全刷间隔控件已移除，底层参数由预设统一驱动。 */
+  y = draw_refresh_preset_rows(r, y);
+  /* 2) 自动翻页 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "翻页效果", 23, true, Kk::INK);
-    static const char *kEffects[2] = {"普通", "水波纹"};
-    new_segmented(r, cy, kEffects, 2, s.ripple_every_page ? 1 : 0, 142, ID_EFFECT_BASE);
-    y += RH;
-    new_row_divider(r, y);
-  }
-  /* 2) 波纹步数 */
-  {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "波纹步数", 23, true, Kk::INK);
-    char vb[24];
-    rt_snprintf(vb, sizeof(vb), "%d 步", clamp_int(s.ripple_steps, 1, 32));
-    new_stepper(r, cy, vb, ID_RIPPLE_MINUS, ID_RIPPLE_PLUS);
-    y += RH;
-    new_row_divider(r, y);
-  }
-  /* 3) 全刷间隔 */
-  {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "全刷间隔", 23, true, Kk::INK);
-    char vb[24];
-    if (s.page_wipe > 0) rt_snprintf(vb, sizeof(vb), "每 %d 页", s.page_wipe);
-    else rt_snprintf(vb, sizeof(vb), "不强制");
-    new_link_value(r, cy, vb);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_WIPE_ROW, UI_CTL_TAP);
-    y += RH;
-    new_row_divider(r, y);
-  }
-  /* 4) 自动翻页 */
-  {
-    const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "自动翻页", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "自动翻页", Kk::T_ROW, true, Kk::INK);
     new_toggle(r, cy, s.auto_turn != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_AUTO_TURN, UI_CTL_TAP);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_AUTO_TURN, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 5) 翻页间隔 */
+  /* 3) 翻页间隔（5 秒一档） */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "翻页间隔", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "翻页间隔", Kk::T_ROW, true, Kk::INK);
     char vb[24];
     rt_snprintf(vb, sizeof(vb), "%d 秒", s.turn_sec);
     new_stepper(r, cy, vb, ID_TURN_MINUS, ID_TURN_PLUS);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 6) 左右翻转 */
+  /* 4) 左右翻转 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "左右翻转", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "左右翻转", Kk::T_ROW, true, Kk::INK);
     new_toggle(r, cy, s.flip_left_next != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_FLIP_LEFT_NEXT, UI_CTL_TAP);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_FLIP_LEFT_NEXT, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 7) 上下滑动翻页 */
+  /* 5) 上下滑动翻页 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "上下滑动翻页", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "上下滑动翻页", Kk::T_ROW, true, Kk::INK);
     new_toggle(r, cy, s.vert_swipe_page != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_VERT_SWIPE, UI_CTL_TAP);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_VERT_SWIPE, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 8) 长按呼出菜单 */
+  /* 6) 长按呼出菜单 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "长按呼出菜单", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "长按呼出菜单", Kk::T_ROW, true, Kk::INK);
     new_toggle(r, cy, s.long_press_menu != 0);
-    g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_LONG_PRESS, UI_CTL_TAP);
+    g_ui_controls.add_region(LX0, y, PANEL_X1 - LX0, RH, ID_LONG_PRESS, UI_CTL_TAP,
+                             PANEL_X1 - 96, y, 96, RH);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 9) 手势示例图 */
+  /* 7) 手势示例图 */
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "手势示例图", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "手势示例图", Kk::T_ROW, true, Kk::INK);
     new_link_value(r, cy, "");
     g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_GRID_GUIDE, UI_CTL_TAP);
     y += RH;
     new_row_divider(r, y);
   }
-  /* 10) 阅读统计（本次阅读时长 / 翻页次数 / 全书进度 / 书签数） */
+  /* 8) 阅读统计（整页形态没有当前书，不显示此行） */
+  if (!m_full_page)
   {
     const int cy = y + RH / 2;
-    Kk::text_mid(r, LX0, cy, "阅读统计", 23, true, Kk::INK);
+    Kk::text_mid(r, LX0, cy, "阅读统计", Kk::T_ROW, true, Kk::INK);
     new_link_value(r, cy, "");
     g_ui_controls.add(LX0, y, PANEL_X1 - LX0, RH, ID_MORE_STATS, UI_CTL_TAP);
   }
@@ -922,30 +970,30 @@ void ReaderToolbarPage::drawSizeOptions(Renderer *r)
   g_ui_controls.add(0, 0, Kk::W, Kk::H, ID_SET_BG, UI_CTL_TAP);
   draw_sheet_console(r, top, "字号", true, "返回", ID_SET_BACK, ID_SET_BACK);
 
-  /* 七档字号分段胶囊 */
-  const int sx = 44, sy = top + 126, sw = 670, sh = 64;
-  draw_box(r, sx, sy, sw, sh, sh / 2, false);
+  /* 七档字号：文字标签，选中加粗 + 下划线 */
+  const int sx = Kk::MARGIN, sy = top + 126, sw = Kk::CONTENT_W, sh = 64;
+  Kk::rule_row(r, sx, sy + sh - Kk::HAIR, sw);
   for (int i = 0; i < kSizeCount; ++i)
   {
     const int x0 = sx + sw * i / kSizeCount;
     const int x1 = sx + sw * (i + 1) / kSizeCount;
     const bool on = (kSizes[i] == m_size_pick);
-    if (on)
-      ui_round_fill(r, x0 + 6, sy + 6, x1 - x0 - 12, sh - 12, (sh - 12) / 2, Kk::INK);
     const int cx = (x0 + x1) / 2;
+    Kk::text_mid_c(r, cx, sy + sh / 2 - 4, kSizeLabels[i], Kk::T_TAB, on, Kk::INK);
     if (on)
-      Kk::text_mid_crisp_c(r, cx, sy + sh / 2, kSizeLabels[i], 26, true, Kk::PAPER);
-    else
-      Kk::text_mid_c(r, cx, sy + sh / 2, kSizeLabels[i], 26, false, Kk::INK);
+    {
+      const int tw = Kk::text_width(r, kSizeLabels[i], Kk::T_TAB, true);
+      r->fill_rect(cx - tw / 2, sy + sh - Kk::SEL_UNDER, tw, Kk::SEL_UNDER, Kk::INK);
+    }
     g_ui_controls.add(x0, sy, x1 - x0, sh, ID_SIZE_PICK_BASE + i, UI_CTL_TAP);
   }
 
   /* 预览卡片 */
-  const int px = 44, py = sy + 86, pw = 670, ph = 232;
+  const int px = Kk::MARGIN, py = sy + 86, pw = Kk::CONTENT_W, ph = 232;
   draw_box(r, px, py, pw, ph, 20, false);
   char head[48];
   rt_snprintf(head, sizeof(head), "预览 · 字号 %d", m_size_pick);
-  Kk::text_mid(r, px + 28, py + 35, head, 22, true, Kk::INK);
+  Kk::text_mid(r, px + 28, py + 35, head, Kk::T_ROW_DENSE, true, Kk::INK);
   static const char *kPrev[3] = {
       "陈皮安收起柴刀，",
       "抬头望了一眼天色。",
@@ -955,15 +1003,8 @@ void ReaderToolbarPage::drawSizeOptions(Renderer *r)
   for (int i = 0; i < 3; ++i)
     Kk::text_mid_fit(r, px + 28, line_cy[i], pw - 56, kPrev[i], m_size_pick, false, Kk::INK);
 
-  /* 取消 / 确定 */
-  const int by = py + ph + 40;
-  const int bh = 68, bw = 326;
-  draw_box(r, 44, by, bw, bh, bh / 2, false);
-  Kk::text_mid_c(r, 44 + bw / 2, by + bh / 2, "取消", 24, true, Kk::INK);
-  g_ui_controls.add(44, by, bw, bh, ID_SIZE_CANCEL, UI_CTL_TAP);
-  draw_box(r, 388, by, bw, bh, bh / 2, true);
-  Kk::text_mid_crisp_c(r, 388 + bw / 2, by + bh / 2, "确定", 24, true, Kk::PAPER);
-  g_ui_controls.add(388, by, bw, bh, ID_SIZE_OK, UI_CTL_TAP);
+  /* 即点即生效，无取消/确定：点上方字号立即套用，返回即回字体 tab。 */
+  Kk::text_mid_c(r, Kk::W / 2, py + ph + 44, "点选字号立即生效", Kk::T_NOTE, false, Kk::G_SUB);
 
   draw_console_tabs(r, 0);
 }
@@ -1026,9 +1067,11 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
   {
     const int t = id - ID_TAB_BASE;
     /* 实验版：四个分页始终显示一个，点哪个切哪个（再点当前不收起） */
-    const bool changed = (m_view != VIEW_SETTINGS || m_tab != t);
+    const bool changed = (m_view != VIEW_SETTINGS || m_tab != t || m_advanced);
     m_view = VIEW_SETTINGS;
+    m_advanced = false;
     m_tab = t;
+    s_last_toolbar_tab = t;
     /* 整栏内容换成另一栏：大块内容替换，按页面切换级别走清洁灰阶差分（不累计控件点击）。 */
     if (changed) app.requestSmallClean();
     app.markDirty();
@@ -1047,35 +1090,30 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
 
   if (m_view == VIEW_SIZE_OPTIONS)
   {
-    if (id == ID_SIZE_CANCEL)
-    {
-      m_view = VIEW_SETTINGS;
-      m_tab = 0;
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
-    if (id == ID_SIZE_OK)
-    {
-      reading_settings_set_size(m_size_pick);
-      reading_settings_save_deferred();
-      m_view = VIEW_SETTINGS;
-      m_tab = 0;
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
     if (id >= ID_SIZE_PICK_BASE && id < ID_SIZE_PICK_BASE + kSizeCount)
     {
+      /* 即点即生效：不再有取消/确定，预览随选择实时更新。 */
       m_size_pick = kSizes[id - ID_SIZE_PICK_BASE];
+      reading_settings_set_size(m_size_pick);
+      reading_settings_save_deferred();
       app.markDirty();
       return UiEventResult::HANDLED;
     }
     return UiEventResult::IGNORED;
   }
 
+  /* 刷新预设：显示/翻页 tab 共用，选档即套用（兼容模式状态不动）。 */
+  if (id >= ID_REFRESH_PRESET_BASE && id < ID_REFRESH_PRESET_BASE + 3)
+  {
+    refresh_preset_apply(id - ID_REFRESH_PRESET_BASE);
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
+
   UiSettingsData &s = ui_settings();
   if (m_tab == 0)
   {
-    /* 字体：字号 / 阅读字体 / 字重 / 抗锯齿 / 笔画微调 */
+    /* 字体：字号 / 阅读字体 / 字重（专家项在排版→高级排版） */
     if (id == ID_SIZE_ROW)
     {
       m_size_pick = reading_settings_get_size();
@@ -1102,21 +1140,63 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
       app.markDirty();
       return UiEventResult::HANDLED;
     }
-    bool changed = true;
-    if (id == ID_AA) reading_settings_toggle_antialias();
-    else if (id == ID_FINE_MINUS) reading_settings_step_stroke_fine(-1);
-    else if (id == ID_FINE_PLUS) reading_settings_step_stroke_fine(1);
-    else changed = false;
-    if (changed)
-    {
-      reading_settings_save_deferred();
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
   }
   else if (m_tab == 1)
   {
-    /* 排版：预设 / 行距 / 段距 / 缩进 / 边距 / 边距模式 / 原书样式 / 阅读线 */
+    /* 排版日常：预设 / 行距 / 边距 / 高级排版入口；其余排版项在高级排版子视图 */
+    if (m_advanced)
+    {
+      if (id == ID_ADV_PREV || id == ID_ADV_NEXT)
+      {
+        m_adv_page += (id == ID_ADV_NEXT) ? 1 : -1;
+        if (m_adv_page < 0) m_adv_page = 0;
+        if (m_adv_page > 1) m_adv_page = 1;
+        app.requestSmallClean();
+        app.markDirty();
+        return UiEventResult::HANDLED;
+      }
+      bool changed = true;
+      if (id == ID_AA) reading_settings_toggle_antialias();
+      else if (id == ID_FINE_MINUS) reading_settings_step_stroke_fine(-1);
+      else if (id == ID_FINE_PLUS) reading_settings_step_stroke_fine(1);
+      else if (id >= ID_EDGE_BASE && id < ID_EDGE_BASE + 3)
+        reading_settings_set_edge(id - ID_EDGE_BASE);
+      else if (id >= ID_HEADING_ALIGN_BASE && id < ID_HEADING_ALIGN_BASE + 3)
+        reading_settings_set_heading_align(id - ID_HEADING_ALIGN_BASE);
+      else if (id == ID_INDENT_ADJ_MINUS) reading_settings_step_indent_adjust(-1);
+      else if (id == ID_INDENT_ADJ_PLUS) reading_settings_step_indent_adjust(1);
+      else if (id == ID_PARA_MINUS) stepPara(-1);
+      else if (id == ID_PARA_PLUS) stepPara(1);
+      else if (id == ID_INDENT_MINUS) stepIndent(-1);
+      else if (id == ID_INDENT_PLUS) stepIndent(1);
+      else if (id == ID_LETTER_MINUS) reading_settings_step_letter(-1);
+      else if (id == ID_LETTER_PLUS) reading_settings_step_letter(1);
+      else if (id >= ID_MARGIN4_BASE && id < ID_MARGIN4_BASE + 8)
+        reading_settings_step_margin((id - ID_MARGIN4_BASE) / 2,
+                                     (id - ID_MARGIN4_BASE) % 2 ? 1 : -1);
+      else if (id >= ID_MARGIN_MODE_BASE && id < ID_MARGIN_MODE_BASE + 2)
+      {
+        const bool want_equal = (id - ID_MARGIN_MODE_BASE) == 0;
+        const bool is_equal = reading_settings_get_equal_margins() != 0;
+        if (want_equal != is_equal) reading_settings_toggle_equal_margins();
+      }
+      else changed = false;
+      if (changed)
+      {
+        reading_settings_save_deferred();
+        app.markDirty();
+        return UiEventResult::HANDLED;
+      }
+      return UiEventResult::IGNORED;
+    }
+    if (id == ID_ADVANCED_ROW)
+    {
+      m_advanced = true;
+      m_adv_page = 0;
+      app.requestSmallClean();
+      app.markDirty();
+      return UiEventResult::HANDLED;
+    }
     if (id >= ID_PRESET_BASE && id < ID_PRESET_BASE + 4)
     {
       reading_settings_apply_preset(id - ID_PRESET_BASE);
@@ -1131,20 +1211,6 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
       app.markDirty();
       return UiEventResult::HANDLED;
     }
-    if (id == ID_PARA_MINUS || id == ID_PARA_PLUS)
-    {
-      stepPara(id == ID_PARA_PLUS ? 1 : -1);
-      reading_settings_save_deferred();
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
-    if (id == ID_INDENT_MINUS || id == ID_INDENT_PLUS)
-    {
-      stepIndent(id == ID_INDENT_PLUS ? 1 : -1);
-      reading_settings_save_deferred();
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
     if (id == ID_MARGIN_MINUS || id == ID_MARGIN_PLUS)
     {
       stepMarginPair(id == ID_MARGIN_PLUS ? 1 : -1);
@@ -1152,30 +1218,10 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
       app.markDirty();
       return UiEventResult::HANDLED;
     }
-    if (id == ID_READING_LINE)
-    {
-      openReadingLinePicker(app);
-      return UiEventResult::HANDLED;
-    }
-    bool changed = true;
-    if (id == ID_ORIGINAL) reading_settings_toggle_original_style();
-    else if (id >= ID_MARGIN_MODE_BASE && id < ID_MARGIN_MODE_BASE + 2)
-    {
-      const bool want_equal = (id - ID_MARGIN_MODE_BASE) == 0;
-      const bool is_equal = reading_settings_get_equal_margins() != 0;
-      if (want_equal != is_equal) reading_settings_toggle_equal_margins();
-    }
-    else changed = false;
-    if (changed)
-    {
-      reading_settings_save_deferred();
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
   }
   else if (m_tab == 2)
   {
-    /* 显示：书内图片 / 全屏沉浸 */
+    /* 显示：刷新预设（上方共用）/ 书内图片 / 全屏沉浸 / 原书样式 / 阅读线 */
     if (id == ID_BOOK_IMAGES)
     {
       reading_settings_toggle_book_images();
@@ -1190,34 +1236,22 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
       app.markDirty();
       return UiEventResult::HANDLED;
     }
+    if (id == ID_ORIGINAL)
+    {
+      reading_settings_toggle_original_style();
+      reading_settings_save_deferred();
+      app.markDirty();
+      return UiEventResult::HANDLED;
+    }
+    if (id == ID_READING_LINE)
+    {
+      openReadingLinePicker(app);
+      return UiEventResult::HANDLED;
+    }
   }
   else if (m_tab == 3)
   {
-    /* 翻页：翻页效果 / 全刷间隔 / 自动翻页 / 翻页间隔 / 手势 / 手势示例图 */
-    if (id >= ID_EFFECT_BASE && id < ID_EFFECT_BASE + 2)
-    {
-      const int pick = id - ID_EFFECT_BASE;
-      s.ripple_every_page = (pick == 1) ? 1 : 0;
-      ui_settings_save_deferred();
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
-    if (id == ID_RIPPLE_MINUS || id == ID_RIPPLE_PLUS)
-    {
-      int v = clamp_int(s.ripple_steps, 1, 32);
-      if (id == ID_RIPPLE_MINUS && v > 1) --v;
-      if (id == ID_RIPPLE_PLUS && v < 32) ++v;
-      s.ripple_steps = v;
-      ui_board_epd_set_ripple_steps(v);
-      ui_settings_save_deferred();
-      app.markDirty();
-      return UiEventResult::HANDLED;
-    }
-    if (id == ID_WIPE_ROW)
-    {
-      openWipePicker(app);
-      return UiEventResult::HANDLED;
-    }
+    /* 翻页：刷新预设（上方共用）/ 自动翻页 / 翻页间隔 / 手势 / 手势示例图 */
     if (id == ID_AUTO_TURN)
     {
       s.auto_turn = s.auto_turn ? 0 : 1;
@@ -1227,8 +1261,9 @@ UiEventResult ReaderToolbarPage::onControl(UiApp &app, int id, UiGesture gesture
     }
     if (id == ID_TURN_MINUS || id == ID_TURN_PLUS)
     {
-      if (id == ID_TURN_MINUS && s.turn_sec > 3) --s.turn_sec;
-      if (id == ID_TURN_PLUS && s.turn_sec < 60) ++s.turn_sec;
+      /* 5 秒一档：5/10/.../60 */
+      if (id == ID_TURN_MINUS && s.turn_sec > 5) s.turn_sec -= 5;
+      if (id == ID_TURN_PLUS && s.turn_sec < 60) s.turn_sec += 5;
       ui_settings_save_deferred();
       app.markDirty();
       return UiEventResult::HANDLED;
@@ -1342,17 +1377,16 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
 
   g_ui_controls.add(0, 0, Kk::W, Kk::H, ID_BM_BG, UI_CTL_TAP);
   r->fill_rect(0, top, Kk::W, Kk::H - top, Kk::PAPER);
-  draw_box(r, SHEET_X, top, SHEET_W, BM_SHEET_BOTTOM - top, SHEET_R, false);
+  Kk::rule_main(r, SHEET_X, top, SHEET_W);
   g_ui_controls.add(SHEET_X, top, SHEET_W, BM_SHEET_BOTTOM - top, ID_BM_PANEL, UI_CTL_TAP);
-  Kk::grabber(r, top + 14);
 
   /* 标题 + 收起 */
-  Kk::text_mid(r, ROW_X0, top + 68, "书签", 34, true, Kk::INK);
+  Kk::text_mid(r, ROW_X0, top + 68, "书签", Kk::T_SHEET_TITLE, true, Kk::INK);
   const int close_x = SHEET_X + SHEET_W - 28 - 104;
   const int close_y = top + 45;
-  draw_capsule(r, close_x, close_y, 104, 46, "收起", false, 22);
+  draw_capsule(r, close_x, close_y, 104, 46, "收起", false, Kk::T_VALUE);
   g_ui_controls.add(close_x, close_y, 104, 46, ID_BM_CLOSE, UI_CTL_TAP);
-  r->fill_rect(ROW_X0, top + 98 - 1, ROW_X1 - ROW_X0, 2, Kk::INK);
+  Kk::rule_row(r, ROW_X0, top + 98 - 1, ROW_X1 - ROW_X0);
 
   const char *path = bookPath();
   const int cur_sec = m_reader ? m_reader->currentSection() : 0;
@@ -1365,37 +1399,34 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
 
   int y = top + 98;
   /* 第一行：本页书签 + 添加/取消胶囊 */
-  Kk::text_mid(r, ROW_X0, y + 33, "本页书签", 24, true, Kk::INK);
+  Kk::text_mid(r, ROW_X0, y + 30, "本页书签", Kk::T_ROW, true, Kk::INK);
   char sub[64];
   rt_snprintf(sub, sizeof(sub), "第 %d 章 · 第 %d 页", cur_sec + 1, cur_page + 1);
-  Kk::text_mid(r, ROW_X0, y + 68, sub, 22, false, Kk::INK);
+  Kk::text_mid(r, ROW_X0, y + 66, sub, Kk::T_SECONDARY, false, Kk::INK);
   {
     const int cy = y + 44;
     const int bw = marked ? 140 : 184;
     const int bx = ROW_X1 - bw;
     const int by = cy - 24;
-    draw_capsule(r, bx, by, bw, 48, marked ? "取消标记" : "添加本页书签", !marked, 20);
+    draw_capsule(r, bx, by, bw, 48, marked ? "取消标记" : "添加本页书签", !marked, Kk::T_VALUE);
     g_ui_controls.add(bx, by, bw, 48, ID_BM_TOGGLE, UI_CTL_TAP);
   }
   y += 86;
   row_divider(r, y);
 
-  char head[48];
-  rt_snprintf(head, sizeof(head), "全部书签 · %d", m_count);
-  Kk::text_mid(r, ROW_X0, y + 30, head, 22, true, Kk::INK);
+  Kk::text_mid(r, ROW_X0, y + 30, "全部书签", Kk::T_NOTE, true, Kk::INK);
   y += 38;
 
   if (m_count == 0)
   {
-    Kk::text_mid_c(r, Kk::W / 2, y + 36, "还没有书签", 22, false, Kk::INK);
-    Kk::text_mid_c(r, Kk::W / 2, y + 68, "点上方“添加本页书签”记录当前页", 22, false, Kk::INK);
+    Kk::text_mid_c(r, Kk::W / 2, y + 40, "还没有书签", Kk::T_ROW_DENSE, false, Kk::INK);
+    Kk::text_mid_c(r, Kk::W / 2, y + 80, "点上方“添加本页书签”记录当前页", Kk::T_NOTE, false, Kk::INK);
   }
 
-  /* 每条书签右侧直接常驻显示两个按钮：跳转 / 删除（点行本身也跳转）。 */
-  const int btn_w = 72, btn_h = 38, btn_gap = 8;
+  /* 每条书签整行点击跳转，右侧只留行内文字「删除」（v4：不设重复的跳转按钮）。 */
+  const int btn_w = 88, btn_h = 80;   /* 删除热区：左内边距 32 + 上下各 24（规格） */
   const int del_x = ROW_X1 - btn_w;
-  const int jump_x = del_x - btn_gap - btn_w;
-  const int body_right = jump_x - 12;
+  const int body_right = del_x - 12;
   for (int i = 0; i < vis; ++i)
   {
     const int k = m_page * BM_ROWS + i;
@@ -1405,7 +1436,7 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
     const int ry = y + i * BM_ROW_H;
     const bool hl = (cur_idx >= 0 && bm == cur_idx);
 
-    if (hl) ui_round_fill(r, ROW_X0 - 4, ry + 4, ROW_X1 - ROW_X0 + 8, 72, 16, Kk::INK);
+    if (hl) r->fill_rect(ROW_X0 - 16, ry + 20, Kk::SEL_BAR, BM_ROW_H - 40, Kk::INK);   /* 当前页左竖线：边距内侧，不压文字、不移位 */
 
     char pct[24];
     book_progress_format(pct, (int)sizeof(pct), e.permille);
@@ -1417,47 +1448,33 @@ void BookmarkPanelPage::draw(UiApp &app, Renderer *renderer)
       title = chapter_fb;
     }
     const int max_w = body_right - ROW_X0;
-    const int ty = ry + 27;
-    const int sy2 = ry + 58;
-    if (hl)
-      Kk::text_crisp_fit(r, ROW_X0, ty - 16, max_w, title, 22, true, Kk::PAPER);
-    else
-      Kk::text_mid_fit(r, ROW_X0, ty, max_w, title, 22, true, Kk::INK);
+    const int ty = ry + 40;
+    const int sy2 = ry + 82;
+    Kk::text_mid_fit(r, ROW_X0, ty, max_w, title, Kk::T_ROW, true, Kk::INK);
 
     char sub2[80];
     rt_snprintf(sub2, sizeof(sub2), "第 %d 章 · 第 %d 页 · %s", e.section + 1, e.page + 1, pct);
-    if (hl)
-      Kk::text_crisp_fit(r, ROW_X0, sy2 - 16, max_w, sub2, 22, false, Kk::PAPER);
-    else
-      Kk::text_mid_fit(r, ROW_X0, sy2, max_w, sub2, 22, false, Kk::INK);
+    Kk::text_mid_fit(r, ROW_X0, sy2, max_w, sub2, Kk::T_SECONDARY, hl, Kk::INK);
 
-    const int by = ry + 21;
-    /* 跳转：黑底白字；当前页行反白显示 */
-    if (hl)
-    {
-      /* 黑底行上：跳转按钮反白显示，删除用白描边 */
-      ui_round_fill(r, jump_x, by, btn_w, btn_h, btn_h / 2, Kk::PAPER);
-      Kk::text_mid_crisp_c(r, jump_x + btn_w / 2, by + btn_h / 2, "跳转", 22, true, Kk::INK);
-      ui_round_stroke_ring(r, del_x, by, btn_w, btn_h, btn_h / 2, 2, Kk::PAPER);
-      Kk::text_mid_crisp_c(r, del_x + btn_w / 2, by + btn_h / 2, "删除", 22, true, Kk::PAPER);
-    }
-    else
-    {
-      draw_capsule(r, jump_x, by, btn_w, btn_h, "跳转", true, 22);
-      draw_capsule(r, del_x, by, btn_w, btn_h, "删除", false, 22);
-    }
+    const int by = ry + (BM_ROW_H - btn_h) / 2;
+    Kk::text_mid_r(r, ROW_X1, ry + BM_ROW_H / 2, "删除", Kk::T_SECONDARY, false, Kk::INK);
 
     g_ui_controls.add(ROW_X0 - 4, ry, ROW_X1 - ROW_X0 + 8, BM_ROW_H, ID_BM_ROW_BASE + i, UI_CTL_TAP);
     g_ui_controls.add(del_x, by, btn_w, btn_h, ID_BM_DEL_BASE + i, UI_CTL_TAP);
     if (i < vis - 1) row_divider(r, ry + BM_ROW_H);
   }
 
-  if (pages > 1)
+  /* 删除撤销条贴面板底 928..1008（行列表底边 876，不移位）；
+   * 显示期间页码行让位，避免与撤销条重叠。 */
+  m_undo_shown = bookmarks_undo_pending();
+  if (pages > 1 && !m_undo_shown)
   {
     char pg[64];
     rt_snprintf(pg, sizeof(pg), "第 %d / %d 页 · 上下滑动翻页", m_page + 1, pages);
-    Kk::text_mid_c(r, Kk::W / 2, y + vis * BM_ROW_H + 40, pg, 22, false, Kk::INK);
+    Kk::text_mid_c(r, Kk::W / 2, y + vis * BM_ROW_H + 40, pg, Kk::T_SECONDARY, false, Kk::INK);
   }
+  if (m_undo_shown)
+    Kk::undo_bar(r, BM_SHEET_BOTTOM - Kk::ROW_H, ID_BM_UNDO, bookmarks_undo_only_latest());
   if (m_reader) ui_draw_reader_top_bar(r, m_reader);
   ui_gray_end();
 }
@@ -1493,11 +1510,18 @@ UiEventResult BookmarkPanelPage::onControl(UiApp &app, int id, UiGesture gesture
     }
     return UiEventResult::HANDLED;
   }
+  if (id == ID_BM_UNDO)
+  {
+    bookmarks_undo_remove();   /* 按原下标插回，顺序不变 */
+    buildList();
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
   if (id >= ID_BM_DEL_BASE && id < ID_BM_DEL_BASE + BM_ROWS)
   {
     const int k = m_page * BM_ROWS + (id - ID_BM_DEL_BASE);
     if (k >= 0 && k < m_count && m_map[k] >= 0 && m_map[k] < bookmarks_count())
-      bookmarks_remove(m_map[k]);
+      bookmarks_remove_undoable(m_map[k]);   /* 立即落盘 + 5 秒撤销条 */
     buildList();
     const int pages = m_count > 0 ? (m_count + BM_ROWS - 1) / BM_ROWS : 1;
     if (m_page >= pages) m_page = pages - 1;
@@ -1532,6 +1556,7 @@ UiEventResult BookmarkPanelPage::onInput(UiApp &app, const UiInput &input)
   {
     if (m_page + 1 < pages)
     {
+      bookmarks_undo_clear();   /* 翻页即作废撤销 */
       ++m_page;
       app.markDirtyTop();
     }
@@ -1541,6 +1566,7 @@ UiEventResult BookmarkPanelPage::onInput(UiApp &app, const UiInput &input)
   {
     if (m_page > 0)
     {
+      bookmarks_undo_clear();
       --m_page;
       app.markDirtyTop();
     }
@@ -1556,6 +1582,21 @@ UiEventResult BookmarkPanelPage::onInput(UiApp &app, const UiInput &input)
     return UiEventResult::HANDLED;
   }
   return UiEventResult::IGNORED;
+}
+
+void BookmarkPanelPage::leave(UiApp &app)
+{
+  (void)app;
+  bookmarks_undo_clear();   /* 离开面板即作废撤销 */
+}
+
+void BookmarkPanelPage::onPoll(UiApp &app)
+{
+  if (m_undo_shown && !bookmarks_undo_pending())
+  {
+    m_undo_shown = false;
+    app.markDirtyTop();   /* 5 秒到期，撤下撤销条 */
+  }
 }
 /* ============================ 手势示例图页 ============================ */
 
@@ -1602,7 +1643,7 @@ void GridGuidePage::draw(UiApp &app, Renderer *r)
   const int r2 = y0 + h * 682 / 1024;
   const int ch = x0 + w / 2;
 
-  ui_round_stroke_ring(r, x0, y0, w, h, 8, 2, Kk::INK);
+  ui_round_stroke_ring(r, x0, y0, w, h, 0, 2, Kk::INK);
   guide_dash_v(r, c1, y0, r2);
   guide_dash_v(r, c2, y0, r2);
   guide_dash_h(r, x0, x1, r1);
@@ -1610,24 +1651,24 @@ void GridGuidePage::draw(UiApp &app, Renderer *r)
   guide_dash_v(r, ch, r2, y1);
 
   /* 区域文字 */
-  Kk::text_mid_c(r, (x0 + c1) / 2, (y0 + r1) / 2, "上一页", 22, true, Kk::INK);
-  Kk::text_mid_c(r, (c1 + c2) / 2, (y0 + r1) / 2, "菜单", 22, true, Kk::INK);
-  Kk::text_mid_c(r, (c2 + x1) / 2, (y0 + r1) / 2, "下一页", 22, true, Kk::INK);
-  Kk::text_mid_c(r, (x0 + c1) / 2, (r1 + r2) / 2, "上一页", 22, true, Kk::INK);
-  Kk::text_mid_c(r, (c1 + c2) / 2, (r1 + r2) / 2, "菜单", 22, true, Kk::INK);
-  Kk::text_mid_c(r, (c2 + x1) / 2, (r1 + r2) / 2, "下一页", 22, true, Kk::INK);
-  Kk::text_mid_c(r, (x0 + ch) / 2, (r2 + y1) / 2, "上一页", 22, true, Kk::INK);
-  Kk::text_mid_c(r, (ch + x1) / 2, (r2 + y1) / 2, "下一页", 22, true, Kk::INK);
+  Kk::text_mid_c(r, (x0 + c1) / 2, (y0 + r1) / 2, "上一页", Kk::T_ROW_DENSE, true, Kk::INK);
+  Kk::text_mid_c(r, (c1 + c2) / 2, (y0 + r1) / 2, "菜单", Kk::T_ROW_DENSE, true, Kk::INK);
+  Kk::text_mid_c(r, (c2 + x1) / 2, (y0 + r1) / 2, "下一页", Kk::T_ROW_DENSE, true, Kk::INK);
+  Kk::text_mid_c(r, (x0 + c1) / 2, (r1 + r2) / 2, "上一页", Kk::T_ROW_DENSE, true, Kk::INK);
+  Kk::text_mid_c(r, (c1 + c2) / 2, (r1 + r2) / 2, "菜单", Kk::T_ROW_DENSE, true, Kk::INK);
+  Kk::text_mid_c(r, (c2 + x1) / 2, (r1 + r2) / 2, "下一页", Kk::T_ROW_DENSE, true, Kk::INK);
+  Kk::text_mid_c(r, (x0 + ch) / 2, (r2 + y1) / 2, "上一页", Kk::T_ROW_DENSE, true, Kk::INK);
+  Kk::text_mid_c(r, (ch + x1) / 2, (r2 + y1) / 2, "下一页", Kk::T_ROW_DENSE, true, Kk::INK);
 
   /* 左右翻转开启时：左右两列对调（图中文字位置不变，下方说明提示） */
-  Kk::text_mid_c(r, Kk::W / 2, y0 + h + 34, "矩形按屏幕 758×1024 真实比例绘制，虚线为点击区域", 22, false, Kk::INK);
+  Kk::text_mid_c(r, Kk::W / 2, y0 + h + 38, "矩形按屏幕 758×1024 真实比例绘制，虚线为点击区域", Kk::T_NOTE, false, Kk::INK);
   static const char *kNotes[3] = {
       "上两行：左 / 中 / 右 = 上一页 · 菜单 · 下一页",
       "第三行：左半上一页，右半下一页",
       "开启“左右翻转”后，左右两列对调。",
   };
   for (int i = 0; i < 3; ++i)
-    Kk::text_mid_fit(r, 44, 700 + i * 38, 670, kNotes[i], 22, false, Kk::INK);
+    Kk::text_mid_fit(r, Kk::MARGIN, 712 + i * 42, Kk::CONTENT_W, kNotes[i], Kk::T_NOTE, false, Kk::INK);
   ui_gray_end();
 }
 
