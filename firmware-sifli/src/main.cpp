@@ -28,8 +28,10 @@
 #include "ui/ui_app.h"
 #include "ui/page_root.h"
 #include "ui/page_reader.h"
+#include "ui/turn_queue.h"
 #include "ui/page_power_menu.h"
 #include "ui/ui_settings.h"
+#include "ui/refresh_preset.h"
 #include "ui/ui_board.h"
 #include "ui/ui_power.h"
 #include "ui/ui_battery_log.h"
@@ -45,7 +47,13 @@
 
 #undef LOG_TAG
 #undef DBG_LEVEL
-#define  DBG_LEVEL            DBG_LOG //DBG_INFO  //
+/* 发布版日志降级：默认只留 WARNING 及以上；调试构建加 INK601_DEBUG_LOG
+ * （SConstruct 读同名环境变量，INK601_DEBUG_LOG=1 scons ...）恢复全量日志。 */
+#ifdef INK601_DEBUG_LOG
+#define  DBG_LEVEL            DBG_LOG
+#else
+#define  DBG_LEVEL            DBG_WARNING
+#endif
 #define LOG_TAG                "EPUB.main"
 #define TIMEOUT_SHUTDOWN_TIME 5 // 默认关机超时（小时）；0 表示不关机
 #include <rtdbg.h>
@@ -670,7 +678,7 @@ static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh
       permille = (int)it->current_page * 1000 / (int)it->pages_in_current_section;
   }
 
-  /* 书名 52 号、进度 22 号 */
+  /* 书名 52 号（锁屏展示字号，不在 UI 字阶内）、进度 25 号 */
   const char *title = has_book ? epub_list_state.epub_list[last].title : "尚未开始阅读";
   lock_text_fit_c(r, CX, 462, TW - 60, title, 52, true, Kk::INK);
   char pos[48] = "";
@@ -683,7 +691,7 @@ static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh
     else
       rt_snprintf(pos, sizeof(pos), "第 %d 章 · 已读 %s", it->current_section + 1, pct);
   }
-  if (pos[0]) Kk::text_c(r, CX, 536, pos, 22, false, Kk::INK);
+  if (pos[0]) Kk::text_c(r, CX, 534, pos, Kk::T_SECONDARY, false, Kk::INK);
   r->fill_rect(CX - 50, 589, 100, 2, Kk::INK);
 
   /* 书摘：最多两行，居中 */
@@ -691,7 +699,7 @@ static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh
   if (!ex || !ex[0]) ex = "合上书，也把这一段风景收好。";
   int starts[2], lens[2];
   char line[256];
-  const int n = Kk::wrap_lines(r, ex, TW - 80, 20, false, starts, 2, lens);
+  const int n = Kk::wrap_lines(r, ex, TW - 80, Kk::T_NOTE, false, starts, 2, lens);
   for (int q = 0; q < n; q++)
   {
     int len = lens[q];
@@ -699,7 +707,7 @@ static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh
     memcpy(line, ex + starts[q], len);
     line[len] = 0;
     if (q == n - 1 && starts[q] + lens[q] < (int)strlen(ex)) strcat(line, "…");
-    Kk::text_c(r, CX, 612 + q * 32, line, 20, false, Kk::INK);
+    Kk::text_c(r, CX, 608 + q * 36, line, Kk::T_NOTE, false, Kk::INK);
   }
 
   /* 撕口：两侧各向内凹一个半圆，中间一条虚线 */
@@ -724,7 +732,7 @@ static void draw_lock_ticket(Renderer *renderer, int last, bool has_book, int hh
   char db[48];
   if (mon > 0) rt_snprintf(db, sizeof(db), "%d月%d日 %s", mon, day, kWd[lock_weekday]);
   else rt_snprintf(db, sizeof(db), "时间未校准");
-  Kk::text_c(r, CX, 848, db, 22, false, Kk::INK);
+  Kk::text_c(r, CX, 846, db, Kk::T_SECONDARY, false, Kk::INK);
 }
 
 static int s_lock_cover_drawn_index = -1;
@@ -770,9 +778,9 @@ static void draw_lock_plain(Renderer *renderer, int last, bool has_book, int hh,
   char db[32];
   if (mon > 0) rt_snprintf(db, sizeof(db), "%d 月 %d 日", mon, day);
   else rt_snprintf(db, sizeof(db), "时间未校准");
-  Kk::text_c(renderer, W / 2, 410, db, 28, false, Kk::SUBTLE);
+  Kk::text_c(renderer, W / 2, 410, db, Kk::T_ROW_DENSE, false, Kk::SUBTLE);
   if (has_book)
-    Kk::text_c(renderer, W / 2, 480, epub_list_state.epub_list[last].title, 30, false,
+    Kk::text_c(renderer, W / 2, 480, epub_list_state.epub_list[last].title, Kk::T_ROW, false,
                Kk::INK);
   Kk::text_c(renderer, W / 2, 760, "按电源键唤醒", Kk::PX_SMALL, false, Kk::SUBTLE);
 }
@@ -808,7 +816,7 @@ static void draw_lock_collage(Renderer *renderer, int hh, int mm)
   char tb[8];
   if (hh < 0) rt_snprintf(tb, sizeof(tb), "--:--");
   else rt_snprintf(tb, sizeof(tb), "%02d:%02d", hh, mm);
-  Kk::text_r(renderer, W - 40, 26, tb, 34, false, Kk::INK);
+  Kk::text_r(renderer, W - 40, 24, tb, Kk::T_SHEET_TITLE, false, Kk::INK);
   /* 底部数量 */
   char nb[24];
   rt_snprintf(nb, sizeof(nb), "%d 本", epub_list_state.num_epubs);
@@ -1253,38 +1261,38 @@ static void draw_usb_storage_page(void)
 
   Kk::large_title(renderer, "USB 读卡");
 
-  /* 连接状态 */
+  /* 连接状态：行高 80、左缘 40 / 右值右缘 718、区块顶 4px 主分隔 */
   Kk::group_header(renderer, 128, "连接状态");
-  Kk::panel(renderer, M, 158, CW, 204, 16);
-  Kk::text(renderer, M + 24, 178, "电脑已连接", 32, true, Kk::INK);
-  Kk::text(renderer, M + 24, 226, "正在从电脑访问存储卡", 20, false, Kk::INK);
-  Kk::rule_full(renderer, M + 24, 262, CW - 48, Kk::G_RULE);
-  Kk::text(renderer, M + 24, 274, "磁盘名称", 20, false, Kk::INK);
-  Kk::text_r(renderer, M + CW - 24, 274, "SD_CARD", 20, true, Kk::INK);
-  Kk::rule_full(renderer, M + 24, 310, CW - 48, Kk::G_RULE);
-  Kk::text(renderer, M + 24, 320, "TF 卡容量", 20, false, Kk::INK);
-  Kk::text_r(renderer, M + CW - 24, 320, "已挂载", 20, true, Kk::INK);
+  Kk::rule_main(renderer, M, 162, CW);
+  Kk::text(renderer, M, 176, "电脑已连接", Kk::T_ROW, true, Kk::INK);
+  Kk::text(renderer, M, 214, "正在从电脑访问存储卡", Kk::T_NOTE, false, Kk::INK);
+  Kk::rule_row(renderer, M, 242, CW);
+  Kk::text_mid(renderer, M, 282, "磁盘名称", Kk::T_ROW, false, Kk::INK);
+  Kk::text_mid_r(renderer, M + CW, 282, "SD_CARD", Kk::T_VALUE, true, Kk::INK);
+  Kk::rule_row(renderer, M, 322, CW);
+  Kk::text_mid(renderer, M, 362, "TF 卡容量", Kk::T_ROW, false, Kk::INK);
+  Kk::text_mid_r(renderer, M + CW, 362, "已挂载", Kk::T_VALUE, true, Kk::INK);
 
   /* 文件存放位置 */
-  Kk::group_header(renderer, 384, "文件存放位置");
-  Kk::panel(renderer, M, 414, CW, 180, 16);
-  Kk::text(renderer, M + 24, 434, "books", 24, true, Kk::INK);
-  Kk::text(renderer, M + 24, 470, "EPUB、TXT 书籍", 20, false, Kk::INK);
-  Kk::rule_full(renderer, M + 24, 502, CW - 48, Kk::G_RULE);
-  Kk::text(renderer, M + 24, 520, "fonts", 24, true, Kk::INK);
-  Kk::text(renderer, M + 24, 556, "TTF、OTF 字体", 20, false, Kk::INK);
+  Kk::group_header(renderer, 426, "文件存放位置");
+  Kk::rule_main(renderer, M, 460, CW);
+  Kk::text(renderer, M, 474, "books", Kk::T_ROW, true, Kk::INK);
+  Kk::text(renderer, M, 512, "EPUB、TXT 书籍", Kk::T_NOTE, false, Kk::INK);
+  Kk::rule_row(renderer, M, 540, CW);
+  Kk::text(renderer, M, 554, "fonts", Kk::T_ROW, true, Kk::INK);
+  Kk::text(renderer, M, 592, "TTF、OTF 字体", Kk::T_NOTE, false, Kk::INK);
 
   /* 完成传输提示 */
-  Kk::group_header(renderer, 616, "完成传输");
-  Kk::panel(renderer, M, 646, CW, 164, 16);
-  Kk::text(renderer, M + 24, 668, "1  在电脑上等待复制完成", 22, false, Kk::INK);
-  Kk::rule_full(renderer, M + 24, 710, CW - 48, Kk::G_RULE);
-  Kk::text(renderer, M + 24, 728, "2  安全弹出 SD_CARD 后再拔线", 22, false, Kk::INK);
+  Kk::group_header(renderer, 644, "完成传输");
+  Kk::rule_main(renderer, M, 678, CW);
+  Kk::text_mid(renderer, M, 718, "1  在电脑上等待复制完成", Kk::T_ROW_DENSE, false, Kk::INK);
+  Kk::rule_row(renderer, M, 758, CW);
+  Kk::text_mid(renderer, M, 798, "2  安全弹出 SD_CARD 后再拔线", Kk::T_ROW_DENSE, false, Kk::INK);
 
   renderer->needs_gray(Kk::INK);
-  Kk::fill(renderer, M, 888, CW, 64, 32, Kk::INK);
-  Kk::text_c(renderer, W / 2, 907, "点此退出 U 盘模式", 22, true, Kk::PAPER);
-  Kk::text_c(renderer, W / 2, 972, "拔线也会自动恢复阅读", 20, false, Kk::G_SUB);
+  Kk::fill(renderer, M, 852, CW, 80, 0, Kk::INK);
+  Kk::text_mid_crisp_c(renderer, W / 2, 892, "点此退出 U 盘模式", Kk::T_ROW, true, Kk::PAPER);
+  Kk::text_c(renderer, W / 2, 956, "拔线也会自动恢复阅读", Kk::T_NOTE, false, Kk::G_SUB);
 
   ui_gray_end();
   if (g_ui) g_ui->invalidateLowerCache();   /* 同 request_flush：直接画帧缓冲，浮层缓存要作废 */
@@ -1303,7 +1311,7 @@ static void usb_page_handle_touch(void)
   UiTouchEvent evt;
   while (rt_mq_recv(ui_touch_queue, &evt, sizeof(evt), 0) == RT_EOK)
   {
-    if (evt.evt == UI_TP_UP && evt.x >= 32 && evt.x <= 726 && evt.y >= 880 && evt.y <= 960)
+    if (evt.evt == UI_TP_UP && evt.x >= 40 && evt.x <= 718 && evt.y >= 852 && evt.y <= 932)
     {
       rt_kprintf("[usbmode] exit requested by touch\n");
       s_usb_force_exit = 1;
@@ -1374,6 +1382,81 @@ static int putfile_cmd(int argc, char **argv)
 }
 MSH_CMD_EXPORT(putfile_cmd, putfile <path> <size>: receive raw bytes from serial);
 
+/* ---- 翻页预排队（J②） ----
+ * 刷新/扫描忙时收到的阅读页翻页触摸先记方向，刷新一结束立即执行一页。
+ * 分类校验比正常手势更严，挡扫描噪声：必须是忙时完整发生的 DOWN→UP
+ * （触发当前刷新的那一下 DOWN 在忙之前，不会被误记成预排页）、时长
+ * 40~800ms、位移符合点按/横滑；菜单区与非阅读页一律不入队。 */
+static TurnQueue g_turn_queue;
+static bool g_turn_press_active = false;
+static int g_turn_press_x = 0, g_turn_press_y = 0;
+static uint32_t g_turn_press_ms = 0;
+
+static bool ui_top_is_reader()
+{
+  return g_ui && g_ui->top() && !strcmp(g_ui->top()->name(), "reader");
+}
+
+static void ui_turn_queue_feed(const UiTouchEvent &evt)
+{
+  const int kind = evt.evt & ~UI_TP_SCAN_BUSY;
+  if (kind == UI_TP_DOWN)
+  {
+    g_turn_press_active = true;
+    g_turn_press_x = evt.x;
+    g_turn_press_y = evt.y;
+    g_turn_press_ms = evt.ms;
+    return;
+  }
+  if (kind != UI_TP_UP || !g_turn_press_active) return;
+  g_turn_press_active = false;
+  const uint32_t held = evt.ms - g_turn_press_ms;
+  if (held < 40 || held > 800) return;   /* 噪声尖峰 / 长按菜单都不预排 */
+  const int dx = (int)evt.x - g_turn_press_x;
+  const int dy = (int)evt.y - g_turn_press_y;
+  const int adx = dx < 0 ? -dx : dx;
+  const int ady = dy < 0 ? -dy : dy;
+  int direction = 0;
+  if (adx > 72 && adx > ady)
+  {
+    direction = dx < 0 ? 1 : -1;   /* 左滑下一页 / 右滑上一页，与 onInput 一致 */
+  }
+  else if (adx <= 72 && ady <= 72)
+  {
+    const int id = g_ui_controls.hit(g_turn_press_x, g_turn_press_y, UI_CTL_TAP);
+    if (id == UI_READER_ID_NEXT) direction = 1;
+    else if (id == UI_READER_ID_PREV) direction = -1;
+    /* 菜单区（UI_READER_ID_MENU）与其它控件不预排，忙时照常丢弃 */
+  }
+  if (direction != 0)
+  {
+    const int pending = g_turn_queue.push(direction, evt.ms);
+    rt_kprintf("[turnq] queue dir=%d pending=%d\n", direction, pending);
+  }
+}
+
+/* 电量变化重绘：状态栏电量在右上角（x≈623..718，含蓝牙图标），
+ * root/quick 页只局部刷新该条带，不再整页重画驱动；时钟过期
+ * （分钟已变）或已有整页脏标记时退回整页，避免时钟变化被条带漏掉。
+ * 阅读页不显示电量，直接跳过（以前每次电量变化都整页重刷正文）。
+ * 其余页面（设置子页电池行、电池页曲线等）维持整页。 */
+static void ui_battery_redraw()
+{
+  if (!g_ui || ui_state != MAIN_PAGE || !g_ui->top()) return;
+  const char *name = g_ui->top()->name();
+  if (!strcmp(name, "reader")) return;
+  if ((!strcmp(name, "root") || !strcmp(name, "quick")) &&
+      !g_ui->isDirty() && !g_ui->statusClockStale())
+  {
+    g_ui->markDirtyRegion(600, 0, 118, 64);
+  }
+  else
+  {
+    g_ui->markDirty();
+  }
+  g_ui->tick();
+}
+
 static void ui_drain_touch_queue(bool dispatch)
 {
   if (!g_ui)
@@ -1388,6 +1471,20 @@ static void ui_drain_touch_queue(bool dispatch)
                      ui_state != LOW_POWER_PAGE && ui_state != CHARGING_PAGE;
   while (rt_mq_recv(ui_touch_queue, &evt, sizeof(evt), 0) == RT_EOK)
   {
+    /* 刷新/扫描忙 + 阅读页：只做翻页预排队分类，不分发给页面。
+     * 扫描忙标记的事件即使排空时扫描已结束也走分类（它发生时是忙的，
+     * 可能是噪声）；无标记但当前有推迟帧未提交的同样预排，避免连点
+     * 每次都整页重绘。非阅读页忙时触摸维持旧行为（丢弃）。 */
+    const bool busy = ui_board_epd_scan_busy() ||
+                      (renderer && renderer->flush_pending());
+    if (allow && ui_top_is_reader() &&
+        (busy || (evt.evt & UI_TP_SCAN_BUSY) || g_turn_press_active))
+    {
+      g_ui_gesture.reset();
+      ui_turn_queue_feed(evt);
+      continue;
+    }
+    if (evt.evt & UI_TP_SCAN_BUSY) continue;   /* 非阅读页的扫描期采样：丢弃 */
     if (evt.evt == UI_TP_DOWN)
     {
       if (allow && g_ui->beginDrag(evt.x, evt.y))
@@ -1529,6 +1626,11 @@ static void ui_monitor_thread(void *param)
 
 void main_task(void *param)
 {
+#ifndef INK601_DEBUG_LOG
+  /* 发布版：ulog 全局只输出 WARNING 及以上（INFO/DBG 静默）。
+   * 注意 rt_kprintf 不走 ulog 过滤，msh 命令的回复不受影响。 */
+  ulog_global_filter_lvl_set(LOG_LVL_WARNING);
+#endif
   ulog_i("main", "Powering up the board");
   Board *board = Board::factory();
   board->power_up();
@@ -1571,17 +1673,18 @@ void main_task(void *param)
   Kk::setTheme(ui_settings().theme);   /* 恢复界面主题：灰阶 / 纯黑白 */
   ui_gpu_init();
   ui_power_init();
-  /* 处理器频率档位（电池页里设置）：0 全速 / 1 均衡 / 2 省电 / 3 自动（空闲降速） */
+  /* 处理器频率档位（电池页里设置，省电与频率的唯一状态）：0 全速 / 1 均衡 / 2 省电 / 3 自动（空闲降速） */
   ui_power_set_freq(ui_settings().cpu_freq);
   ui_battery_log_init();   /* 每小时电量记录：开机先读回历史点 */
-  ui_board_epd_set_power_hold(ui_settings().exp_epd_hold);   /* 实验项：刷屏电源常驻 */
+  /* 刷屏电源常驻开关已删：底层注释确认电源轨常驻会让静态画面漂灰、已降级为无效项，
+   * 只保留连续翻页窗口内的保持（驱动内部处理），msh epdhold 仍可现场试。 */
   ui_board_epd_set_ripple_wipe(ui_settings().exp_ripple_wipe);   /* 实验项：水波纹错相清屏 */
-  ui_board_epd_set_ripple_steps(ui_settings().ripple_steps);   /* 水波纹拆步数 1-32 */
+  ui_board_epd_set_ripple_steps(ui_settings().ripple_steps);   /* 水波纹拆步数：固定内部值 8 */
   ui_board_epd_set_white_boost(ui_settings().exp_white_boost ? 4 : 0);   /* 实验项：灰阶推白增强 */
   /* GPU 加速还在适配中（调用厂商接口会让设备死机），暂时一律不启用 */
   ui_gpu_set_enabled(0);
-  /* 实验项：照片灰阶标定（默认开），补偿面板 16 级不均匀响应，减少照片色带 */
-  page_album_photo_cal_enable(ui_settings().exp_photo_cal);
+  /* 照片灰阶标定已转正（实测 16 级亮度曲线）：常开，不再提供开关 */
+  page_album_photo_cal_enable(1);
 
   rt_kprintf("PSRAM free after font init: %d\n", heap_free_size());
   rt_kprintf("[boot] font+settings +%ums\n", (unsigned)(rt_tick_get_millisecond() - _bt));
@@ -1680,8 +1783,8 @@ void main_task(void *param)
   static int s_charge_flap = 0;
 
   screen_init(ui_settings().timeout_min);   /* 单位是分钟；从 /ui.cfg 恢复，默认 30 */
-  screen_load_full_refresh_period();          /* 读取上次选择的刷新模式 */
-  ui_board_epd_set_full_refresh_period(screen_get_full_refresh_period());
+  screen_load_full_refresh_period();          /* 读取旧刷新模式（迁移输入） */
+  refresh_preset_boot();                      /* 刷新三档预设：迁移或按预设派生底层参数 */
   ui_board_epd_set_official_only(ui_settings().official_refresh);
 
   while (!ui_request_shutdown &&
@@ -1730,20 +1833,23 @@ void main_task(void *param)
         /* 暂停封面/书架扫描/相册缩略图线程以及无线传书、蓝牙传文件两个写卡入口，
          * 并确认全部停在任务边界，再卸载。
          * 否则卸载瞬间线程可能仍在读写 sdcard → elm UAF / 写坏 FAT。 */
-        ui_storage_pause_req = 1;
+        ui_storage_pause_set(1);
         bool workers_parked = false;
-        for (int i = 0; i < 200; i++)
+        /* 暂停广播已唤醒空闲 worker 立刻停靠；这里 5ms 步进确认，
+         * 总时限仍 10s（2000×5ms），只是停靠完成后的尾巴从
+         * 最长 50ms 缩到 5ms。 */
+        for (int i = 0; i < 2000; i++)
         {
           if (ui_covers_worker_parked() && shelf_scan_worker_parked() && page_album_worker_parked() && fs_job_worker_parked() &&
               web_upload_parked() && bt_file_parked())
           { workers_parked = true; break; }
           ui_heartbeat_feed();   /* 慢 SD 下合法等待也喂心跳，避免看门狗误复位 */
-          rt_thread_mdelay(50);
+          rt_thread_mdelay(5);
         }
         if (!workers_parked)
         {
           /* 后台任务迟迟不退出（如正在解超大图片）：放弃本次进入，绝不带并发卸载。 */
-          ui_storage_pause_req = 0;
+          ui_storage_pause_set(0);
           ui_usb_mode_request = 0;
           if (s_usb_reg_open)
           {
@@ -1877,7 +1983,7 @@ void main_task(void *param)
           g_ui->popToRoot();
         }
         /* 存储已恢复：放行后台工作线程。 */
-        ui_storage_pause_req = 0;
+        ui_storage_pause_set(0);
         /* U 盘模式期间积压的按键/充电消息与触摸全部丢弃，避免退出后补放旧事件。 */
         {
           UIAction stale;
@@ -1966,11 +2072,7 @@ void main_task(void *param)
           last_battery_percent = pct_now;
           /* System screens are drawn outside UiApp. Background status updates must not
            * repaint the hidden home page over the visible lock screen. */
-          if (ui_state == MAIN_PAGE)
-          {
-            g_ui->markDirty();
-            g_ui->tick();
-          }
+          if (ui_state == MAIN_PAGE) ui_battery_redraw();
         }
         continue;
       }
@@ -2075,14 +2177,9 @@ void main_task(void *param)
         {
           /* U 盘模式那一页不是 UiPage：触摸自己吃掉，只有底部按钮能触发退出。 */
           if (g_in_usb_mode) usb_page_handle_touch();
-          else if (ui_board_epd_scan_busy())
-          {
-            /* 刷屏期间 GT967 会被驱动噪声误报触摸。不丢弃这些事件时，一次点击会
-             * 变成两次翻页：第一次水波纹，第二次 GL16，把刚清掉的残影又带回来。 */
-            UiTouchEvent drop;
-            while (ui_touch_queue && rt_mq_recv(ui_touch_queue, &drop, sizeof(drop), 0) == RT_EOK) {}
-            g_ui_gesture.reset();
-          }
+          /* 刷屏期间的触摸不再整批丢弃：ui_drain_touch_queue 内部分流——
+           * 阅读页翻页意图预排队（带噪声校验），其余仍丢弃，避免一次
+           * 点击变两次翻页。 */
           else ui_drain_touch_queue(true);
         }
         else if (ui_action == UP || ui_action == DOWN || ui_action == SELECT)
@@ -2272,11 +2369,7 @@ void main_task(void *param)
         ulog_i("main", "Battery changed: %d%%->%d%%, charging=%d->%d",
                last_battery_percent, cur_percent,
                last_battery_charging, cur_charging);
-        if (ui_state == MAIN_PAGE)
-        {
-          g_ui->markDirty();
-          g_ui->tick();
-        }
+        if (ui_state == MAIN_PAGE) ui_battery_redraw();
         last_battery_percent = cur_percent;
         last_battery_charging = cur_charging;
       }
@@ -2355,6 +2448,29 @@ void main_task(void *param)
       if (g_ui->top()) g_ui->top()->onPoll(*g_ui);
       if (g_ui->isDirty()) g_ui->tick();
     }
+    /* 翻页预排队执行（1 深度）：刷新空闲且仍在阅读页时立即翻一页，
+     * 剩余排队等这一页刷完再执行；已离开阅读页/休眠则整队作废。 */
+    if (!g_turn_queue.empty((uint32_t)rt_tick_get_millisecond()))
+    {
+      if (ui_state != MAIN_PAGE || !ui_top_is_reader())
+      {
+        g_turn_queue.clear();
+        g_turn_press_active = false;
+      }
+      else if (!ui_board_epd_scan_busy() &&
+               !(renderer && renderer->flush_pending()) && !g_ui->isDirty())
+      {
+        const int dir = g_turn_queue.pop((uint32_t)rt_tick_get_millisecond());
+        if (dir != 0)
+        {
+          rt_kprintf("[turnq] execute dir=%d pending=%d\n", dir, g_turn_queue.pending);
+          g_ui->handleKey(dir > 0 ? DOWN : UP);
+          g_ui->tick();
+          last_user_interaction = rt_tick_get_millisecond();
+          ui_power_activity();
+        }
+      }
+    }
     ui_flush_deferred_saves();
     // 空闲时才长延时；有消息时仅短让出，避免积压唤醒每条空转 50ms 造成滚雪球延迟
     rt_thread_mdelay((got_msg || pending_touch || ui_reader_prefetch_active()) ? 2 : 50);
@@ -2368,13 +2484,14 @@ void main_task(void *param)
   ui_reader_quiesce();
   ui_reader_persist();
   /* 下电前同样停住后台存储线程（尽力等待 5 秒），避免 stop_filesystem 时并发读卡。 */
-  ui_storage_pause_req = 1;
-  for (int i = 0; i < 100; i++)
+  ui_storage_pause_set(1);
+  /* 同上：5ms 步进、总时限仍 5s，休眠前等待尾巴缩短。 */
+  for (int i = 0; i < 1000; i++)
   {
     if (ui_covers_worker_parked() && shelf_scan_worker_parked() && page_album_worker_parked() && fs_job_worker_parked() &&
         web_upload_parked() && bt_file_parked()) break;
     ui_heartbeat_feed();
-    rt_thread_mdelay(50);
+    rt_thread_mdelay(5);
   }
   renderer->dehydrate();
   board->stop_filesystem();
