@@ -212,12 +212,15 @@ int ui_refresh_white_first(Renderer *r)
   r->flush_display();
   if (requested)
   {
-    /* 页面明确要求的两步刷新：等白色这一遍真正刷到屏幕上再画画面，
-     * 否则画面会顶替还在排队的白色那一帧，等于没有先刷白。 */
-    for (int i = 0; i < 600 && (r->flush_pending() || ui_board_epd_scan_busy()); ++i)
+    /* 页面明确要求的两步刷新：只需等白色这一帧被提交（快照进扫描缓冲），
+     * 不必等它刷完——画面帧随后提交时会被推迟到白场扫描结束才真正上屏，
+     * 顺序由扫描信号量保证。以前连扫描完成一起等（最长 600×5ms 阻塞
+     * 主循环），照片打开白白多等一整轮扫描。仍保留超时兜底：提交一直
+     * 不成功时按旧行为继续画（画面顶替白帧，等于没先刷白，但不卡死）。 */
+    for (int i = 0; i < 600 && r->flush_pending(); ++i)
     {
       r->poll_rescan();
-      rt_thread_mdelay(5);
+      if (r->flush_pending()) rt_thread_mdelay(5);
     }
   }
   s_white_once = false;
@@ -226,7 +229,7 @@ int ui_refresh_white_first(Renderer *r)
 
 const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
 {
-  UiFrame d = {1, 0, 0, 0};
+  UiFrame d = {1, 0, 0, 0, 0, 0};
   if (f) d = *f;
   s_frames++;
 
@@ -243,10 +246,40 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
     s_fast_count = 0;
   }
 
+  const bool had_all_rows = s_all_rows_once;
   if (s_all_rows_once)
   {
     s_all_rows_once = false;
     ui_board_epd_request_all_rows();
+  }
+
+  /* 小控件局部刷新：无更强整页意图时走 GL16 clean + 驱动脏区（只驱动
+   * 脏区 x 条带）。连续局刷计数与小控件点击共用 s_fast_count：攒到
+   * 32 次（与驱动 FAST_CLEAN_LIMIT 一致）改走白场全刷清残影；停手
+   * 6 秒且攒够 6 次由 ui_refresh_idle 提前清。任一整页意图在场时
+   * 脏区作废；无脏区的帧也清掉驱动里可能残留的旧脏区（推迟帧被
+   * 新帧顶替时，旧脏区绝不能裁剪新画面）。 */
+  bool region_now = false;
+  if (d.region_x1 > d.region_x0 && !s_full_once && !s_white_full_once &&
+      !s_reinforce_once && !s_fast_bw_once && !s_gl16_once &&
+      !s_gl16_clean_once && !wipe_now && !had_all_rows)
+  {
+    if (++s_fast_count >= 32)
+    {
+      s_fast_count = 0;
+      s_white_full_once = true;   /* 连续局刷到上限：白场全刷清残影 */
+      ui_board_epd_clear_region();
+    }
+    else
+    {
+      region_now = true;
+      s_gl16_clean_once = true;
+      ui_board_epd_request_region(d.region_x0, d.region_x1);
+    }
+  }
+  else
+  {
+    ui_board_epd_clear_region();
   }
 
   const char *wave = "driver";
@@ -299,7 +332,7 @@ const char *ui_refresh_frame(Renderer *r, const UiFrame *f)
     s_gl16_clean_once = false;
     s_gray_pending = false;
     ui_board_epd_request_gl16_clean();
-    wave = "gl16_clean";
+    wave = region_now ? "gl16_region" : "gl16_clean";
   }
   else if (s_gl16_once)
   {
@@ -388,6 +421,8 @@ void ui_refresh_flush_direct(Renderer *r, int what)
   frame.fast_page = 0;
   frame.gray_exact = 1;
   frame.wipe_dir = 0;
+  frame.region_x0 = 0;
+  frame.region_x1 = 0;
   ui_refresh_frame(r, &frame);
   r->flush_display();
   ui_refresh_note_flush();
@@ -480,12 +515,6 @@ int ui_refresh_idle(Renderer *r, int dirty, int top_is_reader)
   /* 停手 6 秒且期间点过 6 下：白场全刷清一次（不黑闪）。 */
   s_white_full_once = true;
   return UI_IDLE_REDRAW;
-}
-
-void ui_refresh_config(int official_only, int period)
-{
-  ui_board_epd_set_official_only(official_only);
-  ui_board_epd_set_full_refresh_period(period);
 }
 
 void ui_refresh_dump(void)

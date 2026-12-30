@@ -46,16 +46,6 @@ const char *ui_power_freq_name(int level)
   return kName[level];
 }
 
-void ui_power_set_save(int on)
-{
-  ui_power_set_freq(on ? 3 : 0);
-}
-
-int ui_power_save_enabled(void)
-{
-  return s_level == 3 ? 1 : 0;
-}
-
 void ui_power_activity(void)
 {
   s_last_activity = rt_tick_get();

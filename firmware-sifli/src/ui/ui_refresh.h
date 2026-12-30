@@ -27,6 +27,10 @@ typedef struct
   uint8_t fast_page;  /* 页面声明自己可以走快速刷新 */
   uint8_t gray_exact; /* 这一帧灰阶必须一次到位，不能先快翻再补 */
   int wipe_dir;       /* 水波纹翻页方向：0 = 无，+1 / -1 */
+  int region_x0;      /* 小控件局部刷新脏区（UI x 区间 [x0,x1)）；x1<=x0 = 整页。
+                       * 只在没有更强整页意图时生效，走 GL16 clean + 驱动脏区；
+                       * 调用方保证本帧变化全在区间内（开关/步进/滑条/状态栏）。 */
+  int region_x1;
 } UiFrame;
 
 /* 一次性意图：调用方只说“为什么要刷”，用哪个波形由这里决定。可多次、可合并。 */
@@ -70,8 +74,7 @@ void ui_refresh_polish(Renderer *r);
 /* 主循环空闲时调：停顿补刷 / 清残影 / 抗衰减 */
 int ui_refresh_idle(Renderer *r, int dirty, int top_is_reader);
 
-/* ---- 配置 ---- */
-void ui_refresh_config(int official_only, int period);
+/* 刷新配置唯一入口是刷新三档预设（refresh_preset.h），不在这里另开后门。 */
 /* ---- 诊断 ---- */
 void ui_refresh_dump(void);
 

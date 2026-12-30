@@ -893,6 +893,25 @@ L2_NON_RET_BSS_SECT_BEGIN(cover_stack)
 L2_NON_RET_BSS_SECT(cover_stack, ALIGN(8) static uint8_t s_cover_stack[32768]);
 L2_NON_RET_BSS_SECT_END
 static volatile int s_cover_parked = 0;
+/* 空闲/暂停等待信号量：入队与存储暂停广播 release，不再 50ms 轮询。
+ * take 带 1s 超时兜底，漏唤醒最多迟到 1s，不会睡死。 */
+static struct rt_semaphore s_cover_wake;
+static volatile int s_cover_wake_ready = 0;
+static void cover_wake_init()
+{
+  if (s_cover_wake_ready) return;
+  rt_sem_init(&s_cover_wake, "cvwake", 0, RT_IPC_FLAG_FIFO);
+  ui_worker_wake_register(&s_cover_wake);
+  s_cover_wake_ready = 1;
+}
+static void cover_wake()
+{
+  if (s_cover_wake_ready) rt_sem_release(&s_cover_wake);
+}
+static void cover_wait()
+{
+  rt_sem_take(&s_cover_wake, rt_tick_from_millisecond(1000));
+}
 
 static void cover_worker(void *param)
 {
@@ -904,7 +923,7 @@ static void cover_worker(void *param)
     if (ui_storage_pause_req)
     {
       s_cover_parked = 1;
-      while (ui_storage_pause_req) rt_thread_mdelay(50);
+      while (ui_storage_pause_req) cover_wait();
       s_cover_parked = 0;
     }
     const int lock_idx = s_lock_job_pending;
@@ -972,7 +991,7 @@ static void cover_worker(void *param)
         s_lock_ready_redraw_pending = 0;
         batch_changed = false;
       }
-      rt_thread_mdelay(50);
+      cover_wait();   /* 无任务：阻塞等入队唤醒 */
       continue;
     }
     if (idx >= epub_list_state.num_epubs) continue;
@@ -1040,6 +1059,7 @@ static void cover_worker(void *param)
 
 static void ensure_cover_worker()
 {
+  cover_wake_init();
   if (!s_cover_thread &&
       rt_thread_init(&s_cover_thread_obj, "cvr", cover_worker, RT_NULL,
                      s_cover_stack, sizeof(s_cover_stack), 25, 20) == RT_EOK)
@@ -1119,6 +1139,7 @@ void ui_cover_prefetch(int book_index)
   if (s_slots[book_index].tried && s_slots[book_index].title_tried) return;
   s_job_pending[book_index] = 1;
   ensure_cover_worker();
+  cover_wake();
 }
 
 void ui_cover_prefetch_lock(int book_index)
@@ -1128,6 +1149,7 @@ void ui_cover_prefetch_lock(int book_index)
   if (s_lock_attempted_index == book_index || s_lock_job_pending == book_index) return;
   s_lock_job_pending = book_index;
   ensure_cover_worker();
+  cover_wake();
 }
 
 bool ui_cover_blit_fit_cached(Renderer *r, int book_index, int x, int y,
