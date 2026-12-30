@@ -42,6 +42,9 @@ volatile int s_state = 0;
 /* 1 = 本线程当前不持有任何 /sdcard 句柄、也不会去开新句柄（主循环卸载前据此判断）。
  * 只在处理连接期间为 0：处理完立刻回 1，暂停请求到来时停在任务边界。 */
 volatile int s_parked = 1;
+/* 暂停等待信号量：存储暂停广播唤醒恢复，1s 超时兜底（同 ui_covers）。 */
+struct rt_semaphore s_wake;
+volatile int s_wake_ready = 0;
 char s_url[64] = "http://0.0.0.0:8080/";
 char s_status[80] = "已停止";
 char s_last_name[120] = "";
@@ -350,10 +353,15 @@ void worker_entry(void *param)
     if (ui_storage_pause_req)
     {
       s_parked = 1;
-      while (ui_storage_pause_req) rt_thread_mdelay(50);
+      while (ui_storage_pause_req)
+        rt_sem_take(&s_wake, rt_tick_from_millisecond(1000));
     }
 
+    /* 未监听时阻塞等启停消息（100ms 超时兼顾暂停请求响应），不再轮询。 */
     rt_uint32_t msg = 0;
+    if (rt_mb_recv(s_mb, &msg,
+                   lfd < 0 ? rt_tick_from_millisecond(100) : 0) == RT_EOK)
+      s_want = (msg == 1) ? 1 : 0;
     while (rt_mb_recv(s_mb, &msg, 0) == RT_EOK) s_want = (msg == 1) ? 1 : 0;
 
     if (s_want && lfd < 0)
@@ -387,9 +395,8 @@ void worker_entry(void *param)
         s_parked = 1;
         net_close(cfd);
       }
-      else rt_thread_mdelay(20);
+      else rt_thread_mdelay(20);   /* accept 非阻塞轮询：连接到达延迟上限 20ms */
     }
-    else rt_thread_mdelay(100);
   }
 }
 
@@ -399,6 +406,12 @@ extern "C" {
 
 void web_upload_init(void)
 {
+  if (!s_wake_ready)
+  {
+    rt_sem_init(&s_wake, "webwake", 0, RT_IPC_FLAG_FIFO);
+    ui_worker_wake_register(&s_wake);
+    s_wake_ready = 1;
+  }
   if (s_thread) return;
   s_mb = rt_mb_create("webup", 4, RT_IPC_FLAG_FIFO);
   if (!s_mb) return;
