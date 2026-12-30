@@ -10,6 +10,10 @@ class ReaderSession;
 class PageReader;
 enum
 {
+  /* 阅读页九宫格翻页/菜单控件 id（主循环忙时预排队分类要用） */
+  UI_READER_ID_PREV = 301,
+  UI_READER_ID_NEXT = 302,
+  UI_READER_ID_MENU = 303,
   UI_TOP_ID_BACK = 305,
   UI_TOP_ID_BOOKMARK = 306,
   UI_TOP_ID_TOC = 307,

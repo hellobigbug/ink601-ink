@@ -1,39 +1,38 @@
 #pragma once
+#include "overlay_reader_toolbar.h"
 #include "ui_app.h"
 
-// 阅读设置：分类卡片入口与四个设置页签，改动即时预览并可确认保存。
+// 阅读设置整页形态：与阅读工具栏共用同一套四 tab（字体/排版/显示/翻页）
+// 绘制与处理、同一份状态，改动即时生效。系统设置「显示与刷新→阅读设置」
+// 直达本页；不再有分类总览、预览确认与取消/确定。
+// initial_tab 沿用旧编号：0 字体（原「文字」）1 排版 2 显示 3 翻页（原「手势」，
+// 手势项已吸收进翻页 tab）；-1 = 恢复工具栏上次停留的 tab。
 class ReadingSettingsPage : public UiPage
 {
 public:
   explicit ReadingSettingsPage(int reader_font_size = 0, int initial_tab = -1)
-      : m_reader_font_size(reader_font_size), m_tab(initial_tab < 0 ? 0 : initial_tab),
-        m_overview(initial_tab < 0) {}
-  const char *name() const override { return "reading-settings"; }
-  /* 全屏不透明：下面的阅读页不需要重绘，调字体/字号时不会触发整页正文重排渲染。 */
+      : m_toolbar(nullptr, true, initial_tab)
+  {
+    (void)reader_font_size;
+  }
+  const char *name() const override { return m_toolbar.name(); }
   bool opaque() const override { return true; }
   bool fastRefresh() const override { return true; }
-  void enter(UiApp &app) override;
-  int fontBold() const override;
-  int uiFontSize() const override;
-  float uiLineSpacing() const override;
-  void draw(UiApp &app, Renderer *renderer) override;
-  UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
-  UiEventResult onInput(UiApp &app, const UiInput &input) override;
+  int fontBold() const override { return m_toolbar.fontBold(); }
+  int uiFontSize() const override { return m_toolbar.uiFontSize(); }
+  float uiLineSpacing() const override { return m_toolbar.uiLineSpacing(); }
+  void draw(UiApp &app, Renderer *renderer) override { m_toolbar.draw(app, renderer); }
+  UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override
+  {
+    return m_toolbar.onControl(app, id, gesture, x, y);
+  }
+  UiEventResult onInput(UiApp &app, const UiInput &input) override
+  {
+    return m_toolbar.onInput(app, input);
+  }
 
 private:
-  int m_reader_font_size = 0;
-  int m_tab = 0;       // 0 文字 1 排版 2 显示 3 手势
-  bool m_overview = true;
-  bool m_font_list_open = false;
-  int m_font_count = 0;
-  int m_font_page = 0;
-  int m_snap[21] = {0};
-  int m_ui_wipe = 0, m_ui_auto = 0, m_ui_turn = 15;
-  int m_ui_flip_left_next = 0, m_ui_vert_swipe = 1, m_ui_long_menu = 1;
-  int m_ui_ripple_every = 0;
-  void scan_fonts();
-  void cancelRetreat(UiApp &app);
-  void confirmRetreat(UiApp &app);
+  ReaderToolbarPage m_toolbar;
 };
 
 // 阅读页设置变更标记：resume 时按锚点重建

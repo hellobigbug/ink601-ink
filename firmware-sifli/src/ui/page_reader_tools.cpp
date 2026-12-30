@@ -21,6 +21,7 @@ const int ID_TOC_ROW_BASE = 2310;
 const int ID_BM_ADD = 2320;
 const int ID_BM_ROW_BASE = 2330;
 const int ID_BM_DEL_BASE = 2350;
+const int ID_BM_UNDO = 2370;   /* 删除撤销条「撤销」 */
 const int ID_TOC_PCT_MINUS = 2364, ID_TOC_PCT_PLUS = 2365, ID_TOC_PCT_BAR = 2366;
 
 const int TOC_ROWS = 7;
@@ -46,18 +47,18 @@ void end_page()
 void draw_empty(Renderer *r, Kk::Icon ic, const char *msg, const char *hint)
 {
   Kk::icon(r, ic, Kk::W / 2, 280, 80, Kk::INK);
-  Kk::text_c(r, Kk::W / 2, 366, msg, Kk::T_TITLE2, true, Kk::INK);
-  if (hint) Kk::text_c(r, Kk::W / 2, 412, hint, Kk::T_FOOTNOTE, false, Kk::INK);
+  Kk::text_c(r, Kk::W / 2, 366, msg, Kk::T_TITLE1, true, Kk::INK);
+  if (hint) Kk::text_c(r, Kk::W / 2, 420, hint, Kk::T_SUBHEAD, false, Kk::INK);
 }
 }
 
 /* ============================ 目录 ============================ */
 namespace
 {
-const int T_Y0 = 136, T_Y1 = 984, T_RH = 52, T_ROWS = 16;        /* 右侧卡片 339..726：16 行 * 52 = 832，上下各留 8 */
+const int T_Y0 = 136, T_Y1 = 984, T_RH = Kk::ROW_H_TOC, T_ROWS = 10;  /* 右栏 344..718：10 章 × 82（规格），144+820=964 */
 const int T_RY0 = T_Y0 + 8;                                       /* 第一行起点 144 */
-const int T_CX = 339, T_CW = 387, T_CHW = 387;                    /* 右栏卡片 339..726（全局右缘） */
-const int T_LX = 32, T_LW = 291, T_LY = 144, T_LRH = 58, T_LROWS = 14; /* 左栏卡片 32..323：卷名 / 100 章分组 */
+const int T_CX = 344, T_CW = 374, T_CHW = 374;                    /* 右栏 344..718（内容右缘） */
+const int T_LX = 40, T_LW = 280, T_LY = 144, T_LRH = Kk::ROW_H_TOC, T_LROWS = 10; /* 左栏 40..320：卷名 / 100 章分组，与右栏同行高 */
 const int ID_TOC_VOL_BASE = 2380, ID_TOC_CH_BASE = 2400;
 const int ID_TOC_PCT_BASE = 2420, ID_TOC_POS_SLIDER = 2435, ID_TOC_HERE = 2436;
 
@@ -89,29 +90,24 @@ int toc_parent(PageReader *r, int e)
 
 void toc_hair(Renderer *r, int x, int y, int w, int h)
 {
-  r->fill_rect(x, y, w, h, Kk::themeBw() ? Kk::INK : Kk::G_RULE_LT);
+  (void)h;
+  Kk::rule_row(r, x, y, w);   /* 行分隔统一 2px 纯黑 */
 }
 
-/* 一行文字；选中时整行黑色圆角块、白字 */
+/* 一行文字；当前章 = 7px 左竖线 + 加粗（v4，不反黑整行） */
 void toc_row(Renderer *r, int x, int y, int w, int h, const char *text, bool on, int indent, bool more, bool open)
 {
   const int cy = y + h / 2;
-  const int tx = x + 22 + indent;
-  if (on)
-  {
-    ui_round_fill(r, x + 8, y + 3, w - 16, h - 6, 14, Kk::INK);
-    Kk::text_crisp_fit(r, tx, cy - 13, w - 16 - indent - 56, text, 20, true, Kk::PAPER);
-    Kk::icon(r, Kk::IC_CHECK, x + w - 30, cy, 20, Kk::PAPER);
-    return;
-  }
+  const int tx = x + 28 + indent;   /* 规格：章节行左内边距 28 */
+  if (on) r->fill_rect(x, y + 10, Kk::SEL_BAR, h - 20, Kk::INK);
   if (more)
   {
-    Kk::text_fit(r, tx, cy - 13, w - 16 - indent - 60, text, 20, true, Kk::INK);
-    Kk::icon(r, open ? Kk::IC_CHEVRON_D : Kk::IC_CHEVRON_R, x + w - 30, cy, Kk::CHEVRON_SIZE, Kk::INK);
+    Kk::text_mid_fit(r, tx, cy, w - 28 - indent - 48, text, Kk::T_ROW, true, Kk::INK);
+    Kk::icon(r, open ? Kk::IC_CHEVRON_D : Kk::IC_CHEVRON_R, x + w - 18, cy, Kk::CHEVRON_SIZE, Kk::INK);
   }
   else
   {
-    Kk::text_fit(r, tx, cy - 13, w - 16 - indent - (indent ? 16 : 40), text, 20, false, Kk::INK);
+    Kk::text_mid_fit(r, tx, cy, w - 28 - indent, text, Kk::T_ROW, on, Kk::INK);
   }
 }
 }
@@ -250,35 +246,33 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
   {
     /* 没有目录：改成按位置跳转 */
     Kk::nav_bar(r, "目录", ID_TOOL_BACK);
-    Kk::text_mid_r(r, 726, 92, "这本书没有目录", 20, false, Kk::INK);
-    Kk::panel(r, 32, 140, 694, 230, 30, Kk::G_CARD);
-    Kk::text_mid(r, 64, 194, "按位置跳转", 24, true, Kk::INK);
-    Kk::text_mid(r, 64, 232, "拖动滑条，或点下面的百分比", 20, false, Kk::INK);
+    Kk::text_mid_r(r, Kk::LIST_RIGHT, 92, "这本书没有目录", Kk::T_SUBHEAD, false, Kk::INK);
+    Kk::rule_main(r, Kk::MARGIN, 140, Kk::CONTENT_W);
+    Kk::text_mid(r, Kk::MARGIN, 194, "按位置跳转", Kk::T_ROW, true, Kk::INK);
+    Kk::text_mid(r, Kk::MARGIN, 238, "拖动滑条，或点下面的百分比", Kk::T_SUBHEAD, false, Kk::INK);
     const int pm = m_reader ? m_reader->bookProgressPermille() : 0;
-    ui_round_fill(r, 64, 262, 630, 12, 6, Kk::themeBw() ? Kk::PAPER : Kk::G_RULE_LT);
-    if (Kk::themeBw()) ui_round_stroke_ring(r, 64, 262, 630, 12, 6, 1, Kk::INK);
-    int fw = 630 * pm / 1000;
-    if (fw > 0) ui_round_fill(r, 64, 262, fw < 12 ? 12 : fw, 12, 6, Kk::INK);
-    r->fill_circle(64 + fw, 268, 16, Kk::INK);
-    r->fill_circle(64 + fw, 268, 8, Kk::PAPER);
+    Kk::rule_row(r, Kk::MARGIN, 281, Kk::CONTENT_W);
+    int fw = Kk::CONTENT_W * pm / 1000;
+    if (fw > 0) r->fill_rect(Kk::MARGIN, 279, fw, 5, Kk::INK);
+    r->fill_rect(Kk::MARGIN + fw - 8, 266, 16, 32, Kk::INK);
     char pb[24];
     book_progress_format(pb, (int)sizeof(pb), pm);
-    Kk::text(r, 64, 300, pb, 34, true, Kk::INK);
-    Kk::text_mid_r(r, 726, 322, "按全书位置", 20, false, Kk::INK);
-    g_ui_controls.add(32, 244, 694, 48, ID_TOC_POS_SLIDER, UI_CTL_DRAG);
+    Kk::text(r, Kk::MARGIN, 308, pb, Kk::T_SHEET_TITLE, true, Kk::INK);
+    Kk::text_mid_r(r, Kk::LIST_RIGHT, 330, "按全书位置", Kk::T_SUBHEAD, false, Kk::INK);
+    g_ui_controls.add(Kk::MARGIN, 244, Kk::CONTENT_W, 72, ID_TOC_POS_SLIDER, UI_CTL_DRAG);
 
-    Kk::panel(r, 32, 398, 694, 420, 30, Kk::G_CARD);
-    const int kw = (694 - 56 - 3 * 16) / 4;
+    Kk::rule_main(r, Kk::MARGIN, 398, Kk::CONTENT_W);
+    const int kw = (Kk::CONTENT_W - 3 * 16) / 4;
     for (int i = 0; i < 10; i++)
     {
-      const int x = 64 + (i % 4) * (kw + 16), y = 426 + (i / 4) * 84;
+      const int x = Kk::MARGIN + (i % 4) * (kw + 16), y = 426 + (i / 4) * 88;
       char lab[16];
       rt_snprintf(lab, sizeof(lab), "%d%%", i * 10);
-      Kk::button(r, x, y, kw, 64, lab, i * 100 <= pm && pm < i * 100 + 100);
-      g_ui_controls.add(x, y, kw, 64, ID_TOC_PCT_BASE + i, UI_CTL_TAP);
+      Kk::button(r, x, y, kw, 80, lab, i * 100 <= pm && pm < i * 100 + 100);
+      g_ui_controls.add(x, y, kw, 80, ID_TOC_PCT_BASE + i, UI_CTL_TAP);
     }
-    Kk::button(r, 64, 680, 694 - 56, 64, "回到上次读到的位置", true);
-    g_ui_controls.add(64, 680, 694 - 56, 64, ID_TOC_HERE, UI_CTL_TAP);
+    Kk::button(r, Kk::MARGIN, 700, Kk::CONTENT_W, 80, "回到上次读到的位置", true);
+    g_ui_controls.add(Kk::MARGIN, 700, Kk::CONTENT_W, 80, ID_TOC_HERE, UI_CTL_TAP);
     end_page();
     return;
   }
@@ -314,11 +308,11 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
                 m_scroll + rows, total);
   else
     rt_snprintf(info, sizeof(info), "共 %d 章", n);
-  Kk::text_mid_r(r, 726, 92, info, 20, false, Kk::INK);
+  Kk::text_mid_r(r, Kk::LIST_RIGHT, 92, info, Kk::T_SUBHEAD, false, Kk::INK);
 
-  /* 左栏：白色圆角卡片（44..323，2px 黑描边），卷 / 100 章分组 */
-  Kk::fill(r, T_LX, T_Y0, T_LW, T_Y1 - T_Y0, 30, Kk::PAPER);
-  ui_round_stroke_ring(r, T_LX, T_Y0, T_LW, T_Y1 - T_Y0, 30, 2, Kk::INK);
+  /* 左栏：卷 / 100 章分组。v4 无卡片，顶部主分隔 + 与右栏之间的竖分隔 */
+  Kk::rule_main(r, Kk::MARGIN, T_Y0, Kk::CONTENT_W);
+  r->fill_rect(T_CX - 12, T_Y0, Kk::HAIR, T_Y1 - T_Y0, Kk::INK);
   const int lpages = ((int)m_left.size() + T_LROWS - 1) / T_LROWS;
   if (m_vol_scroll >= lpages) m_vol_scroll = lpages > 0 ? lpages - 1 : 0;
   if (m_vol_scroll < 0) m_vol_scroll = 0;
@@ -340,22 +334,13 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
       strncpy(name, m_reader->tocTitle(m_left[k]), sizeof(name) - 1);
       name[sizeof(name) - 1] = 0;
     }
-    if (on)
-    {
-      ui_round_fill(r, T_LX + 8, y + 5, T_LW - 16, T_LRH - 10, 16, Kk::INK);
-      Kk::text_crisp_fit(r, T_LX + 28, cy - 13, T_LW - 44, name, 20, true, Kk::PAPER);
-    }
-    else
-    {
-      Kk::text_fit(r, T_LX + 28, cy - 13, T_LW - 44, name, 20, false, Kk::INK);
-    }
+    if (on) r->fill_rect(T_LX, y + 12, Kk::SEL_BAR, T_LRH - 24, Kk::INK);
+    Kk::text_mid_fit(r, T_LX + 28, cy, T_LW - 28, name, Kk::T_ROW_DENSE, on, Kk::INK);
     g_ui_controls.add(T_LX, y, T_LW, T_LRH, ID_TOC_VOL_BASE + row, UI_CTL_TAP);
   }
-  Kk::text_mid(r, T_LX + 28, 966, "上下滑动翻页", 20, false, Kk::INK);
+  Kk::text_mid(r, T_LX, 966, "上下滑动翻页", Kk::T_SUBHEAD, false, Kk::INK);
 
-  /* 右栏卡片：章节列表，白色圆角 30 + 2px 黑描边 */
-  Kk::fill(r, T_CX, T_Y0, T_CW, T_Y1 - T_Y0, 30, Kk::PAPER);
-  ui_round_stroke_ring(r, T_CX, T_Y0, T_CW, T_Y1 - T_Y0, 30, 2, Kk::INK);
+  /* 右栏：章节列表，无卡片 */
   const int cur = m_reader->currentSection();
   for (int row = 0; row < rows; row++)
   {
@@ -365,7 +350,7 @@ void TocPage::draw(UiApp &app, Renderer *renderer)
     const int indent = m_flat ? 0 : (m_reader->tocLevel(idx) > m_reader->tocLevel(m_left[m_vol]) + 1 ? 36 : 0);
     toc_row(r, T_CX, y, T_CHW, T_RH, m_reader->tocTitle(idx),
             m_reader->tocSpine(idx) == cur, indent, !leaf, m_expanded == idx);
-    if (row < rows - 1) toc_hair(r, T_CX + 22, y + T_RH - 1, T_CHW - 44, 2);
+    if (row < rows - 1) toc_hair(r, T_CX, y + T_RH - 1, T_CHW, 2);
     g_ui_controls.add(T_CX, y, T_CHW, T_RH, ID_TOC_CH_BASE + row, UI_CTL_TAP);
   }
   end_page();
@@ -576,14 +561,22 @@ void BookmarksPage::draw(UiApp &app, Renderer *renderer)
   begin_page(renderer);
   const int M = Kk::MARGIN, CW = Kk::CONTENT_W;
   Kk::nav_bar(renderer, "书签", ID_TOOL_BACK);
-  /* 导航栏右侧“添加当前页”：与 nav_bar 的标题/返回箭头共用中心 cy=90（原来在 57，高 33px） */
-  Kk::text_mid_r(renderer, Kk::W - M, 90, "添加当前页", Kk::T_BODY, false, Kk::INK);
-  g_ui_controls.add(Kk::W - M - 220, 56, 220, 60, ID_BM_ADD, UI_CTL_TAP);
+  /* v4：添加是底部唯一主按钮，不在导航栏重复放入口 */
 
   rebuild();
+  /* 删除撤销条：占添加按钮上方 788..868 的预留区，出现/消失不移位；
+   * 删掉最后一条时空状态页同样显示。 */
+  m_undo_shown = bookmarks_undo_pending();
+  auto draw_undo = [&]() {
+    if (m_undo_shown)
+      Kk::undo_bar(renderer, 788, ID_BM_UNDO, bookmarks_undo_only_latest());
+  };
   if (m_count == 0)
   {
-    draw_empty(renderer, Kk::IC_BOOKMARK, "还没有书签", "点右上角“添加当前页”");
+    draw_empty(renderer, Kk::IC_BOOKMARK, "还没有书签", "点下方“添加本页书签”");
+    draw_undo();
+    Kk::button(renderer, M, 880, CW, 80, "＋ 添加本页书签", false);
+    g_ui_controls.add(M, 880, CW, 80, ID_BM_ADD, UI_CTL_TAP);
     end_page();
     return;
   }
@@ -592,7 +585,7 @@ void BookmarksPage::draw(UiApp &app, Renderer *renderer)
   if (m_page >= pages) m_page = pages - 1;
   if (m_page < 0) m_page = 0;
 
-  const int rh = 88;
+  const int rh = Kk::ROW_H_BOOKMARK;   /* 116 */
   const int shown = m_count - m_page * BM_ROWS;
   const int n = shown < BM_ROWS ? shown : BM_ROWS;
   for (int i = 0; i < n; i++)
@@ -600,21 +593,29 @@ void BookmarksPage::draw(UiApp &app, Renderer *renderer)
     const int k = m_page * BM_ROWS + i;
     const BookmarkEntry &e = bookmark_at(m_map[k]);
     const int ry = LIST_Y + i * rh;
-    Kk::icon(renderer, Kk::IC_BOOKMARK, M + 28, ry + 44, 28, Kk::INK);
-    Kk::text_fit(renderer, M + 60, ry + 14, CW - 60 - 68, e.title[0] ? e.title : "未命名",
-                 Kk::T_CALLOUT, false, Kk::INK);
+    if (i == 0) Kk::rule_main(renderer, M, ry, CW);
+    Kk::text_mid_fit(renderer, M, ry + 40, CW - 110, e.title[0] ? e.title : "未命名",
+                     Kk::T_ROW, true, Kk::INK);
     char sub[64];
     char pct[24];
     book_progress_format(pct, (int)sizeof(pct), e.permille);
-    rt_snprintf(sub, sizeof(sub), "第 %d 章 · 已读 %s", e.section + 1, pct);
-    Kk::text(renderer, M + 60, ry + 44, sub, Kk::T_FOOTNOTE, false, Kk::INK);
-    Kk::icon_button(renderer, M + CW - 36, ry + rh / 2, 44, Kk::IC_MINUS, 20);
-    g_ui_controls.add(M + CW - 68, ry, 68, rh, ID_BM_DEL_BASE + i, UI_CTL_TAP);
-    g_ui_controls.add(M, ry, CW - 68, rh, ID_BM_ROW_BASE + i, UI_CTL_TAP);
-    if (i < n - 1) Kk::separator(renderer, M, ry + rh - 2, CW, 60);
+    rt_snprintf(sub, sizeof(sub), "第 %d 章 · %s", e.section + 1, pct);
+    Kk::text_mid(renderer, M, ry + 82, sub, Kk::T_SUBHEAD, false, Kk::INK);
+    /* 删除是行内文字，热区 96 宽整行高；整行其余部分点击跳转 */
+    Kk::text_mid_r(renderer, M + CW, ry + rh / 2, "删除", Kk::T_SUBHEAD, false, Kk::INK);
+    g_ui_controls.add(M + CW - 96, ry, 96, rh, ID_BM_DEL_BASE + i, UI_CTL_TAP);
+    g_ui_controls.add(M, ry, CW - 96, rh, ID_BM_ROW_BASE + i, UI_CTL_TAP);
+    Kk::rule_row(renderer, M, ry + rh - Kk::HAIR, CW);
   }
-  /* 页码圆点只做指示（id_base < 0）：不可点，避免注册出来的 id 与本页控件 id 撞号 */
-  Kk::page_dots(renderer, LIST_Y + rh * n + 24, pages, m_page, -1);
+  if (pages > 1)
+  {
+    char pg[24];
+    rt_snprintf(pg, sizeof(pg), "%d / %d", m_page + 1, pages);
+    Kk::text_mid_r(renderer, M + CW, LIST_Y + rh * n + 36, pg, Kk::T_SUBHEAD, false, Kk::INK);
+  }
+  draw_undo();
+  Kk::button(renderer, M, 880, CW, 80, "＋ 添加本页书签", false);
+  g_ui_controls.add(M, 880, CW, 80, ID_BM_ADD, UI_CTL_TAP);
   end_page();
 }
 
@@ -642,12 +643,18 @@ UiEventResult BookmarksPage::onControl(UiApp &app, int id, UiGesture gesture, in
     }
     return UiEventResult::HANDLED;
   }
+  if (id == ID_BM_UNDO)
+  {
+    bookmarks_undo_remove();   /* 按原下标插回，顺序不变 */
+    app.markDirty();
+    return UiEventResult::HANDLED;
+  }
   if (id >= ID_BM_DEL_BASE && id < ID_BM_DEL_BASE + BM_ROWS)
   {
     int k = m_page * BM_ROWS + (id - ID_BM_DEL_BASE);
     if (k >= 0 && k < m_count)
     {
-      bookmarks_remove(m_map[k]);
+      bookmarks_remove_undoable(m_map[k]);   /* 立即落盘 + 5 秒撤销条 */
       app.markDirty();
     }
     return UiEventResult::HANDLED;
@@ -671,9 +678,27 @@ UiEventResult BookmarksPage::onInput(UiApp &app, const UiInput &input)
 {
   (void)app;
   int pages = (m_count + BM_ROWS - 1) / BM_ROWS;
-  if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages) { m_page++; return UiEventResult::HANDLED; }
-  if (input.gesture == UiGesture::SWIPE_DOWN && m_page > 0) { m_page--; return UiEventResult::HANDLED; }
+  /* 翻页即作废撤销（删除早已落盘，只是撤下撤销条） */
+  if (input.gesture == UiGesture::SWIPE_UP && m_page + 1 < pages)
+  { bookmarks_undo_clear(); m_page++; return UiEventResult::HANDLED; }
+  if (input.gesture == UiGesture::SWIPE_DOWN && m_page > 0)
+  { bookmarks_undo_clear(); m_page--; return UiEventResult::HANDLED; }
   return UiEventResult::IGNORED;
+}
+
+void BookmarksPage::leave(UiApp &app)
+{
+  (void)app;
+  bookmarks_undo_clear();   /* 离开页面即作废撤销 */
+}
+
+void BookmarksPage::onPoll(UiApp &app)
+{
+  if (m_undo_shown && !bookmarks_undo_pending())
+  {
+    m_undo_shown = false;
+    app.markDirty();   /* 5 秒到期，撤下撤销条 */
+  }
 }
 
 /* ============================ 书籍信息 ============================ */
@@ -726,14 +751,18 @@ void BookInfoPage::draw(UiApp &app, Renderer *renderer)
   snprintf(rows[6].value, sizeof(rows[6].value), "%d 分钟 · %d 页",
            m_reader ? m_reader->sessionMinutes() : 0, m_reader ? m_reader->pagesTurned() : 0);
 
-  const int PY = 144, RH = 80, N = 7;
-  Kk::panel(r, M, PY, CW, RH * N, 30, Kk::G_CARD);
+  const int PY = 144, RH = Kk::LIST_ROW_H, N = 7;
+  Kk::rule_main(r, M, PY, CW);
   for (int i = 0; i < N; i++)
   {
     const int ry = PY + i * RH, cy = ry + RH / 2;
-    Kk::text(r, 72, cy - 11, rows[i].label, 22, false, Kk::INK);
-    Kk::text_fit(r, 250, cy - 11, 436, rows[i].value, 22, true, Kk::INK);
-    if (i < N - 1) Kk::rule_full(r, M, ry + RH - 1, CW, Kk::G_RULE);
+    Kk::text_mid(r, M, cy, rows[i].label, Kk::T_ROW, false, Kk::INK);
+    /* 右值右缘贴 718；过长（书名）时左截断省略，不压标签 */
+    if (Kk::text_width(r, rows[i].value, Kk::T_VALUE, true) <= M + CW - 260)
+      Kk::text_mid_r(r, M + CW, cy, rows[i].value, Kk::T_VALUE, true, Kk::INK);
+    else
+      Kk::text_mid_fit(r, 260, cy, M + CW - 260, rows[i].value, Kk::T_VALUE, true, Kk::INK);
+    if (i < N - 1) Kk::rule_row(r, M, ry + RH - 1, CW);
   }
   end_page();
 }
@@ -773,37 +802,35 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
     const char *bt = m_reader->bookTitle();
     if (bt && bt[0])
     {
-      if (Kk::text_width(r, bt, 22, false) <= 336)
-        Kk::text_mid_r(r, 726, 90, bt, 22, false, Kk::INK);
+      if (Kk::text_width(r, bt, Kk::T_SUBHEAD, false) <= 336)
+        Kk::text_mid_r(r, Kk::LIST_RIGHT, 90, bt, Kk::T_SUBHEAD, false, Kk::INK);
       else
-        Kk::text_fit(r, 726 - 336, 90 - 11, 336, bt, 22, false, Kk::INK);
+        Kk::text_fit(r, Kk::LIST_RIGHT - 336, 90 - 19, 336, bt, Kk::T_SUBHEAD, false, Kk::INK);
     }
   }
 
-  /* 三格数字卡：32..726，圆角 30，2px 黑描边 */
-  const int hx = 32, hy = 144, hw = 694, hh = 196;
-  Kk::fill(r, hx, hy, hw, hh, 30, Kk::PAPER);
-  ui_round_stroke_ring(r, hx, hy, hw, hh, 30, 2, Kk::INK);
+  /* 三格数字：顶部主分隔 + 底部行分隔，无卡片 */
+  const int hx = Kk::MARGIN, hy = 144, hw = Kk::CONTENT_W, hh = 196;
+  Kk::rule_main(r, hx, hy, hw);
+  Kk::rule_row(r, hx, hy + hh - Kk::HAIR, hw);
   struct Stat { const char *label; char value[32]; };
   Stat st[3];
-  rt_snprintf(st[0].value, sizeof(st[0].value), "%d 分钟", m_reader ? m_reader->sessionMinutes() : 0);
-  rt_snprintf(st[1].value, sizeof(st[1].value), "%d 次", m_reader ? m_reader->pagesTurned() : 0);
+  rt_snprintf(st[0].value, sizeof(st[0].value), "%d", m_reader ? m_reader->sessionMinutes() : 0);
+  rt_snprintf(st[1].value, sizeof(st[1].value), "%d", m_reader ? m_reader->pagesTurned() : 0);
   book_progress_format(st[2].value, (int)sizeof(st[2].value),
                        m_reader ? m_reader->bookProgressPermille() : 0);
-  st[0].label = "本次阅读";
-  st[1].label = "翻页";
+  st[0].label = "分钟 · 本次";
+  st[1].label = "页 · 本次";
   st[2].label = "全书进度";
   const int cell = hw / 3;
   for (int i = 0; i < 3; ++i)
   {
     const int cx = hx + cell * i + cell / 2;
-    if (i) r->fill_rect(hx + cell * i - 1, hy + 42, 2, hh - 84, Kk::INK);
-    Kk::text_mid_c(r, cx, hy + 82, st[i].value, 42, true, Kk::INK);
-    Kk::text_mid_c(r, cx, hy + 146, st[i].label, 22, false, Kk::INK);
+    Kk::text_mid_c(r, cx, hy + 82, st[i].value, Kk::T_STAT, true, Kk::INK);
+    Kk::text_mid_c(r, cx, hy + 150, st[i].label, Kk::T_SUBHEAD, false, Kk::INK);
   }
 
-  /* 本次阅读：行卡片 */
-  Kk::text_mid(r, T_LX + 40, 388, "本次阅读", 22, true, Kk::INK);
+  /* 明细行 */
   char v[32], v2[32], v3[48];
   struct Row { const char *label; const char *value; };
   rt_snprintf(v, sizeof(v), "第 %d 章", m_reader ? m_reader->currentSection() + 1 : 0);
@@ -821,18 +848,16 @@ void ReaderStatsPage::draw(UiApp &app, Renderer *renderer)
     rt_snprintf(v2, sizeof(v2), "%d 个", marks);
   }
   rt_snprintf(v3, sizeof(v3), "%d 分钟 · %d 页", reading_stats_minutes(), reading_stats_pages());
-  Row rows[3] = {{"当前章节", v}, {"书签数量", v2}, {"累计阅读", v3}};
-  const int ry = 404, rh = 68;
-  Kk::fill(r, 32, ry, 694, rh * 3, 30, Kk::PAPER);
-  ui_round_stroke_ring(r, 32, ry, 694, rh * 3, 30, 2, Kk::INK);
+  Row rows[3] = {{"当前章节", v}, {"书签", v2}, {"累计阅读", v3}};
+  const int ry = 372, rh = Kk::LIST_ROW_H;
   for (int i = 0; i < 3; ++i)
   {
     const int cy = ry + i * rh + rh / 2;
-    Kk::text_mid(r, 72, cy, rows[i].label, 24, true, Kk::INK);
-    Kk::text_mid_r(r, 686, cy, rows[i].value, 22, false, Kk::INK);
-    if (i < 2) r->fill_rect(72, ry + (i + 1) * rh - 1, 614, 2, Kk::INK);
+    Kk::text_mid(r, Kk::MARGIN, cy, rows[i].label, Kk::T_ROW, true, Kk::INK);
+    Kk::text_mid_r(r, Kk::LIST_RIGHT, cy, rows[i].value, Kk::T_VALUE, false, Kk::INK);
+    Kk::rule_row(r, Kk::MARGIN, ry + (i + 1) * rh - Kk::HAIR, Kk::CONTENT_W);
   }
-  Kk::text_mid(r, 32, 660, "统计自本次打开本书起计算；累计阅读跨书累计。", 22, false, Kk::INK);
+  /* 删解释性小字：标签已说明口径 */
   end_page();
 }
 

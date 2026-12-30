@@ -30,6 +30,7 @@ private:
   };
 
   void rescan();
+  void drawStatePage(Renderer *renderer);   /* 长按操作/详情/删除确认整页 */
   bool blitThumb(Renderer *r, int index, int x, int y, int w, int h);
   void invalidateThumbs();
 
@@ -37,10 +38,10 @@ private:
   int m_count = 0;
   int m_page = 0;
   bool m_scanned = false;
-  bool m_del = false;                /* 长按缩略图弹出的删除确认 */
+  bool m_del = false;                /* 长按缩略图的删除确认整页 */
   int m_del_index = -1;
-  bool m_act = false;                /* 长按缩略图弹出的「详情 / 删除」选择 */
-  bool m_info = false;               /* 详情面板 */
+  bool m_act = false;                /* 长按缩略图的「详情 / 删除」操作整页 */
+  bool m_info = false;               /* 详情整页 */
   int m_act_index = -1;
   unsigned m_thumb_seen = 0;        /* 已反映到画面的缩略图完成计数 */
   rt_tick_t m_thumb_redraw_at = 0;  /* 上次缩略图重绘时刻（节流） */
@@ -65,12 +66,13 @@ public:
 private:
   void drawPhoto(Renderer *renderer, uint8_t *frame, int cw, int ch, int ow, int oh);
   void loadInfo();   /* 按需读取文件名/大小/尺寸/修改时间 */
+  void drawStatePage(Renderer *renderer);   /* 操作/详情/删除确认整页 */
 
   PageAlbum *m_album;
   int m_index;
   bool m_tools = false;
   bool m_menu = false;     /* 操作单：详情/删除 */
-  bool m_info = false;     /* 详情面板 */
+  bool m_info = false;     /* 详情整页 */
   bool m_del = false;      /* 删除确认 */
   char m_info_name[128] = {0};
   char m_info_size[32] = {0};

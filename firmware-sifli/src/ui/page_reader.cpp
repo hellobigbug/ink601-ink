@@ -18,6 +18,7 @@
 #include "bookmarks.h"
 #include "ui_board.h"
 #include "ui_settings.h"
+#include "refresh_preset.h"
 #include "page_root.h"
 #include "book_progress.h"
 #include "reading_stats.h"
@@ -41,25 +42,25 @@ inline void defer_progress_save()
   g_progress_save_pending = 1;
 }
 
-const int ID_PREV = 301;
-const int ID_NEXT = 302;
-const int ID_MENU = 303;
+const int ID_PREV = UI_READER_ID_PREV;
+const int ID_NEXT = UI_READER_ID_NEXT;
+const int ID_MENU = UI_READER_ID_MENU;
 const int ID_BACK = 304;
 
 }
 
 
 /* 顶部浮动栏：返回 / 当前章节名 / 书签 · 目录。只在阅读设置浮层打开时绘制。
- * 设计稿 x=32,y=44,w=694,h=56,rx=28，白底 2px 黑描边。 */
+ * v4：x=40..718 方角纸白底 + 底部 2px 分隔线，不用胶囊描边。 */
 void ui_draw_reader_top_bar(Renderer *r, PageReader *page)
 {
-  const int x = 32, y = 44, w = 694, h = 56;
+  const int x = Kk::MARGIN, y = 44, w = Kk::CONTENT_W, h = 56;
   const int cy = y + h / 2;
-  ui_round_fill(r, x, y, w, h, h / 2, Kk::PAPER);
-  ui_round_stroke_ring(r, x, y, w, h, h / 2, 2, Kk::INK);
+  r->fill_rect(x, y, w, h, Kk::PAPER);
+  Kk::rule_row(r, x, y + h - Kk::HAIR, w);
 
   Kk::icon(r, Kk::IC_CHEVRON_L, x + 32, cy, 20, Kk::INK);
-  Kk::text_mid(r, x + 50, cy, "返回", 22, false, Kk::INK);
+  Kk::text_mid(r, x + 50, cy, "返回", Kk::T_ROW_DENSE, false, Kk::INK);
 
   /* 当前章节名：优先用目录里对应正文的条目标题，拿不到退回「第 N 章」/ 书名。 */
   char fallback[128];
@@ -86,10 +87,10 @@ void ui_draw_reader_top_bar(Renderer *r, PageReader *page)
     }
   }
   const int max_w = 380;
-  if (Kk::text_width(r, title, 22, true) <= max_w)
-    Kk::text_mid_c(r, Kk::W / 2, cy, title, 22, true, Kk::INK);
+  if (Kk::text_width(r, title, Kk::T_ROW_DENSE, true) <= max_w)
+    Kk::text_mid_c(r, Kk::W / 2, cy, title, Kk::T_ROW_DENSE, true, Kk::INK);
   else
-    Kk::text_mid_fit(r, Kk::W / 2 - max_w / 2, cy, max_w, title, 22, true, Kk::INK);
+    Kk::text_mid_fit(r, Kk::W / 2 - max_w / 2, cy, max_w, title, Kk::T_ROW_DENSE, true, Kk::INK);
 
   /* 当前页是否已加书签：已加时「书签」加粗，前面出现直径 10 的实心黑点。 */
   const char *path = "";
@@ -98,20 +99,20 @@ void ui_draw_reader_top_bar(Renderer *r, PageReader *page)
   const bool marked =
       bookmarks_find(path, page->currentSection(), page->currentPage(),
                      page->chapterOffset(), (uint16_t)page->bookProgressPermille()) >= 0;
-  Kk::text_mid_r(r, x + w - 28, cy, "目录", 22, false, Kk::INK);
-  const int bm_right = x + w - 28 - 44 - 24;
-  Kk::text_mid_r(r, bm_right, cy, "书签", 22, marked, Kk::INK);
+  Kk::text_mid_r(r, x + w, cy, "目录", Kk::T_ROW_DENSE, false, Kk::INK);   /* 右缘贴 718 */
+  const int bm_right = x + w - 56 - 24;   /* 目录 2 字 × 28 + 间距 24 */
+  Kk::text_mid_r(r, bm_right, cy, "书签", Kk::T_ROW_DENSE, marked, Kk::INK);
   if (marked)
   {
     /* 圆点跟着「书签」字样实际宽度走，不再按固定 44 估算（字宽不对时会压字或离字太远）。 */
-    const int bw = Kk::text_width(r, "书签", 22, true);
+    const int bw = Kk::text_width(r, "书签", Kk::T_ROW_DENSE, true);
     r->fill_circle(bm_right - bw - 14, cy, 5, Kk::INK);
   }
 
   /* 控件最后登记：控件表逆序命中，点栏内按钮不会落到下方设置页/九宫格的空白热区。 */
-  g_ui_controls.add(32, 44, 150, 56, UI_TOP_ID_BACK, UI_CTL_TAP);
-  g_ui_controls.add(536, 44, 102, 56, UI_TOP_ID_BOOKMARK, UI_CTL_TAP);
-  g_ui_controls.add(640, 44, 86, 56, UI_TOP_ID_TOC, UI_CTL_TAP);
+  g_ui_controls.add(x, 44, 150, 56, UI_TOP_ID_BACK, UI_CTL_TAP);
+  g_ui_controls.add(x + w - 190, 44, 102, 56, UI_TOP_ID_BOOKMARK, UI_CTL_TAP);
+  g_ui_controls.add(x + w - 86, 44, 86, 56, UI_TOP_ID_TOC, UI_CTL_TAP);
 }
 
 bool ui_reader_active(void)
@@ -872,32 +873,35 @@ void PageReader::turnOne(UiApp &app, int direction)
     m_wipe_turns = 0;
     m_wipe_due = false;
   }
-  /* 翻页效果：普通 / 水波纹都按翻页方向做竖条带错相揭示（像水波纹一样从一侧推到另一
-   * 侧），整屏不再同时切换，消除整屏闪烁；同时用清洁灰阶差分表（白底 5 推黑 / 9 推白
-   * 交替维护），白底每页重新落位，不会留下上一页黑字的白色痕迹。 */
-  const bool ripple_page = ui_settings().ripple_every_page != 0;
-  /* 只在屏空闲时发起错相揭示：扫描还在跑时这一页退回整屏清洁灰阶差分，下一轮空闲再扫。
-   * 「每页水波纹」同样受这道闸约束：扫描一个接一个会拖慢预绘，翻页反而更慢。 */
-  const bool display_idle = !ui_board_epd_scan_busy() &&
-                            !(app.renderer() && app.renderer()->flush_pending());
   const bool text_turn = same_part && !old_image && !m_reader->currentPageHasImage();
-  /* 翻页效果：水波纹（ripple_every_page=1，默认）每页都做错相揭示；
-   * 普通（=0）只在「全刷间隔」page_wipe 周期到（m_wipe_turns+1 达到周期）时强制清屏一次，
-   * 其余页退回整屏 GL16。注意 afterTurn() 在下面才给 m_wipe_turns 计数，这里要按"翻完这一页
-   * 之后的计数"来判断，不能读上一轮留下的 m_wipe_due（否则周期 1 页时会隔页才清一次）。 */
+  /* 刷新三档预设统一驱动翻页波形（无波纹动画）：
+   *   清残影到期（清晰每页 / 均衡每 5 页 / 极速每 20 页）-> 白场全刷清残影；
+   *   极速未到期且纯文字页 -> 快速黑白波形（兼容模式开着时不用快表）；
+   *   其余 -> 清洁灰阶差分（白底/黑字维护）。
+   * 注意 afterTurn() 在下面才给 m_wipe_turns 计数，这里按"翻完这一页之后
+   * 的计数"判断到期，不能读上一轮的 m_wipe_due（否则间隔 1 页会隔页才清）。 */
   const int wipe_period = ui_settings().page_wipe;
   const bool period_due = wipe_period > 0 && (m_wipe_turns + 1 >= wipe_period);
-  const bool want_sweep = text_turn && display_idle && (ripple_page || period_due);
-  /* 幅度 ±2：驱动层选清洁灰阶差分表（epd_wave_wipe_clean）并按符号决定扫过方向。 */
-  const bool sweep = want_sweep && app.requestPageWipe(direction * 2);
+  const bool fast_wave = ui_settings().refresh_preset == REFRESH_PRESET_FAST &&
+                         text_turn && !ui_settings().official_refresh;
   afterTurn();
-  if (!sweep) ui_refresh_request(UI_REFRESH_GL16_CLEAN);
-  /* 错相揭示已经完成灰阶清残影，不再追加润色。 */
-  if (sweep) m_settle_at = 0;
+  if (period_due)
+  {
+    ui_refresh_request(UI_REFRESH_WHITE_FULL);
+    m_settle_at = 0;
+  }
+  else if (fast_wave)
+  {
+    ui_refresh_request(UI_REFRESH_FAST_BW);
+  }
+  else
+  {
+    ui_refresh_request(UI_REFRESH_GL16_CLEAN);
+  }
   rt_kprintf("[turn] next %u ms, state %u ms\n", (unsigned)(t_next - t_turn),
              (unsigned)(rt_tick_get_millisecond() - t_next));
-  if (sweep)
-    rt_kprintf("[wipe] sweep dir=%d every=%d clean=1\n", direction, ripple_page ? 1 : 0);
+  if (period_due)
+    rt_kprintf("[wipe] preset=%d clean full\n", ui_settings().refresh_preset);
 }
 
 /* 自测：改排版设置触发重排，验证页缓存按设置哈希失效。 */
@@ -907,16 +911,13 @@ static int rset(int argc, char **argv)
   int v = atoi(argv[2]);
   if (!strcmp(argv[1], "refresh"))
   {
-    /* 自测切换刷新模式：0=极速黑白(period<0) 1=普通灰阶(period40) 2=官方波形。 */
+    /* 自测切换刷新：0=极速预设 1=均衡预设 2=兼容模式（原厂波形）。
+     * 0/1 走预设套用并关兼容，2 只开兼容、不动预设，与日常面语义一致。 */
     int official = (v == 2) ? 1 : 0;
     ui_settings().official_refresh = official;
     ui_board_epd_set_official_only(official);
     if (v < 2)
-    {
-      int period = (v == 0) ? -1 : 40;
-      screen_set_full_refresh_period(period);
-      ui_board_epd_set_full_refresh_period(period);
-    }
+      refresh_preset_apply(v == 0 ? REFRESH_PRESET_FAST : REFRESH_PRESET_BALANCED);
     ui_settings_save_deferred();
     extern volatile int ui_request_redraw;
     ui_request_redraw = 1;

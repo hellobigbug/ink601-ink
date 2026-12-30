@@ -47,9 +47,11 @@ public:
   const char *name() const override { return "bookmarks"; }
   bool opaque() const override { return true; }
   bool fastRefresh() const override { return true; }
+  void leave(UiApp &app) override;
   void draw(UiApp &app, Renderer *renderer) override;
   UiEventResult onControl(UiApp &app, int id, UiGesture gesture, int x, int y) override;
   UiEventResult onInput(UiApp &app, const UiInput &input) override;
+  void onPoll(UiApp &app) override;
 
 private:
   void rebuild();
@@ -57,6 +59,7 @@ private:
   int m_map[32];
   int m_count = 0;
   int m_page = 0;
+  bool m_undo_shown = false;   /* 撤销条在屏上，过期时靠 onPoll 撤下 */
 };
 
 // 书籍信息：阅读菜单“更多”里的入口，全屏白页
