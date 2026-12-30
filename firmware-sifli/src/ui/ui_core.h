@@ -65,8 +65,6 @@ void ui_pill_fill(Renderer *r, int x, int y, int w, int h);
 void ui_pill_stroke(Renderer *r, int x, int y, int w, int h);
 // 右向 chevron（列表 ›）
 void ui_chevron(Renderer *r, int x, int y, int size);
-// 细密黑点抖动遮罩：在指定矩形铺黑白网点，用于压暗背景（纯黑白，快速局刷安全）
-void ui_dither_mask(Renderer *r, int x, int y, int w, int h);
 // 圆环按钮：外圈描边 + 中心文字
 void ui_ring_button(Renderer *r, int cx, int cy, int radius, const char *label, bool filled = false);
 
@@ -88,8 +86,17 @@ public:
 
   void begin() { m_count = 0; }
   bool add(int x, int y, int w, int h, int id, unsigned gestures = UI_CTL_TAP);
+  /* 小控件（开关/步进器/滑条）：命中后这一帧只局部刷新脏区
+   * (rx,ry,rw,rh)（驱动层按 x 条带裁剪，y 仅作记录/日志）。
+   * 脏区必须覆盖该控件引起的全部画面变化（含同行值、联动分段选中态等），
+   * 拿不准就不要用这个接口——漏报的变化会被驱动记成已显示而丢失。 */
+  bool add_region(int x, int y, int w, int h, int id, unsigned gestures,
+                  int rx, int ry, int rw, int rh);
   // gesture_bits: UI_CTL_TAP / UI_CTL_LONG，返回控件 id，-1 表示未命中
   int hit(int x, int y, unsigned gesture_bits) const;
+  /* 同 hit，并带回命中控件的脏区（rw<=0 = 无脏区/整页）。 */
+  int hit_region(int x, int y, unsigned gesture_bits,
+                 int *rx, int *ry, int *rw, int *rh) const;
   int count() const { return m_count; }
 
 private:
@@ -98,6 +105,7 @@ private:
     int x, y, w, h;
     int id;
     unsigned gestures;
+    int rx, ry, rw, rh;   /* 局部刷新脏区，rw<=0 = 无 */
   };
   Item m_items[MAX_CONTROLS];
   int m_count = 0;
@@ -120,7 +128,11 @@ enum
 {
   UI_TP_DOWN = 1,
   UI_TP_MOVE = 2,
-  UI_TP_UP = 3
+  UI_TP_UP = 3,
+  /* evt 高位标记：该采样发生在 EPD 扫描期间。扫描噪声可能误报，
+   * 主循环对这类事件只做翻页预排队分类（完整 DOWN→UP + 时长/位移
+   * 校验），不直接分发给页面，避免一次点击变两次翻页。 */
+  UI_TP_SCAN_BUSY = 0x80
 };
 
 extern "C"
@@ -150,6 +162,16 @@ extern volatile int ui_request_white_first;
   /* 存储卸载/下电前置 1：封面、书架扫描、相册缩略图工作线程在任务边界停住，
    * 避免卸载文件系统时线程仍在读 sdcard（elm UAF）。完成后清 0 恢复。 */
   extern volatile int ui_storage_pause_req;
+  /* 存储暂停的统一开关（替代直接写 ui_storage_pause_req）：置位/清零时
+   * 广播唤醒所有已注册的后台 worker——置位让空闲 worker 立刻醒来停到
+   * 任务边界（parked 尽快为真，缩短卸载/休眠前等待），清零让停住的
+   * worker 立刻恢复，不再靠 50~100ms 轮询发现。 */
+  void ui_storage_pause_set(int on);
+  /* 后台 worker 唤醒注册表：worker 持有自己的信号量，入队方 release 它，
+   * 空闲/暂停等待都阻塞在信号量上（带超时兜底防漏唤醒）。注册一次，
+   * 信号量由 worker 静态持有、永不销毁。 */
+  void ui_worker_wake_register(rt_sem_t sem);
+  void ui_worker_wake_all(void);
   /* 长任务（建索引、大图解码）周期性调用，刷新 UI 心跳，避免看门狗误复位。 */
   void ui_heartbeat_feed(void);
   /* 残影压力测试：msh ghosttest 置周期数，主循环执行测试图案序列。 */

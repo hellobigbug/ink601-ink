@@ -45,6 +45,42 @@ static void ui_freeze_hold(void)
 }
 volatile int ui_usb_mode_request = 0;
 volatile int ui_storage_pause_req = 0;
+
+/* ---- 后台 worker 唤醒注册表（见 ui_core.h） ---- */
+namespace
+{
+const int kMaxWorkerWakes = 8;
+rt_sem_t s_worker_wakes[kMaxWorkerWakes];
+int s_worker_wake_count = 0;
+}  // namespace
+
+extern "C" void ui_worker_wake_register(rt_sem_t sem)
+{
+  if (!sem) return;
+  rt_enter_critical();
+  for (int i = 0; i < s_worker_wake_count; i++)
+    if (s_worker_wakes[i] == sem) { rt_exit_critical(); return; }
+  if (s_worker_wake_count < kMaxWorkerWakes)
+    s_worker_wakes[s_worker_wake_count++] = sem;
+  rt_exit_critical();
+}
+
+extern "C" void ui_worker_wake_all(void)
+{
+  /* 先在临界区里抄一份指针表，release 可能触发调度，不能持锁做。 */
+  rt_sem_t sems[kMaxWorkerWakes];
+  rt_enter_critical();
+  const int n = s_worker_wake_count;
+  for (int i = 0; i < n; i++) sems[i] = s_worker_wakes[i];
+  rt_exit_critical();
+  for (int i = 0; i < n; i++) rt_sem_release(sems[i]);
+}
+
+extern "C" void ui_storage_pause_set(int on)
+{
+  ui_storage_pause_req = on ? 1 : 0;
+  ui_worker_wake_all();
+}
 volatile int ui_ghost_test_cycles = 0;
 volatile int g_pwr_down = 0;
 volatile rt_tick_t g_pwr_down_ms = 0;
@@ -76,7 +112,43 @@ bool UiControls::add(int x, int y, int w, int h, int id, unsigned gestures)
   it.h = h;
   it.id = id;
   it.gestures = gestures;
+  it.rx = it.ry = it.rw = it.rh = 0;
   return true;
+}
+
+bool UiControls::add_region(int x, int y, int w, int h, int id, unsigned gestures,
+                            int rx, int ry, int rw, int rh)
+{
+  if (!add(x, y, w, h, id, gestures)) return false;
+  Item &it = m_items[m_count - 1];
+  it.rx = rx;
+  it.ry = ry;
+  it.rw = rw;
+  it.rh = rh;
+  return true;
+}
+
+int UiControls::hit_region(int x, int y, unsigned gesture_bits,
+                           int *rx, int *ry, int *rw, int *rh) const
+{
+  if (rx) *rx = 0;
+  if (ry) *ry = 0;
+  if (rw) *rw = 0;
+  if (rh) *rh = 0;
+  for (int i = m_count - 1; i >= 0; i--)
+  {
+    const Item &it = m_items[i];
+    if ((it.gestures & gesture_bits) == 0) continue;
+    if (x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h)
+    {
+      if (rx) *rx = it.rx;
+      if (ry) *ry = it.ry;
+      if (rw) *rw = it.rw;
+      if (rh) *rh = it.rh;
+      return it.id;
+    }
+  }
+  return -1;
 }
 
 int UiControls::hit(int x, int y, unsigned gesture_bits) const
@@ -271,12 +343,13 @@ void ui_text_tracked(Renderer *r, int x, int y_top, const char *text,
 void ui_rule_bar(Renderer *r, int x, int y, int w, uint8_t color)
 {
   if (!r || w <= 0) return;
-  ui_round_fill(r, x, y - 1, w, 4, 2, color);
+  r->fill_rect(x, y, w, Kk::RULE_MAIN, color);   /* 主分隔：4px 方角纯黑 */
 }
 
 void ui_hairline(Renderer *r, int x, int y, int w)
 {
-  ui_rule_bar(r, x, y, w, 0);
+  if (!r || w <= 0) return;
+  r->fill_rect(x, y, w, Kk::RULE_ROW, 0);        /* 行分隔：2px 纯黑 */
 }
 
 /* ---- 圆角边缘的灰阶过渡 ----
@@ -598,57 +671,6 @@ void ui_chevron(Renderer *r, int x, int y, int size)
   }
 }
 
-// 细密黑点遮罩：3px 网格上 1px 黑点（约 11% 覆盖），压暗背景但保留可读性。
-// 纯黑白网点，快速局刷可正常驱动。
-void ui_dither_mask(Renderer *r, int x, int y, int w, int h)
-{
-  /* 快速路径：竖屏帧缓冲里每个 UI 点直接改一个 4bpp nibble（清为 0）。
-   * 快捷面板/电源菜单每帧要铺约 4.5 万个网点，逐点 draw_pixel 的旋转、
-   * 边界检查与函数调用是拖动卡顿的主要来源；这里按帧缓冲行序直接写入。 */
-  uint8_t *fb = r->raw_framebuffer();
-  if (fb && epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT)
-  {
-    const int stride = EPD_WIDTH / 2;
-    const int ox = x + r->get_margin_left();
-    const int oy = y + r->get_margin_top();
-    for (int yy = y; yy < y + h; yy += 3)
-    {
-      const int row = (yy - y) / 3;
-      const int xoff = (row & 1) ? 1 : 0;
-      const int sy = oy + yy;
-      if (sy < 0 || sy >= EPD_WIDTH) continue;
-      const size_t byte_col = (size_t)(sy >> 1);
-      const uint8_t keep = (sy & 1) ? 0x0Fu : 0xF0u;
-      int xx = x + xoff;
-      int ux = ox + xx;
-      if (ux < 0)
-      {
-        const int skip = (-ux + 2) / 3;
-        xx += skip * 3;
-        ux += skip * 3;
-      }
-      if (ux >= EPD_HEIGHT) continue;
-      int stop = x + w;
-      if (ox + stop > EPD_HEIGHT) stop = EPD_HEIGHT - ox;
-      uint8_t *p = fb + (size_t)(EPD_HEIGHT - 1 - ux) * stride + byte_col;
-      const int step = stride * 3;
-      for (; xx < stop; xx += 3, p -= step)
-      {
-        *p &= keep;
-      }
-    }
-    return;
-  }
-  for (int yy = y; yy < y + h; yy += 3)
-  {
-    int row = (yy - y) / 3;
-    int xoff = (row & 1) ? 1 : 0;   // 交错排布，网点更均匀
-    for (int xx = x + xoff; xx < x + w; xx += 3)
-    {
-      r->draw_pixel(xx, yy, 0);
-    }
-  }
-}
 
 // 圆环按钮：以 (cx,cy) 为圆心。filled=true 时黑底白字，否则白底黑字黑环。
 void ui_ring_button(Renderer *r, int cx, int cy, int radius, const char *label, bool filled)
@@ -880,7 +902,7 @@ void ui_draw_status_bar(Renderer *renderer)
   /* 状态栏各元素共用同一光学中心 cy，时钟/电量/百分比/蓝牙对齐（原电池/蓝牙取
    * STATUS_H/2=22，比时钟低 3px，这里统一到时钟的 25）。 */
   const int cy = 25;
-  Kk::text_mid(renderer, 32, cy, clock, 21, true, UiTheme::BLACK);
+  Kk::text_mid(renderer, Kk::MARGIN, cy, clock, Kk::T_STATUS, true, UiTheme::BLACK);
 
   Battery *b = UiServices::battery();
   const int pct = b ? b->get_percentage() : -1;
@@ -923,10 +945,10 @@ void ui_draw_status_bar(Renderer *renderer)
   }
 }
 
-/* 实验版全局底栏：左侧 452×64 三段胶囊（书架 / 文件 / 设置，选中段黑底白字），
- * 两胶囊空隙中线 x=507 细竖线，右侧 196×60 上下翻页胶囊（右缘 726）。 */
-static const int NAV_X = 32, NAV_Y = 948, NAV_W = 452, NAV_H = 64, NAV_SEG = 150;
-static const int PAGER_CX = 628, PAGER_W = 196, PAGER_H = 60;   /* 右缘 726 = 内容右边界 */
+/* 全局底栏：左侧三项文字导航（书架 / 文件 / 设置，选中加粗 + 下划线），
+ * 右侧上下翻页箭头（右缘 718）。 */
+static const int NAV_X = 40, NAV_Y = 948, NAV_W = 452, NAV_H = 64, NAV_SEG = 150;
+static const int PAGER_CX = 620, PAGER_W = 196, PAGER_H = 60;   /* 右缘 718 = 内容右边界 */
 
 static void ui_bottom_nav_cell(int index, int &x, int &w, int &cx)
 {
@@ -963,34 +985,26 @@ void ui_draw_bottom_nav(Renderer *renderer, int selected, bool up, bool down)
   renderer_->set_margin_right(0);
   renderer_->set_margin_bottom(0);
 
+  /* v4 底栏：一行文字导航 + 页码箭头。顶部 2px 分隔线贯通内容宽，
+   * 选中 = 加粗 + 5px 下划线；不用胶囊、不用黑块。 */
   const int cy = NAV_Y + NAV_H / 2;
-  ui_round_fill(renderer_, NAV_X, NAV_Y, NAV_W, NAV_H, NAV_H / 2, Kk::PAPER);
-  ui_round_stroke_ring(renderer_, NAV_X, NAV_Y, NAV_W, NAV_H, NAV_H / 2, 2, Kk::INK);
+  Kk::rule_row(renderer_, Kk::MARGIN, NAV_Y - 12, Kk::CONTENT_W);
   for (int i = 0; i < UiTheme::TAB_COUNT; i++)
   {
     int cell_x = 0, cell_w = 0, cx = 0;
     ui_bottom_nav_cell(i, cell_x, cell_w, cx);
     const bool sel = (i == selected);
+    Kk::text_mid_c(renderer_, cx, cy - 4, kLabels[i], Kk::T_TITLE2, sel, Kk::INK);
     if (sel)
-      ui_round_fill(renderer_, cell_x + 4, NAV_Y + 6, cell_w - 8, NAV_H - 12, 26, Kk::INK);
-    if (sel)
-      Kk::text_mid_crisp_c(renderer_, cx, cy, kLabels[i], 21, true, Kk::PAPER);
-    else
-      Kk::text_mid_c(renderer_, cx, cy, kLabels[i], 21, true, Kk::INK);
+    {
+      const int tw = Kk::text_width(renderer_, kLabels[i], Kk::T_TITLE2, true);
+      renderer_->fill_rect(cx - tw / 2, NAV_Y + NAV_H - 8, tw, Kk::SEL_UNDER, Kk::INK);
+    }
   }
-  /* 细竖线 */
-  /* 竖线居中于三段胶囊右缘(484)与翻页胶囊左缘(530)之间 → 507 */
-  renderer_->fill_rect(506, NAV_Y + 6, 2, NAV_H - 12, Kk::INK);
-
-  /* 翻页胶囊：白底描边，竖线平分左右，左 ∧ 右 ∨；不可用侧灰色（纯黑白：虚线） */
-  const int px = PAGER_CX - PAGER_W / 2, py = cy - PAGER_H / 2;
-  ui_round_fill(renderer_, px, py, PAGER_W, PAGER_H, PAGER_H / 2, Kk::PAPER);
-  ui_round_stroke_ring(renderer_, px, py, PAGER_W, PAGER_H, PAGER_H / 2, 2, Kk::INK);
-  renderer_->fill_rect(PAGER_CX - 1, py + 2, 2, PAGER_H - 4, Kk::INK);
+  /* 翻页：只留 ∧ ∨ 两个箭头，可用侧粗、禁用侧细 */
   const int ux = PAGER_CX - PAGER_W / 4, dx = PAGER_CX + PAGER_W / 4;
-  /* 纯黑白主题：可用侧粗箭头（28），禁用侧细箭头（22），不加灰 */
-  Kk::icon(renderer_, Kk::IC_CHEVRON_U, ux, cy, up ? 28 : 22, Kk::INK);
-  Kk::icon(renderer_, Kk::IC_CHEVRON_D, dx, cy, down ? 28 : 22, Kk::INK);
+  Kk::icon(renderer_, Kk::IC_CHEVRON_U, ux, cy, up ? 32 : 24, Kk::INK);
+  Kk::icon(renderer_, Kk::IC_CHEVRON_D, dx, cy, down ? 32 : 24, Kk::INK);
 }
 
 // ---- 状态栏 / 标签栏像素缓存：内容没变时直接整块拷回，省掉每帧约 28ms 的重绘 ----
@@ -1187,7 +1201,9 @@ static int uishot(int argc, char **argv)
 {
   (void)argc; (void)argv;
   ui_freeze = 1;
-  rt_thread_mdelay(80);   /* 等主线程把正在画的一帧画完 */
+  /* msh 诊断命令（非交互路径）：等主线程把正在画的一帧画完再导出，
+   * 阻塞的是 msh 线程本身，保留。 */
+  rt_thread_mdelay(80);
   Renderer *r = UiServices::renderer();
   uint8_t *fb = r ? r->raw_framebuffer() : nullptr;
   if (!fb) ui_freeze = 0;
@@ -1213,6 +1229,26 @@ static int uishot(int argc, char **argv)
 }
 MSH_CMD_EXPORT(uishot, dump UI framebuffer as hex);
 
+/* 诊断图两步刷新之间的等待（J③ 逐处确认结论：保留阻塞）。
+ * grayramp/graydiag/graydiagd 跑在独立诊断线程、界面已冻结供拍照，
+ * 不在交互路径上；两步之间必须等白场真正刷完再落测试图，否则量到的
+ * 灰阶不是目标路径的。改状态机只会把诊断流程复杂化，无用户收益。
+ * 超时 600×5ms=3s 兜底，扫描卡死也不会挂住诊断线程。 */
+static void graytest_wait_scan(Renderer *r, bool wait_scan)
+{
+  for (int i = 0; i < 600 && r->flush_pending(); ++i)
+  {
+    r->poll_rescan();
+    if (r->flush_pending()) rt_thread_mdelay(5);
+  }
+  if (!wait_scan) return;
+  for (int i = 0; i < 600 && ui_board_epd_scan_busy(); ++i)
+  {
+    r->poll_rescan();
+    if (ui_board_epd_scan_busy()) rt_thread_mdelay(5);
+  }
+}
+
 /* 灰阶测试图：整屏从左到右 16 条，依次是第 0 级（黑）到第 15 级（白）。
  * 先把屏幕刷白，再从白色刷出测试图，用来肉眼检查屏幕能不能分辨出全部 16 级灰度。 */
 static int grayramp_impl(void)
@@ -1226,8 +1262,7 @@ static int grayramp_impl(void)
     r->needs_gray(255);
     ui_board_epd_request_full();
     r->flush_display();
-    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
-    for (int i = 0; i < 600 && ui_board_epd_scan_busy(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    graytest_wait_scan(r, true);
     for (int x = 0; x < W; x++)
     {
         const int level = x * 16 / W;
@@ -1267,8 +1302,7 @@ static int graydiag_impl(void)
     r->needs_gray(255);
     ui_board_epd_request_full();
     r->flush_display();
-    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
-    for (int i = 0; i < 600 && ui_board_epd_scan_busy(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    graytest_wait_scan(r, true);
 
     const int bandH = 56, swatchW = 560;
     r->set_text_fg(0);
@@ -1329,8 +1363,7 @@ static int graydiagd_impl(void)
     r->clear_screen();
     ui_board_epd_request_full();
     r->flush_display();
-    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
-    for (int i = 0; i < 600 && ui_board_epd_scan_busy(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    graytest_wait_scan(r, true);
 
     /* 第二步：画 16 级色块，布局与 graydiag 相同（顶=0 黑，底=15 白，右侧标数字）。 */
     const int bandH = 56, swatchW = 560;
@@ -1347,7 +1380,7 @@ static int graydiagd_impl(void)
     r->needs_gray(128);
     ui_board_epd_request_gl16();
     r->flush_display();
-    for (int i = 0; i < 600 && r->flush_pending(); ++i) { r->poll_rescan(); rt_thread_mdelay(5); }
+    graytest_wait_scan(r, false);
 
     rt_kprintf("graydiagd: 16 swatches driven by ONE GL16 diff from paper white\n");
     rt_kprintf("graydiagd: photograph, measure each swatch, feed tools/gen_gray_cal.py\n");
@@ -1358,6 +1391,8 @@ static int graydiagd_impl(void)
 /* 灰阶测试图渲染放独立 PSRAM 栈线程：msh 线程栈仅 4KB，直接画测试图（含字体渲染
  * 与 EPD 刷屏）会栈溢出硬_fault_。命令只置请求标志，由工作线程执行。 */
 static volatile int s_graytest_req = 0;   /* 1=ramp 2=diag 3=diag(差分路径) */
+static struct rt_semaphore s_graytest_wake;
+static volatile int s_graytest_wake_ready = 0;
 static rt_thread_t s_graytest_thread = RT_NULL;
 static struct rt_thread s_graytest_obj;
 L2_NON_RET_BSS_SECT_BEGIN(graytest_stack)
@@ -1375,13 +1410,21 @@ static void graytest_worker(void *param)
             if (req == 1) grayramp_impl();
             else if (req == 2) graydiag_impl();
             else if (req == 3) graydiagd_impl();
+            continue;
         }
-        rt_thread_mdelay(40);
+        /* 阻塞等 msh 请求唤醒（1s 超时兜底），不再 40ms 轮询。 */
+        rt_sem_take(&s_graytest_wake, rt_tick_from_millisecond(1000));
     }
 }
 static void graytest_request(int req)
 {
+    if (!s_graytest_wake_ready)
+    {
+        rt_sem_init(&s_graytest_wake, "graywake", 0, RT_IPC_FLAG_FIFO);
+        s_graytest_wake_ready = 1;
+    }
     s_graytest_req = req;
+    rt_sem_release(&s_graytest_wake);
     if (!s_graytest_thread)
     {
         if (rt_thread_init(&s_graytest_obj, "grayt", graytest_worker, RT_NULL,

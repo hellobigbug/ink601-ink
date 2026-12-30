@@ -46,6 +46,34 @@ UiApp::~UiApp()
 }
 
 
+void UiApp::markDirtyRegion(int x, int y, int w, int h)
+{
+  if (w <= 0 || h <= 0) { markDirty(); return; }
+  if (m_region_w > 0)
+  {
+    /* 多个小控件同帧变化：脏区取并集。 */
+    const int x0 = x < m_region_x ? x : m_region_x;
+    const int y0 = y < m_region_y ? y : m_region_y;
+    const int x1 = x + w > m_region_x + m_region_w ? x + w : m_region_x + m_region_w;
+    const int y1 = y + h > m_region_y + m_region_h ? y + h : m_region_y + m_region_h;
+    m_region_x = x0; m_region_y = y0;
+    m_region_w = x1 - x0; m_region_h = y1 - y0;
+  }
+  else
+  {
+    m_region_x = x; m_region_y = y; m_region_w = w; m_region_h = h;
+  }
+  m_dirty = true;
+}
+
+bool UiApp::statusClockStale() const
+{
+  int hh = -1, mm = 0;
+  ui_get_clock(&hh, &mm);
+  if (hh < 0) return false;   /* 无 RTC：时钟恒为 --:--，不会变 */
+  return mm != m_last_full_minute;
+}
+
 void UiApp::requestPageSwitch(int direction)
 {
   /* 决策全部在 ui_refresh 里：这里只把方向和设置传过去。 */
@@ -73,6 +101,7 @@ bool UiApp::push(UiPage *page)
   }
 
 
+  clearPendingRegion();   /* 整页切换：旧页面的脏区绝不能裁剪新页面 */
   m_stack[m_depth++] = page;
   page->enter(*this);
   /* 页面刚入栈的短保护：防止“打开新页的那一下点击”被当成对新页的第二次点击。
@@ -103,6 +132,7 @@ bool UiApp::pop()
   }
 
 
+  clearPendingRegion();
   m_depth--;
   UiPage *page = m_stack[m_depth];
   m_stack[m_depth] = nullptr;
@@ -204,15 +234,19 @@ bool UiApp::handleInput(const UiInput &input)
   ui_refresh_cancel_wipe();
   UiPage *page = top();
   UiEventResult result = UiEventResult::IGNORED;
+  const int depth_before = m_depth;
+  int region_x = 0, region_y = 0, region_w = 0, region_h = 0;
 
   if (input.gesture == UiGesture::TAP || input.gesture == UiGesture::LONG)
   {
     const unsigned bits = (input.gesture == UiGesture::TAP) ? UI_CTL_TAP : UI_CTL_LONG;
-    int id = g_ui_controls.hit(input.x, input.y, bits);
+    int id = g_ui_controls.hit_region(input.x, input.y, bits,
+                                      &region_x, &region_y, &region_w, &region_h);
     if (id < 0 && input.gesture == UiGesture::LONG)
     {
       // 慢一点按下的手指仍应触发普通按钮
-      id = g_ui_controls.hit(input.x, input.y, UI_CTL_TAP);
+      id = g_ui_controls.hit_region(input.x, input.y, UI_CTL_TAP,
+                                    &region_x, &region_y, &region_w, &region_h);
       if (id >= 0)
       {
         result = page->onControl(*this, id, UiGesture::TAP, input.x, input.y);
@@ -243,6 +277,10 @@ bool UiApp::handleInput(const UiInput &input)
   {
     return false;
   }
+  /* 小控件脏区：仅当处理没有改变页面栈（push/pop 已清脏区）且仍是同一
+   * 栈顶时才生效。处理器自己若已 markDirtyRegion 取并集。 */
+  if (region_w > 0 && m_depth == depth_before && top() == page)
+    markDirtyRegion(region_x, region_y, region_w, region_h);
   /* 浮层自己变了（切标签、调字号）时，下面压着的那一页并没有变：继续用缓存的那张图，
    * 不必每次都把正文重画一遍（重画正文要 70 ~ 650 毫秒）。
    * 下面那一页真的变了的情况，页面会自己调用 markDirty()，那里会作废缓存。 */
@@ -369,13 +407,14 @@ void UiApp::tick(bool flush)
 
   m_dirty = false;
 
-  if (!flush) return;
+  if (!flush) { clearPendingRegion(); return; }
 
   /* 阅读页在换章 / 换书时首屏还没排出来：本帧帧缓冲未变，直接跳过 EPD 刷新，
    * 等排版线程完成后的重绘一次刷出来，避免“空白页 / 半页”闪一下。 */
   if (ui_skip_flush_once)
   {
     ui_skip_flush_once = 0;
+    clearPendingRegion();   /* 本帧没刷出去，脏区不能留给下一帧裁剪 */
     return;
   }
 
@@ -385,7 +424,17 @@ void UiApp::tick(bool flush)
   frame.fast_page = fast_top ? 1 : 0;
   frame.gray_exact = (top() && top()->grayContent()) ? 1 : 0;
   frame.wipe_dir = 0;
+  frame.region_x0 = m_region_w > 0 ? m_region_x : 0;
+  frame.region_x1 = m_region_w > 0 ? m_region_x + m_region_w : 0;
+  const bool region_frame = frame.region_x1 > frame.region_x0;
+  clearPendingRegion();
   ui_refresh_frame(m_renderer, &frame);
+  if (!region_frame)
+  {
+    int hh = -1, mm = 0;
+    ui_get_clock(&hh, &mm);
+    if (hh >= 0) m_last_full_minute = mm;
+  }
   m_renderer->flush_display();
   ui_backlight_reassert();
   ui_refresh_note_flush();
@@ -417,12 +466,16 @@ bool UiApp::beginDrag(int x, int y)
   {
     return false;
   }
-  int id = g_ui_controls.hit(x, y, UI_CTL_DRAG);
+  int rx = 0, ry = 0, rw = 0, rh = 0;
+  int id = g_ui_controls.hit_region(x, y, UI_CTL_DRAG, &rx, &ry, &rw, &rh);
   if (id < 0)
   {
     return false;
   }
   m_drag_id = id;
+  m_drag_region_x = rx; m_drag_region_y = ry;
+  m_drag_region_w = rw; m_drag_region_h = rh;
+  if (rw > 0) markDirtyRegion(rx, ry, rw, rh);
   top()->onDragStart(*this, id, x, y);
   invalidateLowerCache();
   m_dirty = true;
@@ -434,7 +487,13 @@ void UiApp::dragMove(int x, int y)
   if (m_drag_id >= 0 && m_depth > 0)
   {
     top()->onDragMove(*this, m_drag_id, x, y);
-    if (top()->redrawOnDrag()) m_dirty = true;
+    if (top()->redrawOnDrag())
+    {
+      m_dirty = true;
+      if (m_drag_region_w > 0)
+        markDirtyRegion(m_drag_region_x, m_drag_region_y,
+                        m_drag_region_w, m_drag_region_h);
+    }
   }
 }
 
@@ -445,8 +504,12 @@ void UiApp::endDrag(int x, int y)
     top()->onDragEnd(*this, m_drag_id, x, y);
     invalidateLowerCache();
     m_dirty = true;
+    if (m_drag_region_w > 0)
+      markDirtyRegion(m_drag_region_x, m_drag_region_y,
+                      m_drag_region_w, m_drag_region_h);
   }
   m_drag_id = -1;
+  m_drag_region_w = 0;
 }
 
 void UiApp::resetMargins()

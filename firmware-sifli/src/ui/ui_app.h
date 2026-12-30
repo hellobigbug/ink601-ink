@@ -107,6 +107,15 @@ public:
   void markDirty() { m_dirty = true; invalidateLowerCache(); }
   // 只有最上面一层浮层变了：下面压着的页面继续用缓存，不重画
   void markDirtyTop() { m_dirty = true; }
+  /* 小控件局部刷新：下一帧只驱动脏区 x 条带（整页照常重绘进帧缓冲，
+   * 省的是 EPD 驱动行数）。多次调用取并集；页面入栈/出栈自动作废；
+   * 与整页刷新意图同帧时由 ui_refresh 降级为整页。调用方保证本帧
+   * 变化全在脏区内。控件命中带脏区时由 handleInput/拖拽管线自动置。 */
+  void markDirtyRegion(int x, int y, int w, int h);
+  void clearPendingRegion() { m_region_w = 0; }
+  /* 状态栏时钟是否已过期（分钟变了但还没整页刷过）：电量局部刷新前
+   * 用它判断——时钟在左、电量在右，时钟过期时不能只刷电量条带。 */
+  bool statusClockStale() const;
   bool isDirty() const { return m_dirty; }
   // 界面停顿后清一次残影（主循环空闲时调用）
   void idleClean();
@@ -170,8 +179,11 @@ private:
   int m_depth;
   int m_pending_pops;
   bool m_dirty;
+  int m_region_x = 0, m_region_y = 0, m_region_w = 0, m_region_h = 0;
+  int m_last_full_minute = -1;   /* 最近一次整页帧画出的时钟分钟 */
   rt_tick_t m_input_guard_until = 0;   /* 页面刚切换后的短时间内不响应点击 */
   int m_drag_id;
+  int m_drag_region_x = 0, m_drag_region_y = 0, m_drag_region_w = 0, m_drag_region_h = 0;
   /* 非不透明浮层（快捷面板/阅读工具栏）下的底层页面像素缓存：
    * 拖动浮层控件时只需还原底层快照 + 重绘浮层，避免每帧重绘整页正文。 */
   uint8_t *m_lower_cache = nullptr;

@@ -5,15 +5,18 @@
 
 namespace
 {
-const int ID_CHOICE_BG = 9400;
+const int ID_CHOICE_BACK = 9400;   /* 页眉返回（原全屏兜底热区 id，整页后作返回） */
 const int ID_CHOICE_OPTION_BASE = 9401;
 const int ID_CHOICE_CANCEL = 9499;
+/* 整页行高 80：页眉下 168..968 最多 10 行（字体选择正好 10 项）。 */
+const int kMaxOptions = 10;
 }
 
 UiChoicePage::UiChoicePage(const char *title, const char *subtitle,
                            const UiChoiceOption *options, int count, int selected,
                            std::function<void(int)> on_pick)
-    : m_title(title), m_subtitle(subtitle), m_options(options), m_count(count),
+    : m_title(title), m_subtitle(subtitle), m_options(options),
+      m_count(count > kMaxOptions ? kMaxOptions : count),
       m_selected(selected), m_on_pick(on_pick)
 {
 }
@@ -21,53 +24,21 @@ UiChoicePage::UiChoicePage(const char *title, const char *subtitle,
 void UiChoicePage::draw(UiApp &app, Renderer *r)
 {
   (void)app;
-  r->set_margin_top(0);
-  r->set_margin_left(0);
-  r->set_margin_right(0);
-  r->set_margin_bottom(0);
+  Kk::page_background(r);   /* 全屏纸白，无 backdrop 暗化 */
   ui_gray_begin();
 
-  const int W = Kk::W, H = Kk::H;
-  ui_dither_mask(r, 0, 0, W, H);
-  g_ui_controls.add(0, 0, W, H, ID_CHOICE_BG, UI_CTL_TAP);
-
-  bool has_description = false;
-  for (int i = 0; i < m_count; ++i)
-    if (m_options[i].description && m_options[i].description[0]) has_description = true;
-
-  const int CW = 600, CX = (W - CW) / 2;
-  const int oh = has_description ? 88 : 64;
-  const int CH = 100 + m_count * (oh + 12) + 74;
-  const int CY = 493 - CH / 2;
-  Kk::fill(r, CX, CY, CW, CH, 16, Kk::PAPER);
-  ui_round_stroke(r, CX, CY, CW, CH, 16, 2, Kk::INK);
-
-  Kk::text(r, CX + 32, CY + 26, m_title ? m_title : "选择", 28, true, Kk::INK);
-  if (m_subtitle && m_subtitle[0])
-    Kk::text(r, CX + 32, CY + 62, m_subtitle, 18, false, Kk::G_SUB);
-
-  const int ox = CX + 32, ow = CW - 64;
+  const int y0 = Kk::full_page_header(r, m_title ? m_title : "选择", ID_CHOICE_BACK,
+                                      m_subtitle);
   for (int i = 0; i < m_count; ++i)
   {
-    const int oy = CY + 100 + i * (oh + 12);
-    const bool selected = i == m_selected;
-    if (selected) Kk::fill(r, ox, oy, ow, oh, 16, Kk::G_ACCENT);
-    else
-    {
-      Kk::fill(r, ox, oy, ow, oh, 16, Kk::PAPER);
-      ui_round_stroke(r, ox, oy, ow, oh, 16, 2, Kk::INK);
-    }
-    if (selected) Kk::text_crisp(r, ox + 22, oy + 20, m_options[i].label, 22, true, Kk::PAPER);
-    else Kk::text(r, ox + 22, oy + 20, m_options[i].label, 22, true, Kk::INK);
-    if (has_description && m_options[i].description)
-      Kk::text_fit(r, ox + 22, oy + 52, ow - 64, m_options[i].description, 17, false,
-                   selected ? Kk::PAPER : Kk::G_SUB);
-    if (selected) Kk::icon(r, Kk::IC_CHECK, ox + ow - 30, oy + 22, 20, Kk::PAPER);
-    g_ui_controls.add(ox, oy, ow, oh, ID_CHOICE_OPTION_BASE + i, UI_CTL_TAP);
+    Kk::full_page_choice(r, y0 + i * Kk::ROW_H, m_options[i].label,
+                         m_options[i].description, i == m_selected,
+                         ID_CHOICE_OPTION_BASE + i, i + 1 < m_count);
   }
-
-  Kk::text_c(r, W / 2, CY + CH - 58, "取消", 20, false, Kk::G_MUTE);
-  g_ui_controls.add(ox, CY + CH - 70, ow, 52, ID_CHOICE_CANCEL, UI_CTL_TAP);
+  /* 选项少时底部留取消整行；10 项满屏时只靠页眉返回/右滑，不挤压行高。 */
+  const int cancel_y = y0 + m_count * Kk::ROW_H;
+  if (cancel_y + Kk::ROW_H <= Kk::SAFE_BOTTOM)
+    Kk::full_page_action(r, cancel_y, "取消", ID_CHOICE_CANCEL, false, false, false);
   ui_gray_end();
 }
 
@@ -76,7 +47,7 @@ UiEventResult UiChoicePage::onControl(UiApp &app, int id, UiGesture gesture, int
   (void)gesture;
   (void)x;
   (void)y;
-  if (id == ID_CHOICE_BG || id == ID_CHOICE_CANCEL)
+  if (id == ID_CHOICE_BACK || id == ID_CHOICE_CANCEL)
   {
     app.requestPop(1);
     return UiEventResult::HANDLED;

@@ -39,6 +39,11 @@ void ui_board_epd_request_fast_bw(void);  /* 抗锯齿快翻：量化黑白 10 �
 bool ui_board_epd_fast_mode_active(void); /* 当前是否启用快速黑白表（极速模式且非官方全局） */
 void ui_board_epd_request_reinforce(void); /* 隐形全刷：清残影但不黑屏 */
 void ui_board_epd_request_all_rows(void);
+/* 小控件局部刷新：下一次 GL16 clean 只驱动 UI x 区间 [x0,x1) 对应的栅极行，
+ * 区间外不驱动。调用方保证本帧变化全在区间内（见 epd_display.c 说明）；
+ * 与整页意图同帧出现时自动作废。clear 用于撤销尚未消费的脏区。 */
+void ui_board_epd_request_region(int x0, int x1);
+void ui_board_epd_clear_region(void);
 void ui_board_epd_request_gray_reland(void);
 void ui_board_epd_request_reland_black(void);  /* 全刷之后：黑字按“从白落位”重新驱动 */  /* 空闲补刷：只把灰色像素重新落位 */  /* 整页全行刷新：消除页边竖向侧痕 */
 /* 空闲下电（唤醒刷新时重新上电） */
